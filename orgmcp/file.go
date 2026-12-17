@@ -29,9 +29,99 @@ import (
 
 const key = "orgfile"
 
+// SearchScore is a search result: a Render item plus its relevance score.
+// It implements Render by delegating to the wrapped item, so scored results
+// can go through the ordinary printing path (see the SCORE column in
+// print.go, which reads Score()).
 type SearchScore struct {
-	score  float64
-	render Render
+	item  Render
+	score float64
+}
+
+var _ Render = SearchScore{}
+
+func (s SearchScore) Score() float64 {
+	return s.score
+}
+
+func (s SearchScore) Uid() Uid {
+	return s.item.Uid()
+}
+
+func (s SearchScore) ParentUid() Uid {
+	return s.item.ParentUid()
+}
+
+func (s SearchScore) Level() int {
+	return s.item.Level()
+}
+
+func (s SearchScore) IndentLevel() int {
+	return s.item.IndentLevel()
+}
+
+func (s SearchScore) Location(table map[Uid]int) int {
+	return s.item.Location(table)
+}
+
+func (s SearchScore) Path() string {
+	return s.item.Path()
+}
+
+func (s SearchScore) Status() RenderStatus {
+	return s.item.Status()
+}
+
+func (s SearchScore) CheckProgress() option.Option[Progress] {
+	return s.item.CheckProgress()
+}
+
+func (s SearchScore) TagList() TagList {
+	return s.item.TagList()
+}
+
+func (s SearchScore) Render(builder *strings.Builder, depth int) {
+	s.item.Render(builder, depth)
+}
+
+func (s SearchScore) RenderMarkdown(builder *strings.Builder, depth int) {
+	s.item.RenderMarkdown(builder, depth)
+}
+
+func (s SearchScore) Preview(length int) string {
+	return s.item.Preview(length)
+}
+
+func (s SearchScore) AddChildren(children ...Render) error {
+	return s.item.AddChildren(children...)
+}
+
+func (s SearchScore) SetParent(parent Render) error {
+	return s.item.SetParent(parent)
+}
+
+func (s SearchScore) RemoveChildren(uids ...Uid) error {
+	return s.item.RemoveChildren(uids...)
+}
+
+func (s SearchScore) Children() []Render {
+	return s.item.Children()
+}
+
+func (s SearchScore) ChildrenRec(depth int) []Render {
+	return s.item.ChildrenRec(depth)
+}
+
+func (s SearchScore) ChildIndentLevel() int {
+	return s.item.ChildIndentLevel()
+}
+
+func (s SearchScore) Insert(index int, child Render) error {
+	return s.item.Insert(index, child)
+}
+
+func (s SearchScore) Move(op MoveOperation) error {
+	return s.item.Move(op)
 }
 
 type OrgFile struct {
@@ -281,6 +371,8 @@ func (of *OrgFile) GenerateEmbeddings() error {
 	return nil
 }
 
+// VectorSearch returns the top_n best-matching items for query, highest
+// score first, as SearchScore Renders.
 func (of *OrgFile) VectorSearch(query string, top_n int) (h []Render, err error) {
 	loadedEmbeddings := make(map[string]embeddings.Embedding)
 
@@ -312,8 +404,8 @@ func (of *OrgFile) VectorSearch(query string, top_n int) (h []Render, err error)
 	scores := []SearchScore{}
 	for uid, embed := range loadedEmbeddings {
 		scores = append(scores, SearchScore{
-			render: of.items[NewUid(uid)],
-			score:  embeddings.Similarity(query_embed[0][:], embed[:]),
+			item:  of.items[NewUid(uid)],
+			score: embeddings.Similarity(query_embed[0][:], embed[:]),
 		})
 	}
 
@@ -321,9 +413,16 @@ func (of *OrgFile) VectorSearch(query string, top_n int) (h []Render, err error)
 		return scores[i].score > scores[j].score
 	})
 
-	h = slice.Map(scores, func(s SearchScore) Render {
-		return s.render
-	})[:top_n]
+	if top_n > len(scores) {
+		top_n = len(scores)
+	}
+	if top_n < 0 {
+		top_n = 0
+	}
+
+	h = slice.Map(scores[:top_n], func(s SearchScore) Render {
+		return s
+	})
 
 	return
 }
