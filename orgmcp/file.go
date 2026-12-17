@@ -30,15 +30,16 @@ import (
 const key = "orgfile"
 
 // SearchScore is a search result: a Render item plus its relevance score.
-// It implements Render by delegating to the wrapped item, so scored results
-// can go through the ordinary printing path (see the SCORE column in
-// print.go, which reads Score()).
+// It implements Printable (the subset of Render that printing reads) by
+// delegating to the wrapped item, so scored results can go through the
+// ordinary printing path (see the SCORE column in print.go, which reads
+// Score()).
 type SearchScore struct {
 	item  Render
 	score float64
 }
 
-var _ Render = SearchScore{}
+var _ Printable = SearchScore{}
 
 func (s SearchScore) Score() float64 {
 	return s.score
@@ -84,44 +85,12 @@ func (s SearchScore) Render(builder *strings.Builder, depth int) {
 	s.item.Render(builder, depth)
 }
 
-func (s SearchScore) RenderMarkdown(builder *strings.Builder, depth int) {
-	s.item.RenderMarkdown(builder, depth)
-}
-
 func (s SearchScore) Preview(length int) string {
 	return s.item.Preview(length)
 }
 
-func (s SearchScore) AddChildren(children ...Render) error {
-	return s.item.AddChildren(children...)
-}
-
-func (s SearchScore) SetParent(parent Render) error {
-	return s.item.SetParent(parent)
-}
-
-func (s SearchScore) RemoveChildren(uids ...Uid) error {
-	return s.item.RemoveChildren(uids...)
-}
-
 func (s SearchScore) Children() []Render {
 	return s.item.Children()
-}
-
-func (s SearchScore) ChildrenRec(depth int) []Render {
-	return s.item.ChildrenRec(depth)
-}
-
-func (s SearchScore) ChildIndentLevel() int {
-	return s.item.ChildIndentLevel()
-}
-
-func (s SearchScore) Insert(index int, child Render) error {
-	return s.item.Insert(index, child)
-}
-
-func (s SearchScore) Move(op MoveOperation) error {
-	return s.item.Move(op)
 }
 
 type OrgFile struct {
@@ -372,8 +341,8 @@ func (of *OrgFile) GenerateEmbeddings() error {
 }
 
 // VectorSearch returns the top_n best-matching items for query, highest
-// score first, as SearchScore Renders.
-func (of *OrgFile) VectorSearch(query string, top_n int) (h []Render, err error) {
+// score first, as SearchScore Printables.
+func (of *OrgFile) VectorSearch(query string, top_n int) (h []Printable, err error) {
 	loadedEmbeddings := make(map[string]embeddings.Embedding)
 
 	var fileName string
@@ -420,7 +389,7 @@ func (of *OrgFile) VectorSearch(query string, top_n int) (h []Render, err error)
 		top_n = 0
 	}
 
-	h = slice.Map(scores[:top_n], func(s SearchScore) Render {
+	h = slice.Map(scores[:top_n], func(s SearchScore) Printable {
 		return s
 	})
 
