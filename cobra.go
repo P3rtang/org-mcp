@@ -147,7 +147,12 @@ var embedCommand = cobra.Command{
 	Short: "Generate embeddings for Org file content",
 	Long: `
 Generates vector embeddings for the content of an Org file. This can be used for tasks like semantic search or clustering.
-The command reads the specified Org file, extracts relevant content, and puts the resulting embeddings into the properties of the relevant org header.
+The command reads the specified Org file, extracts relevant content, and writes the resulting embeddings to a sibling
+<name>_embeddings.json file that vector_search reads.
+
+The embedding model and Ollama endpoint come from the environment:
+ORG_MCP_EMBED_MODEL (default "qwen3-embedding:0.6b") and ORG_MCP_OLLAMA_URL (default "http://localhost:11434").
+Switching models requires regenerating embeddings: vectors from different models are not comparable.
 `,
 	Run: func(cmd *cobra.Command, args []string) {
 		ctx := cmd.Context()
