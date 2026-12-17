@@ -47,9 +47,18 @@ type RenderMarkdown interface {
 }
 
 type Render interface {
+	Printable
 	RenderMarkdown
-	RenderOrg
 	WithChildren
+}
 
+// Printable is the subset of Render that column printing reads, composed
+// from the parts above: RenderOrg supplies RenderBase plus the org-mode
+// Render method used for CONTENT, Preview covers PREVIEW, and Children()
+// (the one WithChildren method printing needs, for CHILDREN_COUNT) is
+// declared directly instead of pulling in the child mutators.
+type Printable interface {
+	RenderOrg
 	Preview(length int) string
+	Children() []Render
 }

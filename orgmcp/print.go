@@ -26,6 +26,9 @@ const (
 	ColScheduled     Column = "SCHEDULED"
 	ColDeadline      Column = "DEADLINE"
 	ColClosed        Column = "CLOSED"
+	// SCORE is only populated for scored renders (e.g. vector_search results);
+	// it is empty for ordinary renders.
+	ColScore Column = "SCORE"
 	// used only for code blocks
 	ColLanguage Column = "LANGUAGE"
 )
@@ -45,6 +48,7 @@ var (
 	ColScheduledValue     = ColScheduled
 	ColDeadlineValue      = ColDeadline
 	ColClosedValue        = ColClosed
+	ColScoreValue         = ColScore
 	ColLanguageValue      = ColLanguage
 )
 
@@ -63,12 +67,13 @@ var AllColumns = []Column{
 	ColScheduled,
 	ColDeadline,
 	ColClosed,
+	ColScore,
 	ColLanguage,
 }
 
 var AllColumnsStr = strings.Join(slice.Map(AllColumns, func(c Column) string { return c.String() }), ", ")
 
-func (c Column) Value(r Render, quoteChars string) (val string) {
+func (c Column) Value(r Printable, quoteChars string) (val string) {
 	switch c {
 	case ColType:
 		val = string(reflect.TypeOf(r).String())
@@ -138,6 +143,10 @@ func (c Column) Value(r Render, quoteChars string) (val string) {
 			}
 		}
 
+	case ColScore:
+		if scored, ok := r.(interface{ Score() float64 }); ok {
+			val = fmt.Sprintf("%.4f", scored.Score())
+		}
 	case ColLanguage:
 		if code_block, ok := r.(*CodeBlock); ok && code_block.Language().IsSome() {
 			val = code_block.Language().Unwrap()
@@ -183,6 +192,8 @@ func (c *Column) UnmarshalJSON(input []byte) error {
 		*c = ColDeadline
 	case "CLOSED":
 		*c = ColClosed
+	case "SCORE":
+		*c = ColScore
 	default:
 		return fmt.Errorf("Unknown column type %s\n, potential values are: %s\n", col, AllColumnsStr)
 	}
@@ -195,7 +206,7 @@ type ColumnContent struct {
 	size    int
 }
 
-func PrintTable(r []Render, cols []Column) string {
+func PrintTable[T Printable](r []T, cols []Column) string {
 	builder := strings.Builder{}
 
 	columnContent := make([]ColumnContent, len(cols))
@@ -241,7 +252,7 @@ func PrintTable(r []Render, cols []Column) string {
 	return builder.String()
 }
 
-func PrintCsv(r []Render, cols []*Column) string {
+func PrintCsv[T Printable](r []T, cols []*Column) string {
 	builder := strings.Builder{}
 
 	for i, col := range cols {
