@@ -19,10 +19,12 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 		"<name>_embeddings.json file that vector_search reads. Run this after editing the org " +
 		"file so vector_search sees new and changed items; the new embeddings are picked up " +
 		"immediately, without restarting the server. The CLI equivalent is `org-mcp embed`. " +
-		"Warning: generation embeds all items before returning and can take a long time on " +
-		"larger files; some harnesses impose timeouts on tool calls, so prefer the CLI " +
-		"`org-mcp embed` for large org files. A timed-out call may still finish server-side — " +
-		"check the embeddings file's timestamp before retrying.",
+		"Unchanged items reuse their previous vectors, so regenerating after small edits only " +
+		"embeds what changed; a first generation (or after switching models) still embeds " +
+		"everything. Warning: that first generation can take a long time on larger files, " +
+		"and some harnesses impose timeouts on tool calls, so prefer the CLI `org-mcp embed` " +
+		"for large org files. A timed-out call may still finish server-side — check the " +
+		"embeddings file's timestamp before retrying.",
 	Callback: func(ctx context.Context, input RegenerateEmbeddingsInput, options mcp.FuncOptions) (resp []any, err error) {
 		filePath := options.DefaultPath
 		if input.Path != "" {
@@ -34,7 +36,7 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 			return
 		}
 
-		count, err := orgFile.GenerateEmbeddings()
+		stats, err := orgFile.GenerateEmbeddings()
 		if err != nil {
 			return
 		}
@@ -46,7 +48,9 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 
 		resp = []any{map[string]any{
 			"embeddings_file": embeddingsFile,
-			"items":           count,
+			"items":           stats.Total,
+			"generated":       stats.Generated,
+			"reused":          stats.Reused,
 			"model":           embeddings.Model(),
 			"ollama_url":      embeddings.BaseURL(),
 		}}
