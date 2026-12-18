@@ -2,7 +2,9 @@ package tools
 
 import (
 	"context"
+	"os"
 	"slices"
+	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
@@ -60,6 +62,16 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 		}
 
 		resp = append(resp, orgmcp.PrintCsv(searchResults, cols))
+
+		// Staleness hint: embeddings are only refreshed by an explicit
+		// regenerate_embeddings call, so say so when the org file has been
+		// edited since the embeddings file was written.
+		if orgInfo, statErr := os.Stat(filePath); statErr == nil {
+			embeddingsPath := strings.TrimSuffix(filePath, ".org") + "_embeddings.json"
+			if embInfo, statErr := os.Stat(embeddingsPath); statErr == nil && orgInfo.ModTime().After(embInfo.ModTime()) {
+				resp = append(resp, "Warning: the embeddings file is older than the org file; call regenerate_embeddings to refresh search results.")
+			}
+		}
 
 		return
 	},
