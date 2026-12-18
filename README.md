@@ -52,8 +52,9 @@ Convert Org files to Markdown for sharing or publishing.
 | `manage_text` | Add or update plain text content within headers |
 | `query_items` | Query headers with filters and return token-efficient CSV |
 | `vector_search` | Semantic search across all headers using embeddings |
+| `regenerate_embeddings` | Regenerate the embeddings file so `vector_search` sees recent edits |
 
-Embeddings are generated with `./org-mcp embed` against a local Ollama server (`/api/embed`). The model defaults to `qwen3-embedding:0.6b` and can be changed with the `ORG_MCP_EMBED_MODEL` environment variable (e.g. `embeddinggemma`); `ORG_MCP_OLLAMA_URL` overrides the endpoint (default `http://localhost:11434`). The same environment must be set for the server process so `vector_search` queries use the same model. Switching models requires regenerating embeddings — vectors from different models are not comparable.
+Embeddings are generated with the `regenerate_embeddings` tool (or the equivalent `./org-mcp embed` CLI command) against a local Ollama server (`/api/embed`). The model defaults to `qwen3-embedding:0.6b` and can be changed with the `ORG_MCP_EMBED_MODEL` environment variable (e.g. `embeddinggemma`); `ORG_MCP_OLLAMA_URL` overrides the endpoint (default `http://localhost:11434`). The same environment must be set for the server process so `vector_search` queries use the same model. Switching models requires regenerating embeddings — vectors from different models are not comparable.
 | `status_overview` | Get a summary of task statuses and a list of tags in use |
 
 - **Full support for basic org mode items**: Properties, tags, scheduled/deadline dates, CLOSED timestamps
