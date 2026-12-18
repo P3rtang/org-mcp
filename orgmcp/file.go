@@ -3,6 +3,8 @@ package orgmcp
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -289,58 +291,133 @@ func (of *OrgFile) SetName(name string) {
 	of.name = name
 }
 
-// GenerateEmbeddings embeds every top-level item and writes the resulting
-// map to the sibling <name>_embeddings.json file that VectorSearch reads.
-// It returns the number of items embedded.
-func (of *OrgFile) GenerateEmbeddings() (int, error) {
-	headers := []Render{}
-	contents := []string{}
-	embedMap := make(map[string]embeddings.Embedding)
+// EmbeddingStats reports what a GenerateEmbeddings run did: how many items
+// there are in total, how many reused their previously computed vector, and
+// how many were freshly embedded.
+type EmbeddingStats struct {
+	Total     int
+	Reused    int
+	Generated int
+}
 
+// embeddingHashes is the sidecar written next to the embeddings file: the
+// SHA-256 of each item's rendered content, plus the model/endpoint the
+// vectors came from. It lets regeneration reuse vectors for unchanged items
+// (and invalidates the cache wholesale when the model or endpoint changes).
+type embeddingHashes struct {
+	Model     string            `json:"model"`
+	OllamaURL string            `json:"ollama_url"`
+	Hashes    map[string]string `json:"hashes"`
+}
+
+// GenerateEmbeddings embeds every top-level item whose rendered content
+// changed since the previous generation (unchanged items reuse their stored
+// vector) and writes the resulting map to the sibling
+// <name>_embeddings.json file that VectorSearch reads, plus the hash
+// sidecar. Embedding every item in one request is slow on large files and
+// can exceed harness tool-call timeouts; incremental regeneration keeps
+// repeat runs after small edits fast, while a first generation (or a model
+// switch, which invalidates the cache) still embeds everything.
+func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
+	stats := EmbeddingStats{}
+
+	var fileName, hashesFileName string
+	if of.name == "" {
+		fileName = "embeddings.json"
+		hashesFileName = "embeddings.hashes.json"
+	} else {
+		fileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
+		hashesFileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.hashes.json"
+	}
+
+	currentHashes := make(map[string]string)
+	contents := make(map[string]string)
 	for _, r := range of.items {
 		builder := strings.Builder{}
 		r.Render(&builder, 0)
-		contents = append(contents, builder.String())
-		headers = append(headers, r)
+		content := builder.String()
+		uid := r.Uid().String()
+		contents[uid] = content
+		sum := sha256.Sum256([]byte(content))
+		currentHashes[uid] = hex.EncodeToString(sum[:])
+	}
+	stats.Total = len(contents)
+
+	// Load the previous generation, if any, and trust it only when the
+	// sidecar matches the current model/endpoint.
+	cachedVectors := make(map[string]embeddings.Embedding)
+	cachedHashes := make(map[string]string)
+	if raw, err := os.ReadFile(hashesFileName); err == nil {
+		var sidecar embeddingHashes
+		if json.Unmarshal(raw, &sidecar) == nil &&
+			sidecar.Model == embeddings.Model() &&
+			sidecar.OllamaURL == embeddings.BaseURL() {
+			if rawVectors, err := os.ReadFile(fileName); err == nil {
+				if json.Unmarshal(rawVectors, &cachedVectors) == nil {
+					cachedHashes = sidecar.Hashes
+				}
+			}
+		}
 	}
 
-	embeds, err := embeddings.Generate(contents)
+	embedMap := make(map[string]embeddings.Embedding, len(contents))
+	var toGenerateUIDs []string
+	var toGenerateContents []string
+	for uid, hash := range currentHashes {
+		if vector, ok := cachedVectors[uid]; ok && cachedHashes[uid] == hash {
+			embedMap[uid] = vector
+			stats.Reused++
+		} else {
+			toGenerateUIDs = append(toGenerateUIDs, uid)
+			toGenerateContents = append(toGenerateContents, contents[uid])
+		}
+	}
 
+	if len(toGenerateContents) > 0 {
+		embeds, err := embeddings.Generate(toGenerateContents)
+		if err != nil {
+			return stats, err
+		}
+		if len(embeds) < len(toGenerateContents) {
+			return stats, fmt.Errorf("Embedding generation did not return the required amount of rows.")
+		}
+		for i, uid := range toGenerateUIDs {
+			embedMap[uid] = embeds[i]
+		}
+		stats.Generated = len(toGenerateContents)
+	}
+
+	if err := writeJSONFile(fileName, embedMap); err != nil {
+		return stats, err
+	}
+	sidecar := embeddingHashes{
+		Model:     embeddings.Model(),
+		OllamaURL: embeddings.BaseURL(),
+		Hashes:    currentHashes,
+	}
+	if err := writeJSONFile(hashesFileName, sidecar); err != nil {
+		return stats, err
+	}
+
+	return stats, nil
+}
+
+func writeJSONFile(fileName string, value any) error {
+	file, err := os.Create(fileName)
 	if err != nil {
-		return 0, err
+		return err
 	}
+	defer file.Close()
 
-	if len(embeds) < len(contents) {
-		return 0, fmt.Errorf("Embedding generation did not return the required amount of rows.")
-	}
-
-	for i, header := range headers {
-		embedMap[header.Uid().String()] = embeds[i]
-	}
-
-	var fileName string
-	if of.name == "" {
-		fileName = "embeddings.json"
-	} else {
-		fileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
-	}
-
-	embedFile, err := os.Create(fileName)
-	if err != nil {
-		return 0, err
-	}
-
-	defer embedFile.Close()
-
-	encoder := json.NewEncoder(embedFile)
+	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
 
-	if err := encoder.Encode(embedMap); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to encode embeddings: %v\n", err)
-		return 0, err
+	if err := encoder.Encode(value); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to encode %s: %v\n", fileName, err)
+		return err
 	}
 
-	return len(embedMap), nil
+	return nil
 }
 
 // VectorSearch returns the top_n best-matching items for query, highest
