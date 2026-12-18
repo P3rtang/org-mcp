@@ -18,7 +18,11 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 		"via Ollama (ORG_MCP_EMBED_MODEL / ORG_MCP_OLLAMA_URL) and rewrites the sibling " +
 		"<name>_embeddings.json file that vector_search reads. Run this after editing the org " +
 		"file so vector_search sees new and changed items; the new embeddings are picked up " +
-		"immediately, without restarting the server. The CLI equivalent is `org-mcp embed`.",
+		"immediately, without restarting the server. The CLI equivalent is `org-mcp embed`. " +
+		"Warning: generation embeds all items before returning and can take a long time on " +
+		"larger files; some harnesses impose timeouts on tool calls, so prefer the CLI " +
+		"`org-mcp embed` for large org files. A timed-out call may still finish server-side — " +
+		"check the embeddings file's timestamp before retrying.",
 	Callback: func(ctx context.Context, input RegenerateEmbeddingsInput, options mcp.FuncOptions) (resp []any, err error) {
 		filePath := options.DefaultPath
 		if input.Path != "" {
