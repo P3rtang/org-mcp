@@ -289,7 +289,10 @@ func (of *OrgFile) SetName(name string) {
 	of.name = name
 }
 
-func (of *OrgFile) GenerateEmbeddings() error {
+// GenerateEmbeddings embeds every top-level item and writes the resulting
+// map to the sibling <name>_embeddings.json file that VectorSearch reads.
+// It returns the number of items embedded.
+func (of *OrgFile) GenerateEmbeddings() (int, error) {
 	headers := []Render{}
 	contents := []string{}
 	embedMap := make(map[string]embeddings.Embedding)
@@ -304,11 +307,11 @@ func (of *OrgFile) GenerateEmbeddings() error {
 	embeds, err := embeddings.Generate(contents)
 
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	if len(embeds) < len(contents) {
-		return fmt.Errorf("Embedding generation did not return the required amount of rows.")
+		return 0, fmt.Errorf("Embedding generation did not return the required amount of rows.")
 	}
 
 	for i, header := range headers {
@@ -324,7 +327,7 @@ func (of *OrgFile) GenerateEmbeddings() error {
 
 	embedFile, err := os.Create(fileName)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	defer embedFile.Close()
@@ -334,10 +337,10 @@ func (of *OrgFile) GenerateEmbeddings() error {
 
 	if err := encoder.Encode(embedMap); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to encode embeddings: %v\n", err)
-		return err
+		return 0, err
 	}
 
-	return nil
+	return len(embedMap), nil
 }
 
 // VectorSearch returns the top_n best-matching items for query, highest
