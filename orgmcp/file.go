@@ -357,7 +357,7 @@ func (of *OrgFile) VectorSearch(query string, top_n int) (h []Printable, err err
 
 	embedFile, err := os.Open(fileName)
 	if err != nil {
-		return
+		return nil, fmt.Errorf("embeddings file %s not found; call regenerate_embeddings (or run `org-mcp embed`) to create it: %w", fileName, err)
 	}
 
 	defer embedFile.Close()
