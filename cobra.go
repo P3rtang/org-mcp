@@ -171,12 +171,12 @@ Switching models requires regenerating embeddings: vectors from different models
 			os.Exit(1)
 		}
 
-		count, err := orgFile.GenerateEmbeddings()
+		stats, err := orgFile.GenerateEmbeddings()
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to generate embeddings for %s: %v", file, err))
 			os.Exit(1)
 		}
-		logger.Info(fmt.Sprintf("Generated embeddings for %d items in %s", count, file))
+		logger.Info(fmt.Sprintf("Embeddings for %d items in %s (%d generated, %d reused)", stats.Total, file, stats.Generated, stats.Reused))
 
 		_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, file)
 		if err != nil {
