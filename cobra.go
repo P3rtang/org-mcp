@@ -63,6 +63,7 @@ This command can be simply run without the "serve" subcommand, as it is the defa
 		server.AddTool(&tools.BulletTool)
 		server.AddTool(&tools.StatusTool)
 		server.AddTool(&tools.VectorSearch)
+		server.AddTool(&tools.RegenerateEmbeddings)
 		server.AddTool(&tools.TextTool)
 		server.AddTool(&tools.QueryTableTool)
 		server.AddTool(&tools.ManageTableTool)
@@ -170,7 +171,12 @@ Switching models requires regenerating embeddings: vectors from different models
 			os.Exit(1)
 		}
 
-		err = orgFile.GenerateEmbeddings()
+		count, err := orgFile.GenerateEmbeddings()
+		if err != nil {
+			logger.Error(fmt.Sprintf("Failed to generate embeddings for %s: %v", file, err))
+			os.Exit(1)
+		}
+		logger.Info(fmt.Sprintf("Generated embeddings for %d items in %s", count, file))
 
 		_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, file)
 		if err != nil {
