@@ -43,6 +43,10 @@ Convert Org files to Markdown for sharing or publishing.
 ./org-mcp export --input my-tasks.org --output README.md
 ```
 
+MCP tools also accept `.md` / `.markdown` file paths directly: files are parsed with
+the Markdown front-end and edits are written back as Markdown, so exported files
+can be edited and managed without a separate import step.
+
 ## Features
 
 | Tool | Description |

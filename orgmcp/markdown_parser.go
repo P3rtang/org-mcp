@@ -28,6 +28,10 @@ func NewMarkdownParser() *MarkdownParser {
 
 var _ Parser = (*MarkdownParser)(nil)
 
+func (MarkdownParser) FileType() FileType {
+	return MarkdownFileType
+}
+
 func OrgFileFromMarkdown(ctx context.Context, r io.Reader) result.Result[*OrgFile] {
 	return OrgFileFromParser(ctx, NewMarkdownParser(), r)
 }

@@ -17,7 +17,7 @@ import (
 
 type BulletInput struct {
 	Bullets      []mcp.OneOf[*BulletInputUnion] `json:"bullets" jsonschema:"description=List of bullet point operations to perform."`
-	Path         string                         `json:"path,omitempty" jsonschema:"description=Optional file path; defaults to ./.tasks.org."`
+	Path         string                         `json:"path,omitempty" jsonschema:"description=Optional Org/Markdown file path; defaults to ./.tasks.org."`
 	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
 	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true"`
 	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`

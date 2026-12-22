@@ -91,7 +91,7 @@ func (mcb *ManageCodeBlockInputUnion) FromJSON(data []byte) error {
 
 type ManageCodeBlockInput struct {
 	Items        []CodeBlockUnion `json:"items"`
-	Path         string           `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	Path         string           `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool             `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
 	HideAffected bool             `json:"hide_affected,omitempty" jsonschema:"description=Hide affected items from response.,default=false"`
 	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`

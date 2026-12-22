@@ -11,7 +11,7 @@ import (
 )
 
 type RegenerateEmbeddingsInput struct {
-	Path string `json:"path,omitempty" jsonschema:"description=Org file to embed (default ./.tasks.org)."`
+	Path string `json:"path,omitempty" jsonschema:"description=Org or Markdown file to embed (default ./.tasks.org)."`
 }
 
 var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{

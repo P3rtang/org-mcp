@@ -22,8 +22,8 @@ func indexOrgFile(of *orgmcp.OrgFile) {
 	_ = ix.IndexFile(of)
 }
 
-// LoadOrgFile loads an OrgFile from the given file path.
-// It opens the file, reads it using OrgFileFromReader, and returns the result.
+// LoadOrgFile loads an OrgFile from the given file path, selecting the
+// Org or Markdown parser from the file extension.
 func LoadOrgFile(ctx context.Context, filePath string) (*orgmcp.OrgFile, error) {
 	file, err := os.Open(filePath)
 	if err != nil {
@@ -31,7 +31,7 @@ func LoadOrgFile(ctx context.Context, filePath string) (*orgmcp.OrgFile, error) 
 	}
 	defer file.Close()
 
-	of, err := orgmcp.OrgFileFromReader(ctx, file).Split()
+	of, err := orgmcp.OrgFileFromReaderForPath(ctx, filePath, file).Split()
 	if err != nil {
 		return nil, err
 	}

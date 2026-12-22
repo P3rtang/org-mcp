@@ -16,7 +16,7 @@ import (
 type VectorSearchInput struct {
 	Query   string           `json:"query" jsonschema:"description=Search query.,required=true"`
 	TopN    int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 3; negative is an error)."`
-	Path    string           `json:"path,omitempty" jsonschema:"description=Org file or directory (recursive *.org); default ./.tasks.org."`
+	Path    string           `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org); default ./.tasks.org."`
 	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
 	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
 }
