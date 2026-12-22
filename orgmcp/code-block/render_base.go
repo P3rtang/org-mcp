@@ -15,6 +15,8 @@ func (c *CodeBlock) ParentUid() Uid   { return c.parent.Uid() }
 func (c *CodeBlock) Level() int       { return c.parent.Level() + 1 }
 func (c *CodeBlock) IndentLevel() int { return c.parent.ChildIndentLevel() }
 func (c *CodeBlock) Path() string     { return c.parent.Path() + "/" + c.Uid().String() }
+func (c *CodeBlock) TypeName() string { return "codeblock" }
+
 func (c *CodeBlock) File() string {
 	if c.parent == nil {
 		return ""

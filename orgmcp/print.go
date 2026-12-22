@@ -2,7 +2,6 @@ package orgmcp
 
 import (
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -85,7 +84,7 @@ var AllColumnsStr = strings.Join(slice.Map(AllColumns, func(c Column) string { r
 func (c Column) Value(r Printable, quoteChars string) (val string) {
 	switch c {
 	case ColType:
-		val = string(reflect.TypeOf(r).String())
+		val = r.TypeName()
 	case ColUid:
 		val = string(r.Uid().String())
 	case ColPreview:

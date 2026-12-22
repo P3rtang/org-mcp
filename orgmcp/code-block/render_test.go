@@ -46,6 +46,7 @@ func (m *mockParent) IndentLevel() int                       { return m.indentLe
 func (m *mockParent) ChildIndentLevel() int                  { return m.childIndent }
 func (m *mockParent) Location(map[Uid]int) int               { return 0 }
 func (m *mockParent) Path() string                           { return "" }
+func (m *mockParent) TypeName() string                       { return "header" }
 func (m *mockParent) File() string                           { return "" }
 func (m *mockParent) Status() RenderStatus                   { return "" }
 func (m *mockParent) CheckProgress() option.Option[Progress] { return option.None[Progress]() }

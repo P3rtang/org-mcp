@@ -759,6 +759,8 @@ func (of *OrgFile) Path() string {
 
 // File is the OrgFile root's own load path; every other item's File()
 // walks its parent chain up to here.
+func (of *OrgFile) TypeName() string { return "file" }
+
 func (of *OrgFile) File() string {
 	return of.name
 }

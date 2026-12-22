@@ -41,7 +41,7 @@ func (cl ColumnList) GetSchema() map[string]any {
 List of columns to include in the output. If not specified defaults to [UID ; PREVIEW].
 
 ## Available columns
-  - TYPE: The type of the item (e.g. headline, list item, etc.)
+  - TYPE: The type of the item: header, bullet, text, table, codeblock, or file (the OrgFile root).
   - UID: The unique identifier of the item.
   - PREVIEW: A short preview of the item's content (first 100 characters).
   - CONTENT: The full content of the item, including all text and metadata.
