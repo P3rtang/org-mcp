@@ -185,6 +185,10 @@
      - [ ] Benchmark performance: compare cached vs non-cached search times
      - [ ] Document the caching strategy in README or docs/
      - [ ] Document maintenance procedures (cache clearing, troubleshooting)
+     - [x] Central SQLite index + search_memory implemented: sqlc schema/queries, refresh-on-search (no daemon), embeddings mirrored only at regenerate time (PR 45)
+     - [x] org-mcp prune-index CLI added (--all clears the whole index); dead temp-fixture rows pruned from the real user index
+     - [x] TestMain isolation in all test packages so tests never register fixtures in the real index DB
+     - [ ] Merge PR stack in order: 43 to development, retarget 44 to development and merge, retarget 45 to development and merge (CI runs on each development retarget)
 ** Bullets
    :PROPERTIES:
    :ID: 51396790
@@ -508,7 +512,7 @@
     - [ ] Create ~export_to_notion~ MCP tool.
     - [ ] Implement unit tests for the block converter.
     - [ ] Integration tests with a test Notion workspace.
-** PROG Tool Design & AI UX Improvements [4/13] :ux:ui:design:
+** PROG Tool Design & AI UX Improvements [3/12] :ux:ui:design:
    :PROPERTIES:
    :ID: 30384709
    :END:
@@ -571,10 +575,10 @@
     - [ ] *Decision Resolved: Temporary UIDs (AI-Specified)*: AI can specify a `temp_uid` (e.g., `temp:new-header`) in an `add` operation. This ID is registered in the in-memory `items` map immediately, allowing subsequent operations in the same call to reference it. Not persisted to disk.
     * *Technical Design: Temporary IDs (AI-Only)*: Implement `temp:[random]` prefix for in-memory-only addressing. UIDs are valid only for the duration of a single `tools/call` JSON-RPC execution.
     * *Implementation*: `OrgFile.RegisterTemp(Render) Uid` will be called during `AddChildren`. `GetUid` will resolve both stable and `temp:` prefixed IDs.
-   - [ ] *Strategic Gap*: `OrgFileFromReader` panics on top-level text. High priority fix.
-   - [ ] *Strategic Gap*: `items` map doesn't sync after `add` operations. Fix required for 'Temporary IDs'.
-   - [ ] *Design Decision*: Support `#+NAME` as a stable UID for Tables.
-   - [x] *Decision Resolved: Naming Stability*: `#+NAME` is the primary UID. If the user changes it, the AI must re-discover it via `query_items`. Not a system-level concern.
+    - [ ] *Strategic Gap*: `OrgFileFromReader` panics on top-level text. High priority fix.
+    - [ ] *Strategic Gap*: `items` map doesn't sync after `add` operations. Fix required for 'Temporary IDs'.
+    - [ ] *Design Decision*: Support `#+NAME` as a stable UID for Tables.
+    - [x] *Decision Resolved: Naming Stability*: `#+NAME` is the primary UID. If the user changes it, the AI must re-discover it via `query_items`. Not a system-level concern.
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
