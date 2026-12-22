@@ -86,6 +86,38 @@ func OrgFileFromReaderForPath(ctx context.Context, path string, r io.Reader) res
 	return OrgFileFromParser(ctx, ParserForPath(path), r)
 }
 
+// rebuildIndex builds the UID index from the final item tree. Building it
+// after parsing completes means metadata comments that assign an ID after
+// earlier children were yielded (for example a standalone ID comment in
+// Markdown) are reflected in every item's final UID. It also rejects duplicate
+// UIDs across the whole file instead of silently dropping or shadowing items.
+func (of *OrgFile) rebuildIndex() error {
+	of.items = map[Uid]Render{NewUid(0): of}
+
+	var walk func(parent Render) error
+	walk = func(parent Render) error {
+		if header, ok := parent.(*Header); ok {
+			header.childrenUids = make(map[Uid]bool, len(header.children))
+		}
+		for _, child := range parent.Children() {
+			uid := child.Uid()
+			if existing, exists := of.items[uid]; exists {
+				return fmt.Errorf(DUPLICATE_FILE_UID, of, uid.String(), existing)
+			}
+			of.items[uid] = child
+			if header, ok := parent.(*Header); ok {
+				header.childrenUids[uid] = true
+			}
+			if err := walk(child); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	return walk(of)
+}
+
 // OrgFileFromParser assembles an OrgFile from items emitted by the given
 // syntax front-end. It handles only shared document scaffolding (attaching
 // items to their resolved parents, UIDs, location table and ordering), so
@@ -104,11 +136,8 @@ func OrgFileFromParser(ctx context.Context, parser Parser, r io.Reader) result.R
 	}
 
 	org_file := &OrgFile{
-		items:    map[Uid]Render{},
 		fileType: fileType,
 	}
-
-	org_file.items[NewUid(0)] = org_file
 
 	peek_reader := reader.NewPeekReader(bufio.NewReader(r))
 
@@ -127,8 +156,13 @@ func OrgFileFromParser(ctx context.Context, parser Parser, r io.Reader) result.R
 			parent = org_file
 		}
 
-		parent.AddChildren(item)
-		org_file.items[item.Uid()] = item
+		if err := parent.AddChildren(item); err != nil {
+			return result.Err[*OrgFile](err)
+		}
+	}
+
+	if err := org_file.rebuildIndex(); err != nil {
+		return result.Err[*OrgFile](err)
 	}
 
 	org_file.BuildLocationTable()

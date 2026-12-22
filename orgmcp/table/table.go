@@ -83,6 +83,11 @@ func (t *Table) GetTypes() string {
 	return t.types
 }
 
+// SetTypes sets the table's #+TYPE: metadata hint row.
+func (t *Table) SetTypes(types string) {
+	t.types = types
+}
+
 // Assert Table is a Render interface
 var _ Render = (*Table)(nil)
 

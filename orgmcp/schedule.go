@@ -87,7 +87,7 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 
 	content := string(bytes)
 
-	r := regexp.MustCompile(".*SCHEDULED: <(.*?)( .*?)?>.*")
+	r := regexp.MustCompile("(?i).*SCHEDULED: <(.*?)( .*?)?>.*")
 	matches := r.FindStringSubmatch(content)
 	// fmt.Fprintf(os.Stderr, "matches: %v", matches)
 
@@ -100,7 +100,7 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 		}
 	}
 
-	r = regexp.MustCompile(".*DEADLINE: <(.*?)( .*?)?>.*")
+	r = regexp.MustCompile("(?i).*DEADLINE: <(.*?)( .*?)?>.*")
 	matches = r.FindStringSubmatch(content)
 	// fmt.Fprintf(os.Stderr, "matches: %v", matches)
 
@@ -113,7 +113,7 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 		}
 	}
 
-	r = regexp.MustCompile(`.*CLOSED: \[(.*?)( .*?)?( .*?)?\].*`)
+	r = regexp.MustCompile(`(?i).*CLOSED: \[(.*?)( .*?)?( .*?)?\].*`)
 	matches = r.FindStringSubmatch(content)
 
 	if len(matches) != 0 {
