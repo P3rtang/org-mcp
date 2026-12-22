@@ -6,6 +6,15 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
+// SetName sets the table's short name (the part after #+NAME:), mirroring
+// codeblock.SetName. Used when a leading #+NAME: line was captured by the
+// caller before the table parser ran.
+func (t *Table) SetName(s string) {
+	if s != "" {
+		t.uid = NewUid(s)
+	}
+}
+
 func (t *Table) Uid() Uid {
 	if t.parent == nil {
 		return t.uid

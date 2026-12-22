@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/p3rtang/org-mcp/embeddings"
@@ -35,6 +36,13 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 		orgFile, err := mcp.LoadOrgFile(ctx, filePath)
 		if err != nil {
 			return
+		}
+
+		// Persist any freshly assigned header :ID:s before embedding:
+		// vectors are keyed by UID, and an unpersisted ID is re-randomised
+		// on the next load, which would make its vector unfindable.
+		if _, err := mcp.WriteOrgFileToDisk(ctx, orgFile, filePath); err != nil {
+			return nil, fmt.Errorf("could not persist header IDs before embedding %s: %w", filePath, err)
 		}
 
 		stats, err := orgFile.GenerateEmbeddings()

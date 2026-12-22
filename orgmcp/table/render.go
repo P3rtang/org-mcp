@@ -24,14 +24,18 @@ func (t *Table) Render(
 		}
 	}
 
+	// org-mode binds #+NAME:/#+TYPE: to the element that follows them,
+	// so they must precede the rows. Writing them after the rows would
+	// name the next block instead (and our own parser would eat a
+	// following codeblock's #+NAME: line into this table).
+	fmt.Fprintf(builder, "%s#+NAME: %s\n", indentStr, t.uid)
+	fmt.Fprintf(builder, "%s#+TYPE: %s\n", indentStr, t.types)
+
 	for _, row := range t.rows {
 		builder.WriteString(indentStr)
 		row.Render(builder, colWidth)
 		builder.WriteRune('\n')
 	}
-
-	fmt.Fprintf(builder, "%s#+NAME: %s\n", indentStr, t.uid)
-	fmt.Fprintf(builder, "%s#+TYPE: %s\n", indentStr, t.types)
 }
 
 func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {}

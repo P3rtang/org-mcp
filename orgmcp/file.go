@@ -194,6 +194,18 @@ func ParseIndentedLine(r *reader.PeekReader, parent Render, name option.Option[s
 	trimmed := strings.TrimSpace(string(bytes))
 	// fmt.Fprintf(os.Stderr, "Indented: %s\n", string(bytes))
 
+	// A #+NAME: captured by an enclosing call names the following block,
+	// table or codeblock alike. (Codeblocks apply it at their own return
+	// site below; tables need the same treatment or they fall back to a
+	// random uid.)
+	applyName := func(item Render) {
+		if name.IsSome() {
+			if tbl, ok := item.(*table.Table); ok {
+				tbl.SetName(name.Unwrap())
+			}
+		}
+	}
+
 	if len(trimmed) == 0 {
 		r.Discard()
 		return option.Some(&PlainText{content: "", indent: 0}).Cast[Render]()
@@ -207,6 +219,7 @@ func ParseIndentedLine(r *reader.PeekReader, parent Render, name option.Option[s
 	case '|':
 		t, err := table.NewTableFromReader(r)
 		if err == nil {
+			applyName(&t)
 			// fall through to plain text
 			return option.Some(&t).Cast[Render]()
 		}
@@ -234,6 +247,7 @@ func ParseIndentedLine(r *reader.PeekReader, parent Render, name option.Option[s
 
 			t, err := table.NewTableFromReader(r)
 			if err == nil {
+				applyName(&t)
 				// fall through to plain text
 				return option.Some(&t).Cast[Render]()
 			}
@@ -337,10 +351,15 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 	currentHashes := make(map[string]string)
 	contents := make(map[string]string)
 	for _, r := range of.items {
+		uid := r.Uid().String()
+		if uid == "0" {
+			// The OrgFile root is not a searchable item; embedding it
+			// pollutes results with an empty row ranked by noise.
+			continue
+		}
 		builder := strings.Builder{}
 		r.Render(&builder, 0)
 		content := builder.String()
-		uid := r.Uid().String()
 		contents[uid] = content
 		currentHashes[uid] = hashContent(content)
 	}
@@ -456,6 +475,10 @@ func (of *OrgFile) LoadEmbeddings() (map[string]embeddings.Embedding, error) {
 func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[string]embeddings.Embedding) []SearchScore {
 	scores := []SearchScore{}
 	for uid, embed := range loaded {
+		if uid == "0" {
+			// Legacy embeddings files may contain the root; never surface it.
+			continue
+		}
 		item, ok := of.items[NewUid(uid)]
 		if !ok || item == nil || len(embed) != len(queryEmbed) {
 			continue

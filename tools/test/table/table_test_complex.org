@@ -2,24 +2,26 @@
   :PROPERTIES:
   :ID: 11111111
   :END:
+  #+NAME: multi_table_1
+  #+TYPE: 
   | A | B | C |
   |---+---+---|
   | 1 | 2 | 3 |
   | 4 | 5 | 6 |
-  #+NAME: multi_table_1
-  #+TYPE: 
   Some text between tables
+  #+NAME: multi_table_2
+  #+TYPE: 
   | X | Y |
   |---+---|
   | a | b |
   | c | d |
   | e | f |
-  #+NAME: multi_table_2
-  #+TYPE: 
 * Header with empty rows
   :PROPERTIES:
   :ID: 22222222
   :END:
+  #+NAME: empty_rows_table
+  #+TYPE: 
   | Col1 | Col2 |
   |------+------|
   | a    | b    |
@@ -27,16 +29,14 @@
   | c    | d    |
   |      |      |
   | e    | f    |
-  #+NAME: empty_rows_table
-  #+TYPE: 
 * Header with single row table
   :PROPERTIES:
   :ID: 33333333
   :END:
-  | OnlyHeader |
-  |------------|
   #+NAME: single_row_table
   #+TYPE: 
+  | OnlyHeader |
+  |------------|
 * Header with no table
   :PROPERTIES:
   :ID: 44444444

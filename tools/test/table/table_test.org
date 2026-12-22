@@ -2,8 +2,8 @@
   :PROPERTIES:
   :ID: 42829732
   :END:
+  #+NAME: table_349032
+  #+TYPE: 
   | Col 1   | Col 2   | Col 3   |
   |---------+---------+---------|
   | Value 1 | Value 2 | Value 3 |
-  #+NAME: table_349032
-  #+TYPE: 
