@@ -124,7 +124,12 @@ func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		header.Tags = option.Some(TagList(h.Tags))
 	}
 
-	parent.AddChildren(&header)
+	// Propagate: ignoring this reported a phantom success when the
+	// parent cannot hold headers (bullet, table, plain text).
+	res.err = parent.AddChildren(&header)
+	if res.err != nil {
+		return
+	}
 
 	res.affectedItems[parent.Uid()] = &header
 

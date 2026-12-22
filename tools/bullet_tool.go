@@ -86,6 +86,18 @@ func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res App
 		return
 	}
 
+	// NewBullet registers itself with the parent and ignores
+	// AddChildren errors, so validate here: only headers, bullets and
+	// the file root can hold bullets. (Tables/plain text reported a
+	// phantom success before — the bullet was parented but never
+	// attached anywhere it would render.)
+	switch parent.(type) {
+	case *orgmcp.Header, *orgmcp.Bullet, *orgmcp.OrgFile:
+	default:
+		res.err = fmt.Errorf("Parent uid %s is a %T, which cannot contain bullets; parent must be a header, a bullet, or the file root (uid 0).", b.Parent, parent)
+		return
+	}
+
 	bullet := orgmcp.NewBullet(parent, orgmcp.NewBulletStatus(b.Status))
 
 	bullet.SetContent(b.Content)
@@ -237,7 +249,9 @@ func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions)
 		}
 
 		if res.err != nil {
-			resp = append(resp, res.err)
+			// Append the message, not the error value: a raw error
+			// marshals to {} over JSON (unexported fields only).
+			resp = append(resp, res.err.Error())
 		}
 
 		maps.Copy(affectedItems, res.affectedItems)

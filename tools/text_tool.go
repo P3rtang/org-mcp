@@ -122,7 +122,11 @@ func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Apply
 
 	for c := range strings.SplitSeq(t.Content, "\n") {
 		newPlainText := orgmcp.NewPlainText(c)
-		parentUid.AddChildren(&newPlainText)
+		// Propagate: ignoring this reported a phantom success when the
+		// parent cannot hold text (table, plain text).
+		if res.err = parentUid.AddChildren(&newPlainText); res.err != nil {
+			return
+		}
 
 		res.affectedItems[newPlainText.Uid()] = &newPlainText
 	}

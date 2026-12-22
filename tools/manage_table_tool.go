@@ -270,6 +270,11 @@ type RemoveTableColumn struct {
 }
 
 func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if a.Row < 0 {
+		res.err = fmt.Errorf(ROW_NEGATIVE, a.Row)
+		return
+	}
+
 	var t *table.Table
 
 	t, res.err = getTable(ctx, a.Uid)
@@ -291,6 +296,11 @@ func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 func (u *UpdateTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if u.Row < 0 {
+		res.err = fmt.Errorf(ROW_NEGATIVE, u.Row)
+		return
+	}
+
 	var t *table.Table
 
 	t, res.err = getTable(ctx, u.Uid)
@@ -315,6 +325,11 @@ func (u *UpdateTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 func (r *RemoveTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if r.Row < 0 {
+		res.err = fmt.Errorf(ROW_NEGATIVE, r.Row)
+		return
+	}
+
 	var t *table.Table
 
 	t, res.err = getTable(ctx, r.Uid)
@@ -417,7 +432,9 @@ var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 			res := i.Value.Apply(ctx)
 
 			if res.err != nil {
-				resp = append(resp, res.err)
+				// Append the message, not the error value: a raw error
+				// marshals to {} over JSON (unexported fields only).
+				resp = append(resp, res.err.Error())
 			} else if res.raw != "" {
 				resp = append(resp, res.raw)
 			} else if res.rows != nil {
