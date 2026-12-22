@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -45,6 +46,75 @@ func TestValidationErrors(t *testing.T) {
 		t.Errorf("query_items empty items: expected filter error, got %v", err)
 	}
 }
+
+// Pagination: default limit 100 with a truncation warning naming the
+// total, offset continues withoutContext, explicit limit 0 lifts the cap.
+func TestQueryItemsPagination(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 150; i++ {
+		fmt.Fprintf(&b, "* TODO Item %03d\n  :PROPERTIES:\n  :ID: %d\n  :END:\n", i, 1000+i)
+	}
+	dir := writeOrgTree(t, map[string]string{"many.org": b.String()})
+	path := filepath.Join(dir, "many.org")
+
+	query := func(limit *int, offset int) (string, error) {
+		out, err := tools.ViewTool.Callback(context.Background(), tools.ViewInput{
+			Path:   path,
+			Items:  []tools.ViewItem{{Depth: intPtr(0)}},
+			Limit:  limit,
+			Offset: offset,
+		}, mcp.FuncOptions{})
+		if err != nil {
+			return "", err
+		}
+		return joinResp(out), nil
+	}
+	rows := func(out string) int {
+		lines := strings.Split(strings.TrimSpace(strings.Split(out, "\nWarning:")[0]), "\n")
+		return len(lines) - 1 // minus header
+	}
+
+	out, err := query(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(out); got != 100 {
+		t.Errorf("default limit: got %d rows, want 100", got)
+	}
+	if !strings.Contains(out, "of 150 total") || !strings.Contains(out, "offset=100") {
+		t.Errorf("default limit: expected truncation warning with total/offset, got tail:\n%s", out[max(0, len(out)-300):])
+	}
+
+	out, err = query(nil, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(out); got != 50 {
+		t.Errorf("second page: got %d rows, want 50", got)
+	}
+	if !strings.Contains(out, "Item 149") || strings.Contains(out, "Item 000") {
+		t.Errorf("second page should start after Item 099 and include Item 149:\n%s", out[max(0, len(out)-300):])
+	}
+
+	zero := 0
+	out, err = query(&zero, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows(out); got != 150 {
+		t.Errorf("explicit limit 0: got %d rows, want 150 (unlimited)", got)
+	}
+
+	neg := -1
+	if _, err := query(&neg, 0); err == nil || !strings.Contains(err.Error(), "limit must not be negative") {
+		t.Errorf("negative limit: expected error, got %v", err)
+	}
+	if _, err := query(nil, -1); err == nil || !strings.Contains(err.Error(), "offset must not be negative") {
+		t.Errorf("negative offset: expected error, got %v", err)
+	}
+}
+
+func intPtr(v int) *int { return &v }
 
 // query_items status matching is case-insensitive, as documented.
 func TestQueryItemsStatusCaseInsensitive(t *testing.T) {
