@@ -14,26 +14,21 @@ import (
 )
 
 type SearchMemoryInput struct {
-	Query    string           `json:"query,omitempty" jsonschema:"description=Optional semantic search query. When given, candidates are ranked by vector similarity (embeddings must exist from regenerate_embeddings) and a SCORE column is added."`
-	Tags     []string         `json:"tags,omitempty" jsonschema:"description=Only return items carrying all of these tags (e.g. memory, ai). Filtered in the index before any semantic scoring."`
-	Status   string           `json:"status,omitempty" jsonschema:"description=Only return items with this status (e.g. TODO, DONE)."`
-	Contains string           `json:"contains,omitempty" jsonschema:"description=Only return items whose preview or content contains this text (case-insensitive substring)."`
-	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Maximum number of results to return. Defaults to 10."`
-	Scope    string           `json:"scope,omitempty" jsonschema:"description=How to limit which registered files are searched: all (every file in the index, the default), path (only the files given by path/paths), or project (only files registered under one project label — see project)."`
-	Path     string           `json:"path,omitempty" jsonschema:"description=Scope=path only: an org file or directory (searched recursively for *.org files) to restrict the search to."`
-	Paths    []string         `json:"paths,omitempty" jsonschema:"description=Scope=path only: org files and/or directories to restrict the search to. Takes precedence over path."`
-	Project  string           `json:"project,omitempty" jsonschema:"description=Scope=project only: the project label to restrict to (basename of the working directory of the server that registered the file, e.g. org-mcp). Defaults to this server's own project label."`
-	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. Defaults to [FILE | PROJECT | UID | PREVIEW | TAGS | STATUS | PATH]. FILE and PROJECT are always present so rows stay unambiguous across files."`
+	Query    string           `json:"query,omitempty" jsonschema:"description=Optional semantic query; ranks candidates by similarity (needs embeddings) and adds SCORE."`
+	Tags     []string         `json:"tags,omitempty" jsonschema:"description=All must match (inherited tags count); filtered before scoring."`
+	Status   string           `json:"status,omitempty" jsonschema:"description=Status filter, e.g. TODO, DONE (case-insensitive)."`
+	Contains string           `json:"contains,omitempty" jsonschema:"description=Case-insensitive substring in preview/content."`
+	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 10)."`
+	Scope    string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file), path (path/paths only), or project (one project label)."`
+	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: org file or directory (recursive *.org)."`
+	Paths    []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
+	Project  string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
+	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE,PROJECT,UID,PREVIEW,TAGS,STATUS,PATH]. FILE and PROJECT always present."`
 }
 
 var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
-	Name: "search_memory",
-	Description: "Search across every org file registered in the central SQLite index (all files this server has ever loaded or written), without naming paths. " +
-		"Before searching, the index is refreshed against disk: files edited by hand since they were indexed are reparsed, and missing files are excluded with a warning. " +
-		"Filter by tags (all must match), status, and/or contained text in the index; optionally add a semantic query to rank the filtered candidates by vector similarity. " +
-		"Embeddings are only created by regenerate_embeddings (explicit), and are mirrored into the index there; items changed since their last regeneration have no current embedding and are excluded from semantic ranking with a warning. " +
-		"Returns CSV rows with a leading FILE column; pass that file as path to the manage_* tools to act on a row. " +
-		"Note: files are registered when this server loads or writes them (any tool call touching the file); a brand-new file that was never touched by org-mcp is unknown to the index until e.g. query_items has read it.",
+	Name:        "search_memory",
+	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). Embeddings are created only by regenerate_embeddings; items changed since then have no current embedding and are excluded from ranking with a warning. A file never touched by org-mcp is unknown until e.g. query_items reads it.",
 	Callback: func(ctx context.Context, input SearchMemoryInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching the index, so bad input is diagnosed
 		// as such even when the index is disabled/empty.

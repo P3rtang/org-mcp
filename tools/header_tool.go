@@ -16,11 +16,11 @@ import (
 )
 
 type HeaderInput struct {
-	Headers      []mcp.OneOf[*HeaderInputUnion] `json:"headers" jsonschema:"description=List of header operations to perform. Multiple operations can be performed in a single call."`
-	Path         string                         `json:"path,omitempty" jsonschema:"description=The file path to the Org file to modify. It will target the ./.tasks.org by default and you don't have to pass this in unless you want to target a different file.,required=false"`
-	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Whether to return the diff of changes made to the file. Can be used to inform the user of what changed.,required=false"`
-	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include all items that were modified as well as their children.,default=true,required=false"`
-	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID | PREVIEW]."`
+	Headers      []mcp.OneOf[*HeaderInputUnion] `json:"headers" jsonschema:"description=Header operations; several per call."`
+	Path         string                         `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
+	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
+	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
 }
 
 type HeaderInputUnion struct {
@@ -97,8 +97,8 @@ type HeaderInputAdd struct {
 	Method  string   `json:"method" jsonschema:"description=Add a new header.,enum=add"`
 	Parent  string   `json:"parent" jsonschema:"description=UID of the parent header under which to add the new header."`
 	Content string   `json:"content" jsonschema:"description=The content of the new header."`
-	Status  string   `json:"status,omitempty" jsonschema:"description=The status of the new header (e.g. TODO; DONE). Use 'NONE' or omit the field to leave status empty.,enum=TODO;NEXT;PROG;REVW;DONE;DELG;NONE"`
-	Tags    []string `json:"tags,omitempty" jsonschema:"description=List of tags to set for the new header. An empty list or omitting this field will leave tags empty."`
+	Status  string   `json:"status,omitempty" jsonschema:"description=New header status; NONE or omit = no status.,enum=TODO;NEXT;PROG;REVW;DONE;DELG;NONE"`
+	Tags    []string `json:"tags,omitempty" jsonschema:"description=Tags for the new header (empty/omit = none)."`
 }
 
 func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -139,9 +139,9 @@ func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 type HeaderInputUpdate struct {
 	Method  string   `json:"method" jsonschema:"description=Update an existing header.,enum=update"`
 	Uid     string   `json:"uid" jsonschema:"description=UID of the header to update."`
-	Content string   `json:"content,omitempty" jsonschema:"description=The new content of the header. Omit this field to keep the content unchanged."`
-	Status  string   `json:"status,omitempty" jsonschema:"description=The new status of the header (e.g. TODO; DONE). Use 'NONE' to clear status. An empty string or omitting this field will leave status unchanged.,enum=TODO;NEXT;PROG;REVW;DONE;DELG;NONE"`
-	Tags    []string `json:"tags,omitempty" jsonschema:"description=List of tags to set for the header. Both an empty list and omitting this field will leave tags unchanged."`
+	Content string   `json:"content,omitempty" jsonschema:"description=New header content; omit to keep unchanged."`
+	Status  string   `json:"status,omitempty" jsonschema:"description=New status; NONE clears, empty/omit leaves unchanged.,enum=TODO;NEXT;PROG;REVW;DONE;DELG;NONE"`
+	Tags    []string `json:"tags,omitempty" jsonschema:"description=New tags; empty/omit leaves unchanged."`
 }
 
 func (h HeaderInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -202,22 +202,8 @@ func (h HeaderInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 }
 
 var HeaderTool = mcp.GenericTool[HeaderInput]{
-	Name: "manage_header",
-	Description: "Add; remove or update headers in an Org file.\n" +
-		"The method parameter defines the action to take: 'add'; 'remove'; 'update'.\n" +
-		"For any method you can use a depth parameter to specify how many levels of children to return.\n" +
-		"- 'add': Adds a new header under the given parent (pass this in the parent field of the function; use '0' for the file root). Requires 'content' parameter.\n" +
-		"- 'remove': Removes the header identified by its uid.\n" +
-		"- 'update': Updates the header's content; status; or tags. Requires 'content'; 'status'; or 'tags' parameters.\n\n" +
-		"IMPORTANT: When adding a header, the 'content' field should NOT include the status prefix (e.g. 'TODO', 'DONE'). " +
-		"Use the 'status' parameter separately. The tool will automatically prepend the status to the content. " +
-		"Passing 'TODO My Header' as content with status 'TODO' will result in 'TODO TODO My Header'.\n\n" +
-		"Headers get a persisted :ID: uid assigned on their first appearance in a query or tool response; " +
-		"address them by that uid in later calls.\n" +
-		"IMPORTANT: When adding a header, the 'content' field should NOT include the status prefix (e.g. 'TODO', 'DONE'). " +
-		"Use the 'status' parameter separately. The tool will automatically prepend the status to the content. " +
-		"Passing 'TODO My Header' as content with status 'TODO' will result in 'TODO TODO My Header'.\n\n" +
-		"It is recommended to pass uid's as string to the function. While they will almost certainly be numbers; this is not guaranteed.",
+	Name:        "manage_header",
+	Description: "Add, remove or update headers (method: add under parent — '0' = file root, requires content; remove by uid; update content/status/tags). depth controls how many child levels responses include. IMPORTANT: add's content must NOT include the status prefix — pass status separately (content 'TODO X' + status TODO yields 'TODO TODO X'). Headers get a persisted :ID: uid on first appearance; address them by that uid (pass uids as strings).",
 	Callback: func(ctx context.Context, input HeaderInput, options mcp.FuncOptions) (resp []any, err error) {
 		var path string
 		if input.Path == "" {

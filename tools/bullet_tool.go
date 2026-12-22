@@ -18,9 +18,9 @@ import (
 type BulletInput struct {
 	Bullets      []mcp.OneOf[*BulletInputUnion] `json:"bullets" jsonschema:"description=List of bullet point operations to perform."`
 	Path         string                         `json:"path,omitempty" jsonschema:"description=Optional file path; defaults to ./.tasks.org."`
-	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Whether to show the diff of changes made to the Org file.,default=false"`
-	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include all items that were modified as well as their children.,default=true"`
-	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID | PREVIEW]."`
+	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
+	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true"`
+	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
 }
 
 type BulletInputUnion struct {
@@ -74,7 +74,7 @@ type BulletInputAdd struct {
 	Parent   string `json:"parent" jsonschema:"description=UID of the parent header or bullet under which to add the new bullet point."`
 	Content  string `json:"content" jsonschema:"description=Text content of the new bullet point."`
 	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the new bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Unchecked;Checked"`
+	Status   string `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
 }
 
 func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -130,7 +130,7 @@ type BulletInputUpdate struct {
 	Uid      string `json:"uid" jsonschema:"description=UID of the bullet point to modify.,required=true"`
 	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the bullet."`
 	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Unchecked;Checked"`
+	Status   string `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
 }
 
 func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -204,19 +204,9 @@ func (b *BulletInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 }
 
 var BulletTool = mcp.GenericTool[BulletInput]{
-	Name: "manage_bullet",
-	Description: "Add, remove or complete bullet points.\n" +
-		"The method parameter defines the action to take: 'add', 'remove' or 'update'.\n" +
-		"- 'add': Adds a new bullet point at the specified index under the given parent (can be another bullet). Requires 'content' and 'checkbox' parameters.\n" +
-		"- 'remove': Removes the bullet point identified by its uid.\n" +
-		"- 'update': Updates the content of the bullet point. Requires 'content' parameter.\n\n" +
-		"When targeting a bullet, the uid is constructed as `parent_uid + '.b' + bullet_index`.\n" +
-		"The 'bullet_index' specifies the position of the bullet point under the header (0-based index).\n\n" +
-		"Bullets are hierarchical meaning that bullets can have sub-bullets. Sub-bullets will use parent_bullet_uid + '.b' + bullet_sub_index like parent_uid.b0.b1\n\n" +
-		"IMPORTANT: Bullet UIDs are positional and unstable — adding or removing a bullet shifts the indices of its neighbors. " +
-		"Bulk ops apply sequentially, so subsequent bullets stay valid while earlier ones are processed (remove bottom-up to keep indices stable). " +
-		"Re-query the parent header before further edits once the structure changed.\n",
-	Callback: bulletFunc,
+	Name:        "manage_bullet",
+	Description: "Add, remove or update bullet points under a header/bullet. Bullet uid = parent_uid + '.b' + index, where index is the bullet's position among ALL of the parent's children (0-based; sub-bullets nest, e.g. parent.b0.b1). IMPORTANT: these UIDs are positional and unstable — inserting/removing siblings shifts indices, so a uid from an earlier response may then point at a different bullet or nothing. Bulk ops apply sequentially (remove bottom-up to keep later uids valid); re-query the parent before further edits after structural changes.",
+	Callback:    bulletFunc,
 }
 
 func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions) (resp []any, err error) {

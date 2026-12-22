@@ -92,18 +92,18 @@ func (mcb *ManageCodeBlockInputUnion) FromJSON(data []byte) error {
 
 type ManageCodeBlockInput struct {
 	Items        []CodeBlockUnion `json:"items"`
-	Path         string           `json:"path,omitempty" jsonschema:"description=The file path to the Org file to modify. It will target the ./.tasks.org by default and you don't have to pass this in unless you want to target a different file.,required=false"`
-	ShowDiff     bool             `json:"show_diff,omitempty" jsonschema:"description=The diff format for the changes made to the org file. Can be used to track side effects of certain tool calls and to debug.,required=false"`
-	HideAffected bool             `json:"hide_affected,omitempty" jsonschema:"description=Flag to hide affected items from the response. This is feedback you want to leave on for most cases.,default=false"`
-	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID | PREVIEW]."`
+	Path         string           `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool             `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
+	HideAffected bool             `json:"hide_affected,omitempty" jsonschema:"description=Hide affected items from response.,default=false"`
+	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
 }
 
 type AddCodeBlock struct {
 	Method string `json:"method" jsonschema:"enum=add,required=true"`
 	Parent Uid    `json:"parent" jsonschema:"description=UID of the parent header or bullet under which to add the new code block."`
 
-	Name     string `json:"name,omitempty" jsonschema:"description=Give the code block a custom name; Serves as both the name and the uid if specified, otherwise a numeric index based uid will be used for future method calls. If it is not unique within the file it will get a suffix."`
-	Language string `json:"lang,omitempty" jsonschema:"description=The code language used in the code block. Can be left empty to make a generic code block with not special formatting or execution."`
+	Name     string `json:"name,omitempty" jsonschema:"description=Block name (also its uid suffix); unnamed gets a positional uid. Non-unique names get a suffix."`
+	Language string `json:"lang,omitempty" jsonschema:"description=Code language; empty = generic block."`
 	Content  string `json:"content" jsonschema:"description=Text content of the new code block."`
 }
 
@@ -153,8 +153,8 @@ type UpdateCodeBlock struct {
 	Method string `json:"method" jsonschema:"description=All fields in the update method are optional and only fields explicitly set will be updated.,enum=update,required=true"`
 	Uid    Uid    `json:"uid" jsonschema:"description=UID of the CodeBlock to edit."`
 
-	Name     string `json:"name,omitempty" jsonschema:"description=Update the name of the code block; when setting the name it will also change the uid of this code block. If it is not unique within the file it will get a suffix."`
-	Language string `json:"lang,omitempty" jsonschema:"description=The code language used in the code block. Can be left empty to make a generic code block with not special formatting or execution."`
+	Name     string `json:"name,omitempty" jsonschema:"description=New name (also changes the uid); non-unique names get a suffix."`
+	Language string `json:"lang,omitempty" jsonschema:"description=Code language; empty = generic block."`
 	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the code block."`
 }
 
@@ -224,9 +224,8 @@ func (r RemoveCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 }
 
 var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
-	Name: "manage_codeblock",
-	Description: "Add, update or remove a codeblock item in the org file. Codeblocks are mostly just decorators for raw text blocks at the moment, but do include a name and or a language tag.\n" +
-		"A leading #+NAME: line before the block names it — the name doubles as the stable uid suffix (parent_uid.name); unnamed blocks get a generated uid that changes on reload. The language tag is optional and only affects rendering.",
+	Name:        "manage_codeblock",
+	Description: "Add, update or remove a codeblock. A name becomes its #+NAME: line and stable uid suffix (parent_uid.name; a duplicate name under the same parent errors); unnamed blocks get a generated uid that changes on reload, so name blocks you will address later. lang is optional and only affects rendering.",
 	Callback: func(ctx context.Context, input ManageCodeBlockInput, options mcp.FuncOptions) (resp []any, err error) {
 		var path string
 		if input.Path == "" {

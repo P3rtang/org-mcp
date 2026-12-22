@@ -11,22 +11,12 @@ import (
 )
 
 type RegenerateEmbeddingsInput struct {
-	Path string `json:"path,omitempty" jsonschema:"description=An optional file path; will default to the configured org file. (./.tasks.org)"`
+	Path string `json:"path,omitempty" jsonschema:"description=Org file to embed (default ./.tasks.org)."`
 }
 
 var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
-	Name: "regenerate_embeddings",
-	Description: "Regenerate the vector embeddings for an org file: embeds every top-level item " +
-		"via Ollama (ORG_MCP_EMBED_MODEL / ORG_MCP_OLLAMA_URL) and rewrites the sibling " +
-		"<name>_embeddings.json file that vector_search reads. Run this after editing the org " +
-		"file so vector_search sees new and changed items; the new embeddings are picked up " +
-		"immediately, without restarting the server. The CLI equivalent is `org-mcp embed`. " +
-		"Unchanged items reuse their previous vectors, so regenerating after small edits only " +
-		"embeds what changed; a first generation (or after switching models) still embeds " +
-		"everything. Warning: that first generation can take a long time on larger files, " +
-		"and some harnesses impose timeouts on tool calls, so prefer the CLI `org-mcp embed` " +
-		"for large org files. A timed-out call may still finish server-side — check the " +
-		"embeddings file's timestamp before retrying. The vectors are also mirrored into the central SQLite index that search_memory reads.",
+	Name:        "regenerate_embeddings",
+	Description: "Regenerate an org file's embeddings (Ollama via ORG_MCP_EMBED_MODEL / ORG_MCP_OLLAMA_URL) into the sibling <name>_embeddings.json vector_search reads, mirrored into the central index search_memory reads; CLI equivalent: org-mcp embed. Run after edits so searches see new/changed items; takes effect immediately. Unchanged items reuse vectors (only new/changed embedded); first generation or a model switch embeds everything. WARNING: that full pass can exceed harness tool-call timeouts on large files — prefer the CLI for large first generations; a timed-out call may still finish server-side, so check the embeddings file timestamp before retrying.",
 	Callback: func(ctx context.Context, input RegenerateEmbeddingsInput, options mcp.FuncOptions) (resp []any, err error) {
 		filePath := options.DefaultPath
 		if input.Path != "" {

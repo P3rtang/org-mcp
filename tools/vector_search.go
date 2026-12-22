@@ -13,21 +13,16 @@ import (
 )
 
 type VectorSearchInput struct {
-	Query   string           `json:"query" jsonschema:"description=The search query string.,required=true"`
-	TopN    int              `json:"top_n,omitempty" jsonschema:"description=The number of top relevant headers to return. Defaults to 3 when omitted; negative values are an error."`
-	Path    string           `json:"path,omitempty" jsonschema:"description=An optional org file or directory path; a directory is searched recursively for *.org files. Will default to the configured org file. (./.tasks.org)"`
-	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Optional list of org file and/or directory paths to search across (directories recursively, *.org only). Takes precedence over path. The query is embedded once and scores are merged across files; top_n applies to the merged ranking. Multi-file results carry a FILE column."`
-	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID | PREVIEW]. A SCORE column is always appended (if not present) so relevance is visible."`
+	Query   string           `json:"query" jsonschema:"description=Search query.,required=true"`
+	TopN    int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 3; negative is an error)."`
+	Path    string           `json:"path,omitempty" jsonschema:"description=Org file or directory (recursive *.org); default ./.tasks.org."`
+	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged, top_n global."`
+	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]. SCORE is always appended."`
 }
 
 var VectorSearch = mcp.GenericTool[VectorSearchInput]{
-	Name: "vector_search",
-	Description: "Perform a vector search on all headers in the org file based on the provided query string. " +
-		"Returns the top N most relevant headers, bullet, text or other element, sorted by relevance (highest score first), with the similarity SCORE in the output.\n" +
-		"With paths (or a directory as path) the search spans multiple org files: the query is embedded once, scores are merged and ranked globally, and a leading FILE column identifies each hit's source file. Files without embeddings are skipped with a warning naming the file.\n" +
-		"SCORE is a cosine similarity (roughly -1..1; strong matches for the default model are typically above ~0.5). Every query returns up to top_n rows even when nothing matches well, so treat low scores as 'no match'.\n" +
-		"It is optimal to include as much information as possible in the query, overflowing the text limit is hard. " +
-		"So include context like timeframes, people involved, locations, etc. to get the best results.",
+	Name:        "vector_search",
+	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. Files without embeddings are skipped with a warning; stale embeddings warn too (refresh via regenerate_embeddings). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
 	Callback: func(ctx context.Context, input VectorSearchInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching files/embeddings, so a bad call is
 		// diagnosed as bad input rather than masked by e.g. a missing
