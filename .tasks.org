@@ -358,6 +358,7 @@
    * Verified that ~manage_header~ handles sequential updates and queries in a single multi-item request.
    * Verified that ~show_diff: true~ provides high-fidelity feedback for structural changes, reducing the need for follow-up ~query_items~ calls.
    * Confirmed that bullet and text UIDs are unstable (index-based) and must be re-queried after any structural modification.
+   - [x] Added .github/pull_request_template.md (2026-12-22): standard PR template with Summary / Changes / Verification sections (build/test/vet checkboxes) matching the recent PR body style.
 *** Data Formats & CSV Optimization
     :PROPERTIES:
     :ID: 32788174
