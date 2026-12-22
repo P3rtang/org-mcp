@@ -46,7 +46,7 @@ List of columns to include in the output. If not specified defaults to [UID ; PR
   - PREVIEW: A short preview of the item's content (first 100 characters).
   - CONTENT: The full content of the item, including all text and metadata.
   - STATUS: The status of the item (e.g. TODO, DONE, CHECKED, UNCHECKED).
-  - PROGRESS: For items with children, the percentage of completed children.
+  - PROGRESS: X/Y progress, computed ONLY for headers whose title carries an [x/y] progress cookie. The cookie numbers are not echoed; the value is recomputed from child items (sub-headers by DONE status, bullets by checkbox). Empty for everything else, including headers without a cookie regardless of their children.
   - PARENT: The UID of the parent item, if any.
   - CHILDREN_COUNT: The number of direct children this item has.
   - LEVEL: The level of the item in the hierarchy (1 for top-level headers, 2 for their children, etc.)
