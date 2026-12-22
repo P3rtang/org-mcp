@@ -128,6 +128,23 @@ func eachOrgFile(ctx context.Context, entries []string, fn func(of *orgmcp.OrgFi
 	return files, warnings, nil
 }
 
+// insertColumnAfter returns cols with col inserted directly after
+// the after column, or unchanged (a clone) when col is already
+// present. When after is absent, col is prepended.
+func insertColumnAfter(cols []*orgmcp.Column, after orgmcp.Column, col *orgmcp.Column) []*orgmcp.Column {
+	for _, c := range cols {
+		if *c == *col {
+			return slices.Clone(cols)
+		}
+	}
+	for i, c := range cols {
+		if *c == after {
+			return slices.Insert(slices.Clone(cols), i+1, col)
+		}
+	}
+	return append([]*orgmcp.Column{col}, slices.Clone(cols)...)
+}
+
 // ensureColumn returns cols with col present: prepended or appended,
 // or unchanged (a clone) when already there.
 func ensureColumn(cols []*orgmcp.Column, col *orgmcp.Column, prepend bool) []*orgmcp.Column {

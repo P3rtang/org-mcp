@@ -178,6 +178,96 @@ func (q *Queries) MarkFileMissing(ctx context.Context, path string) error {
 	return err
 }
 
+const searchCandidates = `-- name: SearchCandidates :many
+SELECT items.file_path, items.uid, files.project
+FROM items
+JOIN files ON files.path = items.file_path
+WHERE files.missing = 0
+  AND (?1 = 0 OR items.status = ?2)
+  AND (
+    ?3 = 0
+    OR instr(lower(items.preview), lower(?4)) > 0
+    OR instr(lower(items.content), lower(?5)) > 0
+  )
+  AND (
+    SELECT COUNT(DISTINCT tag) FROM item_tags
+    WHERE item_tags.file_path = items.file_path
+      AND item_tags.uid = items.uid
+      AND item_tags.tag IN (SELECT value FROM json_each(?6))
+  ) = CAST(?7 AS INTEGER)
+  AND (
+    ?8 = 0
+    OR files.path IN (SELECT value FROM json_each(?9))
+  )
+  AND (
+    ?10 = 0
+    OR files.project IN (SELECT value FROM json_each(?11))
+  )
+ORDER BY items.file_path, items.location
+`
+
+type SearchCandidatesParams struct {
+	HasStatus    interface{}
+	Status       string
+	HasContains  interface{}
+	ContainsRawA string
+	ContainsRawB string
+	TagsJson     interface{}
+	TagCount     int64
+	HasPaths     interface{}
+	PathsJson    interface{}
+	HasProjects  interface{}
+	ProjectsJson interface{}
+}
+
+type SearchCandidatesRow struct {
+	FilePath string
+	Uid      string
+	Project  string
+}
+
+// Candidate selection for Search. One static query with plain
+// positional parameters: has_* flags gate optional branches (an
+// empty/absent filter is flag 0), variable-length lists travel as
+// JSON arrays expanded by json_each, contains is a case-insensitive
+// substring test via instr(lower()) avoiding LIKE escaping entirely,
+// and tag filtering is all-tags-match via a distinct count over the
+// item's tags restricted to the requested set.
+func (q *Queries) SearchCandidates(ctx context.Context, arg SearchCandidatesParams) ([]SearchCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, searchCandidates,
+		arg.HasStatus,
+		arg.Status,
+		arg.HasContains,
+		arg.ContainsRawA,
+		arg.ContainsRawB,
+		arg.TagsJson,
+		arg.TagCount,
+		arg.HasPaths,
+		arg.PathsJson,
+		arg.HasProjects,
+		arg.ProjectsJson,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SearchCandidatesRow
+	for rows.Next() {
+		var i SearchCandidatesRow
+		if err := rows.Scan(&i.FilePath, &i.Uid, &i.Project); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const selectEmbeddingHashesByFile = `-- name: SelectEmbeddingHashesByFile :many
 SELECT uid, content_hash FROM embeddings WHERE file_path = ?1
 `
@@ -320,17 +410,19 @@ func (q *Queries) UpsertEmbedding(ctx context.Context, arg UpsertEmbeddingParams
 }
 
 const upsertFile = `-- name: UpsertFile :exec
-INSERT INTO files (path, name, mtime, size, missing, indexed_at)
+INSERT INTO files (path, name, project, mtime, size, missing, indexed_at)
 VALUES (
 	?1,
 	?2,
 	?3,
 	?4,
+	?5,
 	0,
-	?5
+	?6
 )
 ON CONFLICT(path) DO UPDATE SET
 	name = excluded.name,
+	project = excluded.project,
 	mtime = excluded.mtime,
 	size = excluded.size,
 	missing = 0,
@@ -340,6 +432,7 @@ ON CONFLICT(path) DO UPDATE SET
 type UpsertFileParams struct {
 	Path      string
 	Name      string
+	Project   string
 	Mtime     int64
 	Size      int64
 	IndexedAt int64
@@ -349,6 +442,7 @@ func (q *Queries) UpsertFile(ctx context.Context, arg UpsertFileParams) error {
 	_, err := q.db.ExecContext(ctx, upsertFile,
 		arg.Path,
 		arg.Name,
+		arg.Project,
 		arg.Mtime,
 		arg.Size,
 		arg.IndexedAt,

@@ -28,7 +28,12 @@ const (
 	// wrapped in Located (multi-file search results); empty otherwise.
 	// PATH above is the hierarchical UID path within one file, so FILE is
 	// what disambiguates identical UIDs coming from different files.
-	ColFile      Column = "FILE"
+	ColFile Column = "FILE"
+	// PROJECT is the basename of the working directory of the server
+	// process that registered the item's file in the central index
+	// (e.g. "org-mcp" for files touched from that repo). Populated by
+	// search_memory from the index; empty in ordinary query results.
+	ColProject   Column = "PROJECT"
 	ColScheduled Column = "SCHEDULED"
 	ColDeadline  Column = "DEADLINE"
 	ColClosed    Column = "CLOSED"
@@ -52,6 +57,7 @@ var (
 	ColLevelValue         = ColLevel
 	ColPathValue          = ColPath
 	ColFileValue          = ColFile
+	ColProjectValue       = ColProject
 	ColScheduledValue     = ColScheduled
 	ColDeadlineValue      = ColDeadline
 	ColClosedValue        = ColClosed
@@ -72,6 +78,7 @@ var AllColumns = []Column{
 	ColLevel,
 	ColPath,
 	ColFile,
+	ColProject,
 	ColScheduled,
 	ColDeadline,
 	ColClosed,
@@ -274,6 +281,10 @@ func PrintTable[T Printable](r []T, cols []Column) string {
 type Row struct {
 	Item  Printable
 	Score option.Option[float64]
+	// Project is the index-registered project label of the item's
+	// file (see ColProject); empty unless a caller that knows it
+	// (search_memory) sets it.
+	Project string
 }
 
 // OrderedRows deduplicates items by (file, uid) — UIDs are only unique
@@ -330,6 +341,8 @@ func PrintCsv(rows []Row, cols []*Column) string {
 				if score, ok := row.Score.Split(); ok {
 					val = fmt.Sprintf("%.4f", score)
 				}
+			} else if *col == ColProject {
+				val = row.Project
 			} else {
 				val = col.Value(row.Item, ",")
 			}

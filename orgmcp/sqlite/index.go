@@ -10,6 +10,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
@@ -85,7 +86,23 @@ func OpenIndex() (*Index, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Fresh database? sqlite_master has no files table yet. Fresh DBs
+	// get the full current schema.sql and all migrations stamped as
+	// applied; existing DBs get schema.sql (no-op) plus any pending
+	// migrations from indexdb/migrations/.
+	var filesTable string
+	_ = db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='files'`).Scan(&filesTable)
+	fresh := filesTable == ""
 	if _, err := db.Exec(indexdb.Schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if fresh {
+		if err := stampMigrations(db); err != nil {
+			db.Close()
+			return nil, err
+		}
+	} else if _, err := applyMigrations(db); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -98,6 +115,18 @@ func (ix *Index) Close() error {
 		return nil
 	}
 	return ix.db.Close()
+}
+
+// ProjectName is the PROJECT label stored for files this process
+// (re)indexes: the basename of the server process's working directory
+// — the root folder the server was started/used from, e.g. "org-mcp".
+// Every file created or edited from here gets that label.
+func ProjectName() string {
+	cwd, err := os.Getwd()
+	if err != nil || cwd == "" {
+		return ""
+	}
+	return filepath.Base(cwd)
 }
 
 func indexKey(of *orgmcp.OrgFile) string {
@@ -171,7 +200,7 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 	q := ix.q.WithTx(tx)
 
 	if err := q.UpsertFile(ctx, indexdb.UpsertFileParams{
-		Path: key, Name: of.Name(), Mtime: mtime, Size: size, IndexedAt: time.Now().UnixNano(),
+		Path: key, Name: of.Name(), Project: ProjectName(), Mtime: mtime, Size: size, IndexedAt: time.Now().UnixNano(),
 	}); err != nil {
 		return err
 	}
@@ -453,16 +482,24 @@ func parseOrgFile(path string) (*orgmcp.OrgFile, error) {
 // Status and Contains narrow in SQL; Query additionally scores the
 // candidates semantically. TopN caps the result (<= 0 means no cap
 // for text queries; semantic queries always rank and cap).
+//
+// Scoping: Paths (absolute file paths) and Projects (project labels,
+// see ProjectName) each restrict candidates by files.path /
+// files.project; both empty means the whole index. When both are
+// set, candidates must satisfy both.
 type Query struct {
 	Tags     []string
 	Status   string
 	Contains string
 	Query    string
 	TopN     int
+	Paths    []string
+	Projects []string
 }
 
 type Hit struct {
 	File     string
+	Project  string
 	Uid      string
 	Score    float64
 	HasScore bool
@@ -474,12 +511,26 @@ type Result struct {
 	WithEmbeddings int
 }
 
-// Search runs the query against the index. The candidate selection is
-// hand-built SQL because the tag/status/contains combination is
-// dynamic (one EXISTS per tag); everything else goes through the
-// sqlc-generated queries. Semantic scoring happens in Go over the
-// SQL-narrowed candidate set, using only vectors from the current
-// embedding model.
+// marshalSearchLists JSON-marshals each list for the generated
+// SearchCandidates query (one TEXT parameter per list, expanded by
+// json_each in SQL). Errors are propagated via a result.Try chain,
+// not swallowed: Marshal cannot fail for []string in practice, but
+// silently discarding err would hide the intent.
+func marshalSearchLists(lists ...[]string) ([]string, error) {
+	results := make([]result.Result[string], len(lists))
+	for i, vals := range lists {
+		results[i] = result.TryFunc(func() (string, error) {
+			b, err := json.Marshal(vals)
+			return string(b), err
+		})
+	}
+	return result.Collect(results).Split()
+}
+
+// Search runs the query against the index. Candidate selection is
+// the sqlc-generated SearchCandidates query (see queries.sql); semantic
+// scoring happens in Go over the SQL-narrowed candidate set, using only
+// vectors from the current embedding model.
 func (ix *Index) Search(q Query) (Result, error) {
 	var result Result
 	if ix == nil {
@@ -487,44 +538,51 @@ func (ix *Index) Search(q Query) (Result, error) {
 	}
 	ctx := context.Background()
 
-	conditions := []string{"files.missing = 0"}
-	args := []any{}
-	add := func(cond string, a ...any) {
-		conditions = append(conditions, cond)
-		args = append(args, a...)
-	}
-	if q.Status != "" {
-		add("items.status = ?", q.Status)
-	}
-	if q.Contains != "" {
-		like := "%" + escapeLike(q.Contains) + "%"
-		add(`(items.preview LIKE ? ESCAPE '\' OR items.content LIKE ? ESCAPE '\')`, like, like)
-	}
+	// Distinct requested tags: the SQL compares against COUNT(DISTINCT
+	// tag) of the item's tags within the requested set, so duplicates
+	// in the request must not raise the bar.
+	distinctTags := make([]string, 0, len(q.Tags))
+	seenTags := map[string]bool{}
 	for _, tag := range q.Tags {
-		add(`EXISTS (SELECT 1 FROM item_tags WHERE item_tags.file_path = items.file_path AND item_tags.uid = items.uid AND item_tags.tag = ?)`, tag)
+		if !seenTags[tag] {
+			seenTags[tag] = true
+			distinctTags = append(distinctTags, tag)
+		}
 	}
-
-	query := `SELECT items.file_path, items.uid FROM items
-		JOIN files ON files.path = items.file_path
-		WHERE ` + strings.Join(conditions, " AND ") +
-		` ORDER BY items.file_path, items.location`
-
-	rows, err := ix.db.QueryContext(ctx, query, args...)
+	flag := func(on bool) int64 {
+		if on {
+			return 1
+		}
+		return 0
+	}
+	// The generated query takes each list as one JSON text parameter
+	// (expanded by json_each in SQL), so marshal the slices here.
+	marshaled, err := marshalSearchLists(distinctTags, q.Paths, q.Projects)
 	if err != nil {
 		return result, err
 	}
-	defer rows.Close()
+	tagsJSON, pathsJSON, projectsJSON := marshaled[0], marshaled[1], marshaled[2]
 
-	var hits []Hit
-	for rows.Next() {
-		var hit Hit
-		if err := rows.Scan(&hit.File, &hit.Uid); err != nil {
-			return result, err
-		}
-		hits = append(hits, hit)
-	}
-	if err := rows.Err(); err != nil {
+	candidates, err := ix.q.SearchCandidates(ctx, indexdb.SearchCandidatesParams{
+		HasStatus:    flag(q.Status != ""),
+		Status:       q.Status,
+		HasContains:  flag(q.Contains != ""),
+		ContainsRawA: q.Contains,
+		ContainsRawB: q.Contains,
+		TagsJson:     tagsJSON,
+		TagCount:     int64(len(distinctTags)),
+		HasPaths:     flag(len(q.Paths) > 0),
+		PathsJson:    pathsJSON,
+		HasProjects:  flag(len(q.Projects) > 0),
+		ProjectsJson: projectsJSON,
+	})
+	if err != nil {
 		return result, err
+	}
+
+	hits := make([]Hit, 0, len(candidates))
+	for _, c := range candidates {
+		hits = append(hits, Hit{File: c.FilePath, Uid: c.Uid, Project: c.Project})
 	}
 	result.Candidates = len(hits)
 
@@ -597,9 +655,4 @@ func (ix *Index) vectorsFor(hits []Hit) (map[string]embeddings.Embedding, error)
 		}
 	}
 	return vectors, nil
-}
-
-func escapeLike(s string) string {
-	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return replacer.Replace(s)
 }

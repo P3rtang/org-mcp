@@ -41,8 +41,10 @@ func TestSearchMemoryTool(t *testing.T) {
 	}
 	out := joinResp(resp)
 	absOne, _ := filepath.Abs(one)
-	if !strings.Contains(out, absOne+",111,Remember the milk") {
-		t.Errorf("expected memory hit from one.org with FILE column, got:\n%s", out)
+	cwd, _ := os.Getwd()
+	project := filepath.Base(cwd)
+	if !strings.Contains(out, absOne+","+project+",111,Remember the milk") {
+		t.Errorf("expected memory hit from one.org with FILE+PROJECT columns, got:\n%s", out)
 	}
 	if strings.Contains(out, "Buy coffee") {
 		t.Errorf("non-memory item leaked into tagged search:\n%s", out)
@@ -84,5 +86,32 @@ func TestSearchMemoryTool(t *testing.T) {
 	}
 	if strings.Contains(out, "Remember the oat milk") {
 		t.Errorf("semantic search without embeddings should return no hits:\n%s", out)
+	}
+
+	// Scope restrictions: by path (single file), by project (this
+	// server's own label, registered at index time from its cwd), and
+	// an invalid scope erroring.
+	scoped := func(input tools.SearchMemoryInput) string {
+		input.Contains = "oat milk"
+		r, err := tools.SearchMemory.Callback(context.Background(), input, mcp.FuncOptions{})
+		if err != nil {
+			t.Fatalf("scoped search %+v: %v", input, err)
+		}
+		return joinResp(r)
+	}
+	if out := scoped(tools.SearchMemoryInput{Scope: "path", Path: two}); strings.Contains(out, "Remember the oat milk") {
+		t.Errorf("scope=path two.org leaked one.org hit:\n%s", out)
+	}
+	if out := scoped(tools.SearchMemoryInput{Scope: "path", Path: one}); !strings.Contains(out, "Remember the oat milk") {
+		t.Errorf("scope=path one.org missed its hit:\n%s", out)
+	}
+	if out := scoped(tools.SearchMemoryInput{Scope: "project"}); !strings.Contains(out, "Remember the oat milk") {
+		t.Errorf("scope=project (own label) missed hits:\n%s", out)
+	}
+	if out := scoped(tools.SearchMemoryInput{Scope: "project", Project: "definitely-not-a-project"}); strings.Contains(out, "Remember the oat milk") {
+		t.Errorf("scope=project with unknown label leaked hits:\n%s", out)
+	}
+	if _, err := tools.SearchMemory.Callback(context.Background(), tools.SearchMemoryInput{Scope: "bogus"}, mcp.FuncOptions{}); err == nil || !strings.Contains(err.Error(), "invalid scope") {
+		t.Errorf("scope=bogus: expected invalid-scope error, got %v", err)
 	}
 }
