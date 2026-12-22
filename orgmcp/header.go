@@ -492,7 +492,19 @@ func (h *Header) TagList() (list TagList) {
 	}
 
 	if tags, ok := h.Tags.Split(); ok {
-		list = append(list, tags...)
+		// Tags inherit down the tree (org-mode default), but the
+		// union must not repeat a tag the parent already contributed
+		// (or one repeated in this header's own tag list).
+		seen := make(map[string]bool, len(list)+len(tags))
+		for _, tag := range list {
+			seen[tag] = true
+		}
+		for _, tag := range tags {
+			if !seen[tag] {
+				seen[tag] = true
+				list = append(list, tag)
+			}
+		}
 	}
 
 	return
