@@ -270,6 +270,50 @@ type embeddingHashes struct {
 	Hashes    map[string]string `json:"hashes"`
 }
 
+// hashContent is the SHA-256 hex digest of rendered item content.
+func hashContent(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// ItemContentHash hashes an item's rendered content. Persistence
+// layers outside this package (e.g. the SQLite index) use it to
+// detect content changes without rendering items themselves.
+func ItemContentHash(r Render) string {
+	builder := strings.Builder{}
+	r.Render(&builder, 0)
+	return hashContent(builder.String())
+}
+
+// RenderedContent renders an item exactly as embedding generation
+// and hashing see it.
+func RenderedContent(r Render) string {
+	builder := strings.Builder{}
+	r.Render(&builder, 0)
+	return builder.String()
+}
+
+// ItemSnapshot is one item of an OrgFile with its document location,
+// for persistence layers that index items without access to the
+// OrgFile's private maps.
+type ItemSnapshot struct {
+	Item     Render
+	Location int
+}
+
+// ItemSnapshots returns every non-root item with its document
+// location, in no particular order.
+func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
+	snapshots := []ItemSnapshot{}
+	for uid, item := range of.items {
+		if uid.String() == "0" || item == nil {
+			continue
+		}
+		snapshots = append(snapshots, ItemSnapshot{Item: item, Location: of.locationMap[uid]})
+	}
+	return snapshots
+}
+
 // GenerateEmbeddings embeds every top-level item whose rendered content
 // changed since the previous generation (unchanged items reuse their stored
 // vector) and writes the resulting map to the sibling
@@ -298,8 +342,7 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 		content := builder.String()
 		uid := r.Uid().String()
 		contents[uid] = content
-		sum := sha256.Sum256([]byte(content))
-		currentHashes[uid] = hex.EncodeToString(sum[:])
+		currentHashes[uid] = hashContent(content)
 	}
 	stats.Total = len(contents)
 

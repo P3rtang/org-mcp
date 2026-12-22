@@ -1,0 +1,506 @@
+// Package sqlite is the persistence layer for the central org index:
+// every org file ever seen by the server, its items and embeddings in
+// one SQLite database (schema and typed queries in indexdb/). The org
+// files remain the source of truth; this index is a cache that search
+// reconciles against disk before querying.
+package sqlite
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/binary"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	"github.com/p3rtang/org-mcp/embeddings"
+	"github.com/p3rtang/org-mcp/orgmcp"
+	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite/indexdb"
+	"github.com/p3rtang/org-mcp/orgmcp/table"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
+)
+
+// itemCategory maps a concrete item type to its index category. The
+// set is closed — it must match the CHECK constraint in
+// indexdb/schema.sql; a new item type fails loudly here until the
+// schema is migrated to include it.
+func itemCategory(item Render) (string, error) {
+	switch item.(type) {
+	case *orgmcp.Header:
+		return "header", nil
+	case *orgmcp.Bullet:
+		return "bullet", nil
+	case *orgmcp.PlainText:
+		return "text", nil
+	case *table.Table:
+		return "table", nil
+	case *codeblock.CodeBlock:
+		return "codeblock", nil
+	default:
+		return "", fmt.Errorf("unknown item type %T: extend the index schema CHECK constraint via a migration", item)
+	}
+}
+
+// IndexPath resolves where the central SQLite index lives:
+// ORG_MCP_INDEX_DB overrides ("off" disables indexing entirely),
+// otherwise <user cache>/org-mcp/index.sqlite.
+func IndexPath() string {
+	if v := strings.TrimSpace(os.Getenv("ORG_MCP_INDEX_DB")); v != "" {
+		if v == "off" {
+			return ""
+		}
+		return v
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil || cacheDir == "" {
+		cacheDir = os.TempDir()
+	}
+	return filepath.Join(cacheDir, "org-mcp", "index.sqlite")
+}
+
+// Index is the central SQLite store: a files registry plus all items
+// (tags normalized into item_tags, status/level/type as indexed
+// columns, so filtering stays cheap as the DB grows) and embeddings.
+type Index struct {
+	db *sql.DB
+	q  *indexdb.Queries
+}
+
+// OpenIndex opens (creating if needed) the central index. It returns
+// (nil, nil) when indexing is disabled via ORG_MCP_INDEX_DB=off.
+func OpenIndex() (*Index, error) {
+	path := IndexPath()
+	if path == "" {
+		return nil, nil
+	}
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+
+	// WAL + busy timeout: several per-session MCP servers may share
+	// this DB; writers serialize briefly instead of failing.
+	// foreign_keys enables the schema's REFERENCES constraints.
+	db, err := sql.Open("sqlite3", path+"?_busy_timeout=5000&_journal_mode=WAL&_foreign_keys=on")
+	if err != nil {
+		return nil, err
+	}
+	if _, err := db.Exec(indexdb.Schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+
+	return &Index{db: db, q: indexdb.New(db)}, nil
+}
+
+func (ix *Index) Close() error {
+	if ix == nil || ix.db == nil {
+		return nil
+	}
+	return ix.db.Close()
+}
+
+func indexKey(of *orgmcp.OrgFile) string {
+	abs, err := filepath.Abs(of.Name())
+	if err != nil {
+		return of.Name()
+	}
+	return abs
+}
+
+// IndexFile (re)indexes one loaded file: upserts the files row and
+// every item/tag for it, and drops embeddings whose content hash no
+// longer matches (or whose item vanished). Whole-file replace in one
+// transaction — files are at most a few thousand items.
+func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
+	if ix == nil || of == nil || of.Name() == "" {
+		return nil
+	}
+	key := indexKey(of)
+	ctx := context.Background()
+
+	var mtime, size int64
+	if info, err := os.Stat(key); err == nil {
+		mtime = info.ModTime().UnixNano()
+		size = info.Size()
+	}
+
+	// Render and categorize before opening the transaction so a
+	// category error cannot leave a half-replaced file behind.
+	type indexedItem struct {
+		uid      string
+		parent   string
+		cat      string
+		level    int
+		status   string
+		preview  string
+		content  string
+		hash     string
+		location int
+		tags     []string
+	}
+	items := []indexedItem{}
+	hashes := map[string]string{}
+	for _, snapshot := range of.ItemSnapshots() {
+		item := snapshot.Item
+		uid := item.Uid().String()
+		cat, err := itemCategory(item)
+		if err != nil {
+			return err
+		}
+		content := orgmcp.RenderedContent(item)
+		hash := orgmcp.ItemContentHash(item)
+		hashes[uid] = hash
+		preview := item.Preview(-1)
+		if len(preview) > 500 {
+			preview = preview[:500]
+		}
+		items = append(items, indexedItem{
+			uid: uid, parent: item.ParentUid().String(), cat: cat,
+			level: item.Level(), status: item.Status().String(),
+			preview: preview, content: content, hash: hash,
+			location: snapshot.Location, tags: item.TagList(),
+		})
+	}
+
+	tx, err := ix.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := ix.q.WithTx(tx)
+
+	if err := q.UpsertFile(ctx, indexdb.UpsertFileParams{
+		Path: key, Name: of.Name(), Mtime: mtime, Size: size, IndexedAt: time.Now().UnixNano(),
+	}); err != nil {
+		return err
+	}
+
+	// Tags first: they FK-reference items, so they must go before
+	// the old items are deleted (and are reinserted right after).
+	if err := q.DeleteTagsByFile(ctx, key); err != nil {
+		return err
+	}
+	if err := q.DeleteItemsByFile(ctx, key); err != nil {
+		return err
+	}
+
+	for _, it := range items {
+		if err := q.InsertItem(ctx, indexdb.InsertItemParams{
+			FilePath: key, Uid: it.uid, ParentUid: it.parent, Type: it.cat,
+			Level: int64(it.level), Status: it.status, Preview: it.preview,
+			Content: it.content, ContentHash: it.hash, Location: int64(it.location),
+		}); err != nil {
+			return err
+		}
+		for _, tag := range it.tags {
+			if err := q.InsertTag(ctx, indexdb.InsertTagParams{FilePath: key, Uid: it.uid, Tag: tag}); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Drop embeddings that no longer match the indexed content.
+	// (Valid ones survive: embeddings FK to files, not items.)
+	existing, err := q.SelectEmbeddingHashesByFile(ctx, key)
+	if err != nil {
+		return err
+	}
+	for _, row := range existing {
+		if current, ok := hashes[row.Uid]; !ok || current != row.ContentHash {
+			if err := q.DeleteEmbedding(ctx, indexdb.DeleteEmbeddingParams{FilePath: key, Uid: row.Uid}); err != nil {
+				return err
+			}
+		}
+	}
+
+	return tx.Commit()
+}
+
+// IndexEmbeddings mirrors a file's sibling embeddings JSON into the
+// index (called after regenerate_embeddings, the only place vectors
+// are created). Each vector is stored with the content hash it was
+// computed from, so later edits invalidate it on refresh.
+func (ix *Index) IndexEmbeddings(of *orgmcp.OrgFile) error {
+	if ix == nil || of == nil || of.Name() == "" {
+		return nil
+	}
+	loaded, err := of.LoadEmbeddings()
+	if err != nil {
+		return err
+	}
+
+	// Ensure the files/items rows the embeddings reference exist.
+	if err := ix.IndexFile(of); err != nil {
+		return err
+	}
+	key := indexKey(of)
+	ctx := context.Background()
+
+	tx, err := ix.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	q := ix.q.WithTx(tx)
+
+	for uid, vector := range loaded {
+		item, ok := of.GetUid(NewUid(uid)).Split()
+		if !ok || item == nil {
+			continue
+		}
+		if err := q.UpsertEmbedding(ctx, indexdb.UpsertEmbeddingParams{
+			FilePath: key, Uid: uid, Model: embeddings.Model(), Dim: int64(len(vector)),
+			Vector: encodeVector(vector), ContentHash: orgmcp.ItemContentHash(item),
+		}); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
+func encodeVector(vector embeddings.Embedding) []byte {
+	buf := new(bytes.Buffer)
+	for _, f := range vector {
+		_ = binary.Write(buf, binary.LittleEndian, math.Float64bits(f))
+	}
+	return buf.Bytes()
+}
+
+func decodeVector(blob []byte) embeddings.Embedding {
+	vector := make(embeddings.Embedding, len(blob)/8)
+	for i := range vector {
+		vector[i] = math.Float64frombits(binary.LittleEndian.Uint64(blob[i*8:]))
+	}
+	return vector
+}
+
+// Refresh reconciles the index with disk before a search: files whose
+// mtime/size changed since indexing (human edits between sessions or
+// during this one) are reparsed and reindexed; vanished files are
+// marked missing. Refresh never creates embeddings — text, tags and
+// hashes only; changed items simply lose their stale embeddings.
+// Returns human-readable warnings for files that could not be
+// refreshed or are missing.
+func (ix *Index) Refresh() ([]string, error) {
+	if ix == nil {
+		return nil, nil
+	}
+	ctx := context.Background()
+
+	registered, err := ix.q.SelectFiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var warnings []string
+	for _, r := range registered {
+		notMissing := r.Missing.IsSomeAnd(func(v int64) bool { return v == 0 })
+		info, statErr := os.Stat(r.Path)
+		if statErr != nil {
+			if notMissing {
+				if err := ix.q.MarkFileMissing(ctx, r.Path); err != nil {
+					return warnings, err
+				}
+				warnings = append(warnings, fmt.Sprintf("Warning: indexed file is missing and excluded from search: %s", r.Path))
+			}
+			continue
+		}
+
+		fresh := notMissing && info.ModTime().UnixNano() == r.Mtime && info.Size() == r.Size
+		if fresh {
+			continue
+		}
+
+		of, err := parseOrgFile(r.Path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("Warning: could not refresh index for %s: %v", r.Path, err))
+			continue
+		}
+		if err := ix.IndexFile(of); err != nil {
+			warnings = append(warnings, fmt.Sprintf("Warning: could not refresh index for %s: %v", r.Path, err))
+		}
+	}
+
+	return warnings, nil
+}
+
+func parseOrgFile(path string) (*orgmcp.OrgFile, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+
+	of, err := orgmcp.OrgFileFromReader(context.Background(), file).Split()
+	if err != nil {
+		return nil, err
+	}
+	of.SetName(path)
+	return of, nil
+}
+
+// Query filters index candidates. Tags (all must be present),
+// Status and Contains narrow in SQL; Query additionally scores the
+// candidates semantically. TopN caps the result (<= 0 means no cap
+// for text queries; semantic queries always rank and cap).
+type Query struct {
+	Tags     []string
+	Status   string
+	Contains string
+	Query    string
+	TopN     int
+}
+
+type Hit struct {
+	File     string
+	Uid      string
+	Score    float64
+	HasScore bool
+}
+
+type Result struct {
+	Hits           []Hit
+	Candidates     int
+	WithEmbeddings int
+}
+
+// Search runs the query against the index. The candidate selection is
+// hand-built SQL because the tag/status/contains combination is
+// dynamic (one EXISTS per tag); everything else goes through the
+// sqlc-generated queries. Semantic scoring happens in Go over the
+// SQL-narrowed candidate set, using only vectors from the current
+// embedding model.
+func (ix *Index) Search(q Query) (Result, error) {
+	var result Result
+	if ix == nil {
+		return result, fmt.Errorf("index is disabled")
+	}
+	ctx := context.Background()
+
+	conditions := []string{"files.missing = 0"}
+	args := []any{}
+	add := func(cond string, a ...any) {
+		conditions = append(conditions, cond)
+		args = append(args, a...)
+	}
+	if q.Status != "" {
+		add("items.status = ?", q.Status)
+	}
+	if q.Contains != "" {
+		like := "%" + escapeLike(q.Contains) + "%"
+		add(`(items.preview LIKE ? ESCAPE '\' OR items.content LIKE ? ESCAPE '\')`, like, like)
+	}
+	for _, tag := range q.Tags {
+		add(`EXISTS (SELECT 1 FROM item_tags WHERE item_tags.file_path = items.file_path AND item_tags.uid = items.uid AND item_tags.tag = ?)`, tag)
+	}
+
+	query := `SELECT items.file_path, items.uid FROM items
+		JOIN files ON files.path = items.file_path
+		WHERE ` + strings.Join(conditions, " AND ") +
+		` ORDER BY items.file_path, items.location`
+
+	rows, err := ix.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+
+	var hits []Hit
+	for rows.Next() {
+		var hit Hit
+		if err := rows.Scan(&hit.File, &hit.Uid); err != nil {
+			return result, err
+		}
+		hits = append(hits, hit)
+	}
+	if err := rows.Err(); err != nil {
+		return result, err
+	}
+	result.Candidates = len(hits)
+
+	if q.Query == "" {
+		if q.TopN > 0 && q.TopN < len(hits) {
+			hits = hits[:q.TopN]
+		}
+		result.Hits = hits
+		return result, nil
+	}
+
+	// Semantic: embed the query once, score candidates that have a
+	// vector from the current model.
+	vectors, err := ix.vectorsFor(hits)
+	if err != nil {
+		return result, err
+	}
+	result.WithEmbeddings = len(vectors)
+	if len(vectors) == 0 {
+		return result, nil
+	}
+
+	queryEmbed, err := embeddings.Generate([]string{q.Query})
+	if err != nil {
+		return result, err
+	}
+
+	scored := make([]Hit, 0, len(vectors))
+	for i := range hits {
+		vec, ok := vectors[hitKey(hits[i])]
+		if !ok || len(vec) != len(queryEmbed[0]) {
+			continue
+		}
+		hits[i].Score = embeddings.Similarity(queryEmbed[0], vec)
+		hits[i].HasScore = true
+		scored = append(scored, hits[i])
+	}
+	sort.SliceStable(scored, func(i, j int) bool { return scored[i].Score > scored[j].Score })
+	if q.TopN > 0 && q.TopN < len(scored) {
+		scored = scored[:q.TopN]
+	}
+	result.Hits = scored
+
+	return result, nil
+}
+
+func hitKey(hit Hit) string {
+	return hit.File + "\x00" + hit.Uid
+}
+
+func (ix *Index) vectorsFor(hits []Hit) (map[string]embeddings.Embedding, error) {
+	vectors := map[string]embeddings.Embedding{}
+	if len(hits) == 0 {
+		return vectors, nil
+	}
+
+	rows, err := ix.q.SelectVectorsByModel(context.Background(), embeddings.Model())
+	if err != nil {
+		return nil, err
+	}
+
+	want := map[string]bool{}
+	for _, hit := range hits {
+		want[hitKey(hit)] = true
+	}
+	for _, row := range rows {
+		key := row.FilePath + "\x00" + row.Uid
+		if want[key] {
+			vectors[key] = decodeVector(row.Vector)
+		}
+	}
+	return vectors, nil
+}
+
+func escapeLike(s string) string {
+	replacer := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return replacer.Replace(s)
+}

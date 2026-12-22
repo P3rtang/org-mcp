@@ -6,6 +6,7 @@ import (
 
 	"github.com/p3rtang/org-mcp/embeddings"
 	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 )
 
 type RegenerateEmbeddingsInput struct {
@@ -24,7 +25,7 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 		"everything. Warning: that first generation can take a long time on larger files, " +
 		"and some harnesses impose timeouts on tool calls, so prefer the CLI `org-mcp embed` " +
 		"for large org files. A timed-out call may still finish server-side — check the " +
-		"embeddings file's timestamp before retrying.",
+		"embeddings file's timestamp before retrying. The vectors are also mirrored into the central SQLite index that search_memory reads.",
 	Callback: func(ctx context.Context, input RegenerateEmbeddingsInput, options mcp.FuncOptions) (resp []any, err error) {
 		filePath := options.DefaultPath
 		if input.Path != "" {
@@ -39,6 +40,15 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 		stats, err := orgFile.GenerateEmbeddings()
 		if err != nil {
 			return
+		}
+
+		// Mirror the fresh vectors into the central index so
+		// search_memory can rank across all known files. Best
+		// effort: the sibling JSON above remains authoritative
+		// for vector_search.
+		if ix, ixErr := sqlite.OpenIndex(); ixErr == nil && ix != nil {
+			_ = ix.IndexEmbeddings(orgFile)
+			ix.Close()
 		}
 
 		embeddingsFile := strings.TrimSuffix(orgFile.Name(), ".org") + "_embeddings.json"
