@@ -81,6 +81,43 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			return currentHeader
 		}
 
+		tryReadTable := func(firstLine string) (*table.Table, bool, error) {
+			if !hasUnescapedMarkdownPipe(firstLine) {
+				return nil, false, nil
+			}
+			headerCells := parseMarkdownTableRow(firstLine)
+			next, more, err := readLine()
+			if err != nil {
+				return nil, false, err
+			}
+			if !more {
+				return nil, false, nil
+			}
+			delimiterCells := parseMarkdownTableRow(next)
+			if len(delimiterCells) != len(headerCells) || !isMarkdownTableSeparator(delimiterCells) {
+				pending = &next
+				return nil, false, nil
+			}
+
+			rows := [][]string{headerCells}
+			for {
+				next, more, err := readLine()
+				if err != nil {
+					return nil, false, err
+				}
+				if !more {
+					break
+				}
+				if !hasUnescapedMarkdownPipe(next) || strings.TrimSpace(next) == "" {
+					pending = &next
+					break
+				}
+				rows = append(rows, normalizeMarkdownRow(parseMarkdownTableRow(next), len(headerCells)))
+			}
+			tbl, ok := newMarkdownTable(rows)
+			return tbl, ok, nil
+		}
+
 		for {
 			line, ok, err := readLine()
 			if err != nil {
@@ -112,6 +149,13 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				clear, comments := extractMarkdownComments(title)
 				header := parseMarkdownHeader(level, clear)
 				header.properties.parent = &header
+				if commentsHaveMarkdownProperties(comments) {
+					defaultID := header.Uid().String()
+					header.properties = Properties{parent: &header}
+					if !commentsHaveMarkdownProperty(comments, "ID") {
+						header.SetProperty("ID", defaultID)
+					}
+				}
 				for _, comment := range comments {
 					applyMarkdownMetadataComment(&header, comment)
 				}
@@ -168,36 +212,21 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				continue
 			}
 
-			if strings.HasPrefix(trimmed, "|") {
-				tableLines := []string{line}
-				for {
-					next, more, err := readLine()
-					if err != nil {
-						yield(ParsedItem{}, err)
-						return
-					}
-					if !more {
-						break
-					}
-					if !strings.HasPrefix(strings.TrimSpace(next), "|") {
-						pending = &next
-						break
-					}
-					tableLines = append(tableLines, next)
-				}
-				parent := containerFor(indent)
-				if tbl, ok := parseMarkdownTable(tableLines); ok {
-					if !yield(ParsedItem{Item: tbl, Parent: parent}, nil) {
-						return
-					}
-				}
-				continue
-			}
-
 			if bullet, ok := parseMarkdownBulletLine(trimmed); ok {
 				parent := containerFor(indent)
 				bulletStack = append(bulletStack, markdownBulletFrame{indent: indent, bullet: bullet})
 				if !yield(ParsedItem{Item: bullet, Parent: parent}, nil) {
+					return
+				}
+				continue
+			}
+
+			if tbl, ok, err := tryReadTable(line); err != nil {
+				yield(ParsedItem{}, err)
+				return
+			} else if ok {
+				parent := containerFor(indent)
+				if !yield(ParsedItem{Item: tbl, Parent: parent}, nil) {
 					return
 				}
 				continue
@@ -271,6 +300,36 @@ func parseMarkdownHeader(level int, title string) Header {
 	return header
 }
 
+func commentsHaveMarkdownProperty(comments []string, property string) bool {
+	for _, comment := range comments {
+		for _, entry := range splitEscapedSemicolons(comment) {
+			key, _, ok := strings.Cut(entry, ":")
+			if ok && strings.EqualFold(strings.TrimSpace(key), property) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func commentsHaveMarkdownProperties(comments []string) bool {
+	for _, comment := range comments {
+		for _, entry := range splitEscapedSemicolons(comment) {
+			key, _, ok := strings.Cut(entry, ":")
+			if !ok {
+				continue
+			}
+			switch strings.ToUpper(strings.TrimSpace(key)) {
+			case "", "SCHEDULED", "DEADLINE", "CLOSED":
+				continue
+			default:
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func extractMarkdownComments(text string) (string, []string) {
 	var comments []string
 	for {
@@ -291,7 +350,7 @@ func extractMarkdownComments(text string) (string, []string) {
 
 func applyMarkdownMetadataComment(header *Header, comment string) {
 	var scheduleParts []string
-	for _, entry := range strings.Split(comment, ";") {
+	for _, entry := range splitEscapedSemicolons(comment) {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
@@ -307,7 +366,7 @@ func applyMarkdownMetadataComment(header *Header, comment string) {
 			scheduleParts = append(scheduleParts, key+": "+value)
 		default:
 			if key != "" {
-				header.SetProperty(key, value)
+				header.SetProperty(key, unescapeMarkdownPropertyValue(value))
 			}
 		}
 	}
@@ -372,14 +431,53 @@ func parseMarkdownBulletLine(trimmed string) (*Bullet, bool) {
 	}, true
 }
 
+func hasUnescapedMarkdownPipe(line string) bool {
+	for i := 0; i < len(line); i++ {
+		if line[i] == '\\' && i+1 < len(line) {
+			i++
+			continue
+		}
+		if line[i] == '|' {
+			return true
+		}
+	}
+	return false
+}
+
 func parseMarkdownTableRow(line string) []string {
 	trimmed := strings.TrimSpace(line)
-	trimmed = strings.TrimPrefix(trimmed, "|")
-	trimmed = strings.TrimSuffix(trimmed, "|")
-	parts := strings.Split(trimmed, "|")
-	cells := make([]string, len(parts))
-	for i, part := range parts {
-		cells[i] = strings.TrimSpace(part)
+	if strings.HasPrefix(trimmed, "|") {
+		trimmed = trimmed[1:]
+	}
+	if strings.HasSuffix(trimmed, "|") && !strings.HasSuffix(trimmed, `\|`) {
+		trimmed = trimmed[:len(trimmed)-1]
+	}
+
+	cells := []string{}
+	var cell strings.Builder
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] == '\\' && i+1 < len(trimmed) && trimmed[i+1] == '|' {
+			cell.WriteByte('|')
+			i++
+			continue
+		}
+		if trimmed[i] == '|' {
+			cells = append(cells, strings.TrimSpace(cell.String()))
+			cell.Reset()
+			continue
+		}
+		cell.WriteByte(trimmed[i])
+	}
+	cells = append(cells, strings.TrimSpace(cell.String()))
+	return cells
+}
+
+func normalizeMarkdownRow(cells []string, columns int) []string {
+	if len(cells) < columns {
+		cells = append(cells, make([]string, columns-len(cells))...)
+	}
+	if len(cells) > columns {
+		cells = cells[:columns]
 	}
 	return cells
 }
@@ -397,16 +495,8 @@ func isMarkdownTableSeparator(cells []string) bool {
 	return true
 }
 
-func parseMarkdownTable(lines []string) (*table.Table, bool) {
-	var rows [][]string
-	for _, line := range lines {
-		cells := parseMarkdownTableRow(line)
-		if isMarkdownTableSeparator(cells) {
-			continue
-		}
-		rows = append(rows, cells)
-	}
-	if len(rows) == 0 {
+func newMarkdownTable(rows [][]string) (*table.Table, bool) {
+	if len(rows) == 0 || len(rows[0]) == 0 {
 		return nil, false
 	}
 

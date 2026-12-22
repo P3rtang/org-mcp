@@ -3,13 +3,38 @@ package orgmcp
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
+	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
+type markdownContentRenderer interface {
+	renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter)
+}
+
+func renderMarkdownChild(child Render, builder *strings.Builder, depth int, writer ContentWriter) {
+	if renderer, ok := child.(markdownContentRenderer); ok {
+		renderer.renderMarkdown(builder, depth, writer)
+		return
+	}
+	child.RenderMarkdown(builder, depth)
+}
+
+func renderMarkdownChildren(children []Render, builder *strings.Builder, depth int, writer ContentWriter) {
+	for i, child := range children {
+		renderMarkdownChild(child, builder, depth, writer)
+		if _, isTable := child.(*table.Table); isTable && i < len(children)-1 {
+			builder.WriteRune('\n')
+		}
+	}
+}
+
 func (of *OrgFile) RenderMarkdown(builder *strings.Builder, depth int) {
+	of.renderMarkdown(builder, depth, MarkdownWriter{Source: of.fileType})
+}
+
+func (of *OrgFile) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
 	if depth == 0 {
 		return
 	}
@@ -25,16 +50,18 @@ func (of *OrgFile) RenderMarkdown(builder *strings.Builder, depth int) {
 		}
 	}
 
-	for _, child := range content {
-		child.RenderMarkdown(builder, depth-1)
-	}
+	renderMarkdownChildren(content, builder, depth-1, writer)
 
 	for _, child := range headers {
-		child.RenderMarkdown(builder, depth-1)
+		renderMarkdownChild(child, builder, depth-1, writer)
 	}
 }
 
 func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
+	h.renderMarkdown(builder, depth, MarkdownWriter{})
+}
+
+func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
 	if h.level > 1 {
 		builder.WriteRune('\n')
 	}
@@ -44,7 +71,7 @@ func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
 	builder.WriteRune(' ')
 	h.status.RenderMarkdown(builder)
 
-	builder.WriteString(orgToMarkdownStyle(h.Content))
+	writer.WriteContent(builder, h.Content)
 	builder.WriteRune(' ')
 
 	h.Progress.Then(func(p Progress) {
@@ -82,16 +109,18 @@ func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
 		}
 	}
 
-	for _, child := range content {
-		child.RenderMarkdown(builder, depth-1)
-	}
+	renderMarkdownChildren(content, builder, depth-1, writer)
 
 	for _, child := range headers {
-		child.RenderMarkdown(builder, depth-1)
+		renderMarkdownChild(child, builder, depth-1, writer)
 	}
 }
 
 func (b *Bullet) RenderMarkdown(builder *strings.Builder, depth int) {
+	b.renderMarkdown(builder, depth, MarkdownWriter{})
+}
+
+func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
 	builder.WriteString(strings.Repeat(" ", b.BulletLevel()*2))
 
 	// Render checkbox status
@@ -105,21 +134,23 @@ func (b *Bullet) RenderMarkdown(builder *strings.Builder, depth int) {
 	}
 
 	// Render content
-	builder.WriteString(orgToMarkdownStyle(b.content))
+	writer.WriteContent(builder, b.content)
 	builder.WriteRune('\n')
 
 	if depth == 0 {
 		return
 	}
 
-	for _, child := range b.children {
-		child.RenderMarkdown(builder, depth-1)
-	}
+	renderMarkdownChildren(b.children, builder, depth-1, writer)
 }
 
 func (t *PlainText) RenderMarkdown(builder *strings.Builder, depth int) {
+	t.renderMarkdown(builder, depth, MarkdownWriter{})
+}
+
+func (t *PlainText) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
 	builder.WriteString(strings.Repeat(" ", t.indent))
-	builder.WriteString(orgToMarkdownStyle(strings.TrimRight(t.content, "\n")))
+	writer.WriteContent(builder, strings.TrimRight(t.content, "\n"))
 	builder.WriteRune('\n')
 }
 
@@ -146,29 +177,4 @@ func (s HeaderStatus) RenderMarkdown(builder *strings.Builder) {
 	}
 
 	fmt.Fprintf(builder, "$\\color{%s}{\\textsf{%s}}$ ", color, s.String())
-}
-
-func orgToMarkdownStyle(content string) string {
-	// font style for markdown regex conversion
-	boldRegex, err := regexp.Compile(`\*(.*?)\*`)
-	if err != nil {
-		panic(err)
-	}
-
-	italicRegex, err := regexp.Compile("//(.*?)//")
-	if err != nil {
-		panic(err)
-	}
-
-	codeRegex, err := regexp.Compile("~(.*?)~")
-	if err != nil {
-		panic(err)
-	}
-
-	// Convert org-mode font styles to markdown
-	content = codeRegex.ReplaceAllString(content, "`$1`")
-	content = boldRegex.ReplaceAllString(content, "**$1**")
-	content = italicRegex.ReplaceAllString(content, "*$1*")
-
-	return content
 }

@@ -38,18 +38,34 @@ func (t *Table) Render(
 	}
 }
 
+func markdownCell(cell string) string {
+	cell = strings.ReplaceAll(cell, `\vert{}`, "|")
+	cell = strings.ReplaceAll(cell, `\vert`, "|")
+	return strings.ReplaceAll(cell, "|", `\|`)
+}
+
+func (t *Table) markdownRows() [][]string {
+	rows := make([][]string, 0, len(t.rows))
+	for _, row := range t.rows {
+		if _, ok := row.(*DividerRow); ok {
+			continue
+		}
+		rows = append(rows, row.Items())
+	}
+	return rows
+}
+
 func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
-	rows := t.ContentRows(true)
+	rows := t.markdownRows()
 	if len(rows) == 0 {
 		return
 	}
 	indent := strings.Repeat(" ", t.IndentLevel())
-	for i, row := range rows {
-		cells := row.Items()
+	for i, cells := range rows {
 		builder.WriteString(indent)
 		builder.WriteRune('|')
 		for _, cell := range cells {
-			fmt.Fprintf(builder, " %s |", cell)
+			fmt.Fprintf(builder, " %s |", markdownCell(cell))
 		}
 		builder.WriteRune('\n')
 		if i == 0 {

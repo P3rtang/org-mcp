@@ -152,7 +152,7 @@ func (b *Bullet) Render(builder *strings.Builder, depth int) {
 	}
 
 	// Render content
-	builder.WriteString(b.content)
+	OrgWriter{}.WriteContent(builder, b.content)
 	builder.WriteRune('\n')
 
 	if depth == 0 {

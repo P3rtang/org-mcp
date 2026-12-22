@@ -262,7 +262,7 @@ func (h *Header) Render(builder *strings.Builder, depth int) {
 		builder.WriteString(h.status.String())
 		builder.WriteString(" ")
 	}
-	builder.WriteString(h.Content)
+	OrgWriter{}.WriteContent(builder, h.Content)
 
 	h.Progress.Then(func(p Progress) {
 		builder.WriteRune(' ')
@@ -540,9 +540,9 @@ func (h *Header) File() string {
 }
 
 func (h *Header) SetProperty(key string, value string) {
-	h.properties.content[key] = &stringProperty{
+	h.properties.set(key, &stringProperty{
 		str: value,
-	}
+	})
 }
 
 func (h *Header) GetProperty(key string) option.Option[string] {
