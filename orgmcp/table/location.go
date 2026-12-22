@@ -56,6 +56,8 @@ func (t *Table) Path() string {
 	return t.parent.Path() + "/" + t.uid.String()
 }
 
+func (t *Table) TypeName() string { return "table" }
+
 func (t *Table) File() string {
 	if t.parent == nil {
 		return ""

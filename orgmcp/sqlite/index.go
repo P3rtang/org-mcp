@@ -22,31 +22,21 @@ import (
 
 	"github.com/p3rtang/org-mcp/embeddings"
 	"github.com/p3rtang/org-mcp/orgmcp"
-	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite/indexdb"
-	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/result"
 )
 
-// itemCategory maps a concrete item type to its index category. The
-// set is closed — it must match the CHECK constraint in
-// indexdb/schema.sql; a new item type fails loudly here until the
+// itemCategory maps an item to its index category, which is its
+// TypeName(). The set is closed — it must match the CHECK constraint
+// in indexdb/schema.sql; a new item type fails loudly here until the
 // schema is migrated to include it.
 func itemCategory(item Render) (string, error) {
-	switch item.(type) {
-	case *orgmcp.Header:
-		return "header", nil
-	case *orgmcp.Bullet:
-		return "bullet", nil
-	case *orgmcp.PlainText:
-		return "text", nil
-	case *table.Table:
-		return "table", nil
-	case *codeblock.CodeBlock:
-		return "codeblock", nil
+	switch item.TypeName() {
+	case "header", "bullet", "text", "table", "codeblock":
+		return item.TypeName(), nil
 	default:
-		return "", fmt.Errorf("unknown item type %T: extend the index schema CHECK constraint via a migration", item)
+		return "", fmt.Errorf("unknown item type %T (TypeName %q): extend the index schema CHECK constraint via a migration", item, item.TypeName())
 	}
 }
 

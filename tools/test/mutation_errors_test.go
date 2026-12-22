@@ -37,7 +37,7 @@ func bulletUIDOf(t *testing.T, path string) string {
 	}
 	for _, line := range strings.Split(strings.TrimSpace(joinResp(resp)), "\n")[1:] {
 		uid, typ, found := strings.Cut(line, ",")
-		if found && strings.Contains(typ, "Bullet") {
+		if found && typ == "bullet" {
 			return uid
 		}
 	}

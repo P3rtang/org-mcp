@@ -88,7 +88,7 @@ func TestQueryItemsCodeBlocks(t *testing.T) {
 				Path: CODE_BLOCK_QUERY_TEST_PATH,
 			},
 			expected: []any{
-				`UID,TYPE\n33333333.http_handler,*codeblock.CodeBlock`,
+				`UID,TYPE\n33333333.http_handler,codeblock`,
 			},
 		},
 		{

@@ -26,6 +26,11 @@ type WithChildren interface {
 type RenderBase interface {
 	Uid() Uid
 	ParentUid() Uid
+	// TypeName is the item's stable, consumer-facing type name
+	// ("header", "bullet", "text", "table", "codeblock", "file") —
+	// never a Go type string. The SQLite index category set mirrors
+	// these names (minus "file" for the root).
+	TypeName() string
 	Level() int
 	IndentLevel() int
 	Location(table map[Uid]int) int

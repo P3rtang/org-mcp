@@ -514,6 +514,8 @@ func (h *Header) Path() string {
 	return h.Uid().String()
 }
 
+func (h *Header) TypeName() string { return "header" }
+
 func (h *Header) File() string {
 	if parent, ok := h.Parent.Split(); ok {
 		return parent.File()
