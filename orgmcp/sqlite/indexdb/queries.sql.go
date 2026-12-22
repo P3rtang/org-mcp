@@ -169,6 +169,33 @@ func (q *Queries) InsertTag(ctx context.Context, arg InsertTagParams) error {
 	return err
 }
 
+const listFilesByProject = `-- name: ListFilesByProject :many
+SELECT path FROM files WHERE project = ? AND missing = 0
+`
+
+func (q *Queries) ListFilesByProject(ctx context.Context, project string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFilesByProject, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markFileMissing = `-- name: MarkFileMissing :exec
 UPDATE files SET missing = 1 WHERE path = ?1
 `

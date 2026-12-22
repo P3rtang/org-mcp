@@ -119,16 +119,43 @@ func (ix *Index) Close() error {
 	return ix.db.Close()
 }
 
+// projectOverride, when set, replaces the cwd-derived project
+// label. The MCP server sets it from the workspace the client
+// reports at initialize time: some harnesses (VS Code) launch the
+// server with cwd = the install directory, which would otherwise
+// stamp every file with a meaningless project label.
+var projectOverride string
+
+// SetProjectNameOverride pins the project label ProjectName
+// returns ("" clears the override and falls back to cwd basename).
+func SetProjectNameOverride(name string) {
+	projectOverride = name
+}
+
 // ProjectName is the PROJECT label stored for files this process
-// (re)indexes: the basename of the server process's working directory
-// — the root folder the server was started/used from, e.g. "org-mcp".
-// Every file created or edited from here gets that label.
+// (re)indexes: the basename of the workspace the client reported
+// at initialize (see SetProjectNameOverride), falling back to the
+// server process's working directory — the root folder the server
+// was started/used from, e.g. "org-mcp". Every file created or
+// edited from here gets that label.
 func ProjectName() string {
+	if projectOverride != "" {
+		return projectOverride
+	}
 	cwd, err := os.Getwd()
 	if err != nil || cwd == "" {
 		return ""
 	}
 	return filepath.Base(cwd)
+}
+
+// FilesByProject lists the registered, non-missing files carrying
+// the given project label (see ProjectName).
+func (ix *Index) FilesByProject(project string) ([]string, error) {
+	if ix == nil {
+		return nil, fmt.Errorf("index is disabled")
+	}
+	return ix.q.ListFilesByProject(context.Background(), project)
 }
 
 func indexKey(of *orgmcp.OrgFile) string {

@@ -17,6 +17,7 @@ import (
 )
 
 func init() {
+	rootCmd.PersistentFlags().String("workspace", "", "Workspace root for relative paths and the default .tasks.org (default: the client-reported workspace, else cwd)")
 	rootCmd.AddCommand(&serveCmd)
 
 	exportCmd.Flags().StringP("input", "i", ".tasks.org", "Input Org file")
@@ -63,7 +64,8 @@ This command can be simply run without the "serve" subcommand, as it is the defa
 		})
 
 		// Create and run the MCP server
-		server := mcp.NewServer(os.Stdin, sender, logger)
+		workspace, _ := cmd.Flags().GetString("workspace")
+		server := mcp.NewServerWithWorkspace(os.Stdin, sender, logger, workspace)
 
 		server.AddTool(&tools.ViewTool)
 		server.AddTool(&tools.HeaderTool)
