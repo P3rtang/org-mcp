@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/p3rtang/org-mcp/mcp"
@@ -18,9 +19,9 @@ import (
 type ViewItem struct {
 	Uid     string        `json:"uid,omitempty" jsonschema:"description=UID of the header to view. If not provided, all headers are considered."`
 	Status  *RenderStatus `json:"status,omitempty" jsonschema:"description=Filter headers by status (e.g. TODO ; DONE). Case insensitive. As well as bullets by their checkbox status (e.g. CHECKED ; UNCHECKED)."`
-	Content string        `json:"content,omitempty" jsonschema:"description=Filter headers with a regex match on content. It will only consider the preview of the header content and not any metadata; children; status or other information."`
+	Content string        `json:"content,omitempty" jsonschema:"description=Filter headers with a case-sensitive regex match on content (prefix with (?i) for case-insensitive). It will only consider the preview of the header content and not any metadata; children; status or other information."`
 	Tags    []string      `json:"tags,omitempty" jsonschema:"description=Filter headers by tags. Only headers containing all specified tags will be returned."`
-	Depth   *int          `json:"depth,omitempty" jsonschema:"description=Depth of child headers to include. Default is 1 (only direct children)."`
+	Depth   *int          `json:"depth,omitempty" jsonschema:"description=How many levels of children to include under each matching item. Default is 1 (direct children included EVEN IF they do not match the filters). Set 0 to return only matching items."`
 	Date    *DateFilter   `json:"date,omitempty" jsonschema:"description=Filter headers by date criteria. Any text containing dates is not yet supported."`
 }
 
@@ -86,7 +87,7 @@ func filterOrgItems(orgFile *orgmcp.OrgFile, items []ViewItem) ([]orgmcp.Row, er
 				continue
 			}
 
-			if item.Status != nil && render.Status() != *item.Status {
+			if item.Status != nil && !strings.EqualFold(strings.TrimSpace(render.Status().String()), strings.TrimSpace(item.Status.String())) {
 				continue
 			}
 
@@ -149,11 +150,11 @@ var ViewTool = mcp.GenericTool[ViewInput]{
     - status: "TODO" | "DONE" | "CHECKED" | ...
     - content: string (regex match)
     - tags: Array<string> (all tags must be present)
-    - date_filter:
+    - date:
       - match: "SCHEDULED" | "DEADLINE" | "CLOSED"
       - range: number (days, negative for past)
       - show_closed: boolean
-    - depth: number (optional, defaults to 1), determines how many levels of children to include in the CSV.
+    - depth: number (optional, defaults to 1), determines how many levels of children to include in the CSV. NOTE: children are included even when they do NOT match the filters above; set depth: 0 to return only the matching items themselves.
   - path: string (defaults to ./.tasks.org), unless you encounter errors about file not found or otherwise specified leave this empty. May be a file or a directory; a directory is searched recursively for *.org files.
   - paths: Array<string> (optional) — search across multiple files and/or directories at once. Takes precedence over path. Multi-file results get a leading FILE column (the source org file per row), because UIDs are only unique within one file; pass that file as path to the manage_* tools to act on a row.
   - columns: Array of column names to include in the output CSV. Defaults to [UID ; PREVIEW]. See the columns section below for available columns.
@@ -162,6 +163,10 @@ var ViewTool = mcp.GenericTool[ViewInput]{
   Returns a CSV of matching items. See the columns section in the common instructions for what columns you can specify.
 `,
 	Callback: func(ctx context.Context, input ViewInput, options mcp.FuncOptions) (resp []any, err error) {
+		if len(input.Items) == 0 {
+			return nil, fmt.Errorf("items must contain at least one filter (e.g. a uid, status, tag or content pattern); an empty items list matches nothing and is almost certainly a mistake")
+		}
+
 		var rows []orgmcp.Row
 		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options.DefaultPath), func(orgFile *orgmcp.OrgFile, file string) error {
 			matched, err := filterOrgItems(orgFile, input.Items)

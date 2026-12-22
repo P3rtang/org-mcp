@@ -401,6 +401,14 @@ func (ix *Index) PruneMissing() (int, error) {
 	return len(stale), nil
 }
 
+// FileCount returns how many files are currently registered in the index.
+func (ix *Index) FileCount() (int64, error) {
+	if ix == nil {
+		return 0, fmt.Errorf("index is disabled")
+	}
+	return ix.q.CountFiles(context.Background())
+}
+
 // Clear empties the whole index (all files, items, tags and embeddings;
 // the schema itself stays) and returns how many files were registered.
 func (ix *Index) Clear() (int, error) {

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/p3rtang/org-mcp/embeddings"
 	"github.com/p3rtang/org-mcp/mcp"
@@ -30,6 +31,18 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		"Returns CSV rows with a leading FILE column; pass that file as path to the manage_* tools to act on a row. " +
 		"Note: files are registered when this server loads or writes them (any tool call touching the file); a brand-new file that was never touched by org-mcp is unknown to the index until e.g. query_items has read it.",
 	Callback: func(ctx context.Context, input SearchMemoryInput, options mcp.FuncOptions) (resp []any, err error) {
+		// Validate before touching the index, so bad input is diagnosed
+		// as such even when the index is disabled/empty.
+		if input.TopN < 0 {
+			return nil, fmt.Errorf("top_n must not be negative (got %d); omit it for the default of 10", input.TopN)
+		}
+		if strings.TrimSpace(input.Query) == "" && input.Query != "" {
+			return nil, fmt.Errorf("query must not be blank; omit it entirely for an unranked search")
+		}
+		input.Query = strings.TrimSpace(input.Query)
+		// Statuses are stored uppercase; accept any casing like query_items.
+		input.Status = strings.ToUpper(strings.TrimSpace(input.Status))
+
 		ix, err := sqlite.OpenIndex()
 		if err != nil {
 			return nil, err
@@ -45,7 +58,7 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		}
 
 		topN := input.TopN
-		if topN <= 0 {
+		if topN == 0 {
 			topN = 10
 		}
 
@@ -106,6 +119,11 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		resp = append(resp, orgmcp.PrintCsv(rows, cols))
 		for _, warning := range warnings {
 			resp = append(resp, warning)
+		}
+		if len(rows) == 0 {
+			if count, countErr := ix.FileCount(); countErr == nil && count == 0 {
+				resp = append(resp, "Warning: the index has no registered files yet, so nothing can match. Files register when org-mcp loads or writes them (e.g. run query_items on a file first).")
+			}
 		}
 		if input.Query != "" && result.WithEmbeddings == 0 {
 			resp = append(resp, fmt.Sprintf("Warning: no indexed candidates have embeddings for model %s; call regenerate_embeddings for the relevant files to enable semantic search.", embeddings.Model()))

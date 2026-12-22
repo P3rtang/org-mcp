@@ -64,6 +64,9 @@ ON CONFLICT(file_path, uid, model) DO UPDATE SET
 -- name: SelectFiles :many
 SELECT path, mtime, size, missing FROM files;
 
+-- name: CountFiles :one
+SELECT COUNT(*) FROM files;
+
 -- name: MarkFileMissing :exec
 UPDATE files SET missing = 1 WHERE path = sqlc.arg(path);
 
