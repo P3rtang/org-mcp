@@ -709,6 +709,7 @@
    - [ ] Deferred (cold-test): flush-left plain text lines (not starting - or |) are still discarded by the parser top-level switch; bullets/tables flush-left now parse.
    - [ ] Deferred (cold-test): manage_table create does not report the new table uid; over-wide row adds silently truncate and empty cells insert blank rows; create accepts pathological names (spaces/dots) colliding with uid syntax.
    - [ ] Deferred (cold-test): assorted low-severity items — duplicate columns silently duplicated, tag matching case-sensitivity undocumented, unknown search_memory project names warn nothing, status_overview id order varies across processes (map iteration), unknown tool arguments silently ignored everywhere, explicit empty-string fields act as omit on updates so values cannot be cleared.
+   - [ ] Plan 2026-12-23: user merges the PR stack (#43, retarget #44, #45) at home on 2026-12-22 evening; tomorrow pick this back up and run another couple of cold sub-agents to battle-test the merged/latest build (reinstall first, drive the installed binary via stdio JSON-RPC with isolated temp index DBs, same three areas: query/search, mutations, tables/embeddings). Check off 55845642.b17 once the merges are confirmed.
 ** Memory: error catalogue constants and functional flattening preferences :memory:ai:
    :PROPERTIES:
    :ID: 65519762
