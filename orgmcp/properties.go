@@ -5,6 +5,7 @@ import (
 	"github.com/p3rtang/org-mcp/utils/option"
 	"github.com/p3rtang/org-mcp/utils/reader"
 	"math/rand"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -73,16 +74,47 @@ func (i *intProperty) Int() option.Option[int] {
 type Properties struct {
 	parent  Render
 	content map[string]PropValue
+	order   []string
+}
+
+func (p *Properties) set(key string, value PropValue) {
+	if p.content == nil {
+		p.content = make(map[string]PropValue)
+	}
+	if _, exists := p.content[key]; !exists {
+		p.order = append(p.order, key)
+	}
+	p.content[key] = value
+}
+
+func (p *Properties) orderedKeys() []string {
+	keys := make([]string, 0, len(p.content))
+	seen := make(map[string]bool, len(p.content))
+	for _, key := range p.order {
+		if _, exists := p.content[key]; !exists || seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
+	}
+	if len(keys) < len(p.content) {
+		extras := make([]string, 0, len(p.content)-len(keys))
+		for key := range p.content {
+			if !seen[key] {
+				extras = append(extras, key)
+			}
+		}
+		sort.Strings(extras)
+		keys = append(keys, extras...)
+	}
+	return keys
 }
 
 // generateUID returns an 8-digit pseudo-random identifier as a string.
 func NewPropertiesWithUID(parent *Header) Properties {
-	return Properties{
-		content: map[string]PropValue{
-			"ID": &intProperty{num: rand.Intn(100000000)},
-		},
-		parent: parent,
-	}
+	p := Properties{parent: parent}
+	p.set("ID", &intProperty{num: rand.Intn(100000000)})
+	return p
 }
 
 func NewPropertiesFromReader(reader *reader.PeekReader) (p Properties) {
@@ -92,23 +124,15 @@ func NewPropertiesFromReader(reader *reader.PeekReader) (p Properties) {
 
 	// newline not found return a default generation
 	if err != nil {
-		p.content["ID"] = &intProperty{num: rand.Intn(100000000)}
+		p.set("ID", &intProperty{num: rand.Intn(100000000)})
 		return
 	}
-	//
-	// // if the line is empty continue parsing
-	// if strings.TrimSpace(string(bytes)) == "" {
-	// 	_, _ = reader.ReadBytes('\n')
-	// 	return NewPropertiesFromReader(reader)
-	// }
 
 	// properties not found return None
 	if !strings.Contains(string(bytes), ":PROPERTIES:") {
-		p.content["ID"] = &intProperty{num: rand.Intn(100000000)}
+		p.set("ID", &intProperty{num: rand.Intn(100000000)})
 		return
 	}
-
-	// p.indent = strings.Index(string(bytes), ":PROPERTIES:")
 
 	// advance the reader
 	reader.Discard()
@@ -117,13 +141,13 @@ func NewPropertiesFromReader(reader *reader.PeekReader) (p Properties) {
 	for bytes, err := reader.ReadBytes('\n'); err == nil && !strings.Contains(string(bytes), ":END:"); bytes, err = reader.ReadBytes('\n') {
 		mapping := strings.SplitN(string(bytes), ":", 3)
 		if len(mapping) >= 3 {
-			p.content[strings.TrimSpace(mapping[1])] = &stringProperty{str: strings.TrimSpace(mapping[2])}
+			p.set(strings.TrimSpace(mapping[1]), &stringProperty{str: strings.TrimSpace(mapping[2])})
 		}
 	}
 
 	// Assign a UID if missing
 	if _, hasUID := p.content["ID"]; !hasUID {
-		p.content["ID"] = &intProperty{num: rand.Intn(100000000)}
+		p.set("ID", &intProperty{num: rand.Intn(100000000)})
 	}
 
 	return
@@ -151,9 +175,9 @@ func (p *Properties) Render(sb *strings.Builder) {
 	sb.WriteString(strings.Repeat(" ", p.IndentLevel()))
 	sb.WriteString(":PROPERTIES:\n")
 
-	for k, v := range p.content {
+	for _, k := range p.orderedKeys() {
 		sb.WriteString(strings.Repeat(" ", p.IndentLevel()))
-		fmt.Fprintf(sb, ":%s: %s\n", k, v.String())
+		fmt.Fprintf(sb, ":%s: %s\n", k, p.content[k].String())
 	}
 
 	sb.WriteString(strings.Repeat(" ", p.IndentLevel()))
@@ -161,17 +185,70 @@ func (p *Properties) Render(sb *strings.Builder) {
 }
 
 func (p *Properties) RenderMarkdown(builder *strings.Builder) {
-	index := 0
-
-	builder.WriteString("<!-- ")
-	for k, v := range p.content {
-		fmt.Fprintf(builder, "%s: %s", k, v.String())
-
-		if index < len(p.content)-1 {
-			builder.WriteString("; ")
-			index += 1
-		}
+	keys := p.orderedKeys()
+	if len(keys) == 0 {
+		return
 	}
 
+	builder.WriteString("<!-- ")
+	for index, k := range keys {
+		if index > 0 {
+			builder.WriteString("; ")
+		}
+		fmt.Fprintf(builder, "%s: %s", k, escapeMarkdownPropertyValue(p.content[k].String()))
+	}
 	builder.WriteString("-->\n")
+}
+
+func escapeMarkdownPropertyValue(value string) string {
+	var builder strings.Builder
+	for i := 0; i < len(value); i++ {
+		if strings.HasPrefix(value[i:], "-->") {
+			builder.WriteString(`--\>`)
+			i += 2
+			continue
+		}
+		switch value[i] {
+		case '\\':
+			builder.WriteString(`\\`)
+		case ';':
+			builder.WriteString(`\;`)
+		default:
+			builder.WriteByte(value[i])
+		}
+	}
+	return builder.String()
+}
+
+func unescapeMarkdownPropertyValue(value string) string {
+	var builder strings.Builder
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			switch value[i+1] {
+			case '\\', ';', '>':
+				builder.WriteByte(value[i+1])
+				i++
+				continue
+			}
+		}
+		builder.WriteByte(value[i])
+	}
+	return builder.String()
+}
+
+func splitEscapedSemicolons(value string) []string {
+	parts := []string{}
+	start := 0
+	for i := 0; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			i++
+			continue
+		}
+		if value[i] == ';' {
+			parts = append(parts, strings.TrimSpace(value[start:i]))
+			start = i + 1
+		}
+	}
+	parts = append(parts, strings.TrimSpace(value[start:]))
+	return parts
 }

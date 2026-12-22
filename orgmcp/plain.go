@@ -53,7 +53,7 @@ func (p *PlainText) CheckProgress() option.Option[Progress] {
 
 func (p *PlainText) Render(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat(" ", p.indent))
-	builder.WriteString(p.content)
+	OrgWriter{}.WriteContent(builder, p.content)
 	builder.WriteByte('\n')
 }
 
