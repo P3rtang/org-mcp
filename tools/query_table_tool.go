@@ -150,7 +150,7 @@ func (q *QueryTableSimple) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 var QueryTableTool = mcp.GenericTool[QueryTableInput]{
-	Name:        "query_table",
+	Name: "query_table",
 	Description: "Query a table in detail, with two methods for querying: SQL, and simple. For quick query that don't require complex queries simple is by far the prefered method to query. If calculation have to be run or more complex behaviour is needed the SQL method is the right choice. The SQL backend is sqlite so queries should keep it's dialect of SQL in mind.\n" +
 		"Results return as CSV lines, one row per element. A leading #+TYPE: line in the file appears as a hint row with type information; hide_types skips it. Column selection limits which columns return.",
 	Callback: func(ctx context.Context, input QueryTableInput, options mcp.FuncOptions) (resp []any, err error) {
@@ -166,7 +166,7 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 			return nil, err
 		}
 
-		ctx = context.WithValue(ctx, "orgfile", &orgFile)
+		ctx = context.WithValue(ctx, "orgfile", orgFile)
 
 		for _, q := range input.Queries {
 			res := q.Value.Value().Apply(ctx)

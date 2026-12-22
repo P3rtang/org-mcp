@@ -193,7 +193,7 @@ func (b *BulletInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 
 var BulletTool = mcp.GenericTool[BulletInput]{
 	Name: "manage_bullet",
-		Description: "Add, remove or complete bullet points.\n" +
+	Description: "Add, remove or complete bullet points.\n" +
 		"The method parameter defines the action to take: 'add', 'remove' or 'update'.\n" +
 		"- 'add': Adds a new bullet point at the specified index under the given parent (can be another bullet). Requires 'content' and 'checkbox' parameters.\n" +
 		"- 'remove': Removes the bullet point identified by its uid.\n" +
@@ -229,11 +229,11 @@ func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions)
 
 		switch mt.Value.Tag() {
 		case "add":
-			res = mt.Value.Add.Apply(ctx, &orgFile)
+			res = mt.Value.Add.Apply(ctx, orgFile)
 		case "update":
-			res = mt.Value.Update.Apply(ctx, &orgFile)
+			res = mt.Value.Update.Apply(ctx, orgFile)
 		case "remove":
-			res = mt.Value.Remove.Apply(ctx, &orgFile)
+			res = mt.Value.Remove.Apply(ctx, orgFile)
 		}
 
 		if res.err != nil {
@@ -258,7 +258,7 @@ func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions)
 			input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
 		}
 
-		resp = append(resp, orgmcp.PrintCsv(ordered, input.Columns))
+		resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
 		resp = append(resp, map[string]any{
 			"affected_count": affectedCount,
 		})

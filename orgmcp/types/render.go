@@ -30,6 +30,10 @@ type RenderBase interface {
 	IndentLevel() int
 	Location(table map[Uid]int) int
 	Path() string
+	// File is the path of the org file this item belongs to ("" when the
+	// item is detached from any file). Implementations walk the parent
+	// chain to the OrgFile root, mirroring Path().
+	File() string
 
 	Status() RenderStatus
 	CheckProgress() option.Option[Progress]

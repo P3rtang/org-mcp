@@ -232,11 +232,11 @@ This can inform both you as well as the user about what exactly a tool call chan
 
 			switch mt.Value.Tag() {
 			case "add":
-				res = mt.Value.Add.Apply(ctx, &orgFile)
+				res = mt.Value.Add.Apply(ctx, orgFile)
 			case "update":
-				res = mt.Value.Update.Apply(ctx, &orgFile)
+				res = mt.Value.Update.Apply(ctx, orgFile)
 			case "remove":
-				res = mt.Value.Remove.Apply(ctx, &orgFile)
+				res = mt.Value.Remove.Apply(ctx, orgFile)
 			}
 
 			if res.err != nil {
@@ -257,7 +257,7 @@ This can inform both you as well as the user about what exactly a tool call chan
 				return (*locationTable)[a.Uid()] - (*locationTable)[b.Uid()]
 			})
 
-			resp = append(resp, orgmcp.PrintCsv(ordered, input.Columns))
+			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
 			resp = append(resp, map[string]any{
 				"affected_count": affectedCount,
 			})

@@ -56,7 +56,7 @@ func TestParseTableBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			tables := orgmcp.GetByType[*table.Table](&of)
+			tables := orgmcp.GetByType[*table.Table](of)
 			if len(tables) != tt.expectCount {
 				t.Errorf("expected %d tables, got %d: %v", tt.expectCount, len(tables), tables)
 				return

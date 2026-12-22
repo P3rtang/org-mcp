@@ -27,7 +27,8 @@ type ViewItem struct {
 type ViewInput struct {
 	Items   []ViewItem `json:"items" jsonschema:"description=List of items to view based on their UIDs and filters.,required=true"`
 	Columns ColumnList `json:"columns,omitempty"`
-	Path    string     `json:"path,omitempty" jsonschema:"description=An optional file path; will default to ./.tasks.org"`
+	Path    string     `json:"path,omitempty" jsonschema:"description=An optional org file or directory path; a directory is searched recursively for *.org files. Will default to ./.tasks.org"`
+	Paths   []string   `json:"paths,omitempty" jsonschema:"description=Optional list of org file and/or directory paths to search across (directories recursively, *.org only). Takes precedence over path. Results carry a FILE column so rows from different files stay unambiguous."`
 }
 
 type ColumnList []*orgmcp.Column
@@ -48,7 +49,8 @@ List of columns to include in the output. If not specified defaults to [UID ; PR
   - PARENT: The UID of the parent item, if any.
   - CHILDREN_COUNT: The number of direct children this item has.
   - LEVEL: The level of the item in the hierarchy (1 for top-level headers, 2 for their children, etc.)
-  - PATH: The file path of the item.
+  - PATH: The hierarchical UID path of the item within its file (e.g. /parent/child).
+  - FILE: The org file the item came from. Auto-added as the first column when searching multiple files.
   - SCHEDULED: The scheduled date of the item, if any.
   - DEADLINE: The deadline date of the item, if any.
   - CLOSED: The closed date of the item, if any.
@@ -65,6 +67,74 @@ type DateFilter struct {
 	ShowClosed bool    `json:"show_closed,omitempty" jsonschema:"description=Whether to include closed dates in the filter. Handy when using DEADLINE or SCHEDULED match types to show overdue and current tasks."`
 	Date       *string `json:"date,omitempty" jsonschema:"description=The date to match against in YYYY-MM-DD format. Will default to today."`
 	Range      *int    `json:"range,omitempty" jsonschema:"description=The range in days to consider. For example you could request all deadlines this week by setting date to today and range to 7. Range can be negative and can be used in combination with the ommited date to get the week ahead or behind. For example, setting range to -7 will get all deadlines in the past week. When a negative range is used, the date will be considered the end date of the range and not included but up to."`
+}
+
+// filterOrgItems applies the view filters to one loaded file. The
+// matching items are deduplicated and put in document order by
+// orgmcp.OrderedRows, the shared output ordering for tools.
+func filterOrgItems(orgFile *orgmcp.OrgFile, items []ViewItem) ([]orgmcp.Row, error) {
+	results := map[Uid]Render{}
+
+	for _, item := range items {
+		depth := 1
+		if item.Depth != nil {
+			depth = *item.Depth
+		}
+
+		for _, render := range orgFile.ChildrenRec(-1) {
+			if item.Uid != "" && render.Uid().String() != item.Uid {
+				continue
+			}
+
+			if item.Status != nil && render.Status() != *item.Status {
+				continue
+			}
+
+			if item.Content != "" {
+				reg, err := regexp.Compile(item.Content)
+				if err != nil {
+					return nil, err
+				}
+
+				preview := render.Preview(-1)
+				if !reg.MatchString(preview) {
+					continue
+				}
+			}
+
+			if item.Date != nil {
+				match, err := FilterDate(render, item.Date)
+				if err != nil {
+					return nil, err
+				}
+
+				if !match {
+					continue
+				}
+			}
+
+			if len(item.Tags) > 0 {
+				foundAll := true
+				for _, tag := range item.Tags {
+					if !slices.Contains(render.TagList(), tag) {
+						foundAll = false
+						break
+					}
+				}
+
+				if !foundAll {
+					continue
+				}
+			}
+
+			results[render.Uid()] = render
+			for _, child := range render.ChildrenRec(depth) {
+				results[child.Uid()] = child
+			}
+		}
+	}
+
+	return orgmcp.OrderedRows(orgFile, slices.Collect(maps.Values(results))), nil
 }
 
 var ViewTool = mcp.GenericTool[ViewInput]{
@@ -84,101 +154,43 @@ var ViewTool = mcp.GenericTool[ViewInput]{
       - range: number (days, negative for past)
       - show_closed: boolean
     - depth: number (optional, defaults to 1), determines how many levels of children to include in the CSV.
-  - path: string (defaults to ./.tasks.org), unless you encounter errors about file not found or otherwise specified leave this empty.
+  - path: string (defaults to ./.tasks.org), unless you encounter errors about file not found or otherwise specified leave this empty. May be a file or a directory; a directory is searched recursively for *.org files.
+  - paths: Array<string> (optional) — search across multiple files and/or directories at once. Takes precedence over path. Multi-file results get a leading FILE column (the source org file per row), because UIDs are only unique within one file; pass that file as path to the manage_* tools to act on a row.
   - columns: Array of column names to include in the output CSV. Defaults to [UID ; PREVIEW]. See the columns section below for available columns.
 
 ## Summary
   Returns a CSV of matching items. See the columns section in the common instructions for what columns you can specify.
 `,
 	Callback: func(ctx context.Context, input ViewInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
-
-		orgFile, err := mcp.LoadOrgFile(ctx, path)
-		if err != nil {
-			return
-		}
-
-		if len(input.Columns) == 0 {
-			input.Columns = []*orgmcp.Column{&orgmcp.ColUidValue, &orgmcp.ColPreviewValue}
-		}
-
-		results := map[Uid]Render{}
-
-		for _, item := range input.Items {
-			depth := 1
-			if item.Depth != nil {
-				depth = *item.Depth
+		var rows []orgmcp.Row
+		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options.DefaultPath), func(orgFile *orgmcp.OrgFile, file string) error {
+			matched, err := filterOrgItems(orgFile, input.Items)
+			if err != nil {
+				return err
 			}
+			rows = append(rows, matched...)
 
-			for _, render := range orgFile.ChildrenRec(-1) {
-				if item.Uid != "" && render.Uid().String() != item.Uid {
-					continue
-				}
-
-				if item.Status != nil && render.Status() != *item.Status {
-					continue
-				}
-
-				if item.Content != "" {
-					reg, err := regexp.Compile(item.Content)
-					if err != nil {
-						return nil, err
-					}
-
-					preview := render.Preview(-1)
-					if !reg.MatchString(preview) {
-						continue
-					}
-				}
-
-				if item.Date != nil {
-					match, err := FilterDate(render, item.Date)
-					if err != nil {
-						return nil, err
-					}
-
-					if !match {
-						continue
-					}
-				}
-
-				if len(item.Tags) > 0 {
-					foundAll := true
-					for _, tag := range item.Tags {
-						if !slices.Contains(render.TagList(), tag) {
-							foundAll = false
-							break
-						}
-					}
-
-					if !foundAll {
-						continue
-					}
-				}
-
-				results[render.Uid()] = render
-				for _, child := range render.ChildrenRec(depth) {
-					results[child.Uid()] = child
-				}
-			}
-		}
-
-		locationTable := orgFile.GetLocationTable()
-
-		ordered := slices.Collect(maps.Values(results))
-		slices.SortFunc(ordered, func(a, b Render) int {
-			return (*locationTable)[a.Uid()] - (*locationTable)[b.Uid()]
+			_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, file)
+			return err
 		})
+		if err != nil {
+			return nil, err
+		}
 
-		resp = append(resp, orgmcp.PrintCsv(ordered, input.Columns))
-		_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, path)
+		cols := input.Columns
+		if len(cols) == 0 {
+			cols = []*orgmcp.Column{&orgmcp.ColUidValue, &orgmcp.ColPreviewValue}
+		}
+		if len(files) > 1 {
+			cols = ensureColumn(cols, &orgmcp.ColFileValue, true)
+		}
 
-		return
+		resp = append(resp, orgmcp.PrintCsv(rows, cols))
+		for _, warning := range warnings {
+			resp = append(resp, warning)
+		}
+
+		return resp, nil
 	},
 }
 

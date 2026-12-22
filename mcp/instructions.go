@@ -9,16 +9,16 @@ type harnessQuirk struct {
 	section string
 }
 
-	var harnessQuirks = []harnessQuirk{
-		{
-			names: []string{"opencode"},
-			section: `
+var harnessQuirks = []harnessQuirk{
+	{
+		names: []string{"opencode"},
+		section: `
 ## Known harness quirks (opencode)
 The client may mangle escape sequences in tool-call string args before this server receives them (backticks can arrive as close brackets, escaped quotes can be dropped).
 When quoting inside bullet text, table cells, or header content, prefer smart quotes over escaped straight quotes.
 `,
-		},
-	}
+	},
+}
 
 // buildInstructions composes the initialize instructions: the base always
 // applies; harness quirks are appended when clientInfo matches.
@@ -85,6 +85,7 @@ Possible column to specify in a return are the following
 	- PROGRESS: The progress of the header/bullet formatted as "X/Y" where X is the number of completed child items and Y is the total number of child items.
 	- CHILDREN_COUNT: The number of child headers under this header or bullet.
 	- PATH: The hierarchical path to the header in the org file, represented as a string of header/bullet/etc. uids separated by "/".
+	- FILE: The org file the item came from (absolute path). UIDs are only unique within one file, so multi-file search results carry FILE to stay unambiguous; pass it as path to the manage_* tools to act on a row.
 	- SCHEDULED: The scheduled date of the header, if any.
 	- DEADLINE: The deadline date of the header, if any.
 	- CLOSED: The closed date of the header, if any.`

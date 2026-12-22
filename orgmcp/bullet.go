@@ -378,3 +378,11 @@ func (b *Bullet) Path() string {
 
 	return b.Uid().String()
 }
+
+func (b *Bullet) File() string {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.File()
+	}
+
+	return ""
+}

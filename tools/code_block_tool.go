@@ -215,7 +215,7 @@ func (r RemoveCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 }
 
 var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
-	Name:        "manage_codeblock",
+	Name: "manage_codeblock",
 	Description: "Add, update or remove a codeblock item in the org file. Codeblocks are mostly just decorators for raw text blocks at the moment, but do include a name and or a language tag.\n" +
 		"A leading #+NAME: line before the block names it — the name doubles as the stable uid suffix (parent_uid.name); unnamed blocks get a generated uid that changes on reload. The language tag is optional and only affects rendering.",
 	Callback: func(ctx context.Context, input ManageCodeBlockInput, options mcp.FuncOptions) (resp []any, err error) {
@@ -255,7 +255,7 @@ var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 			}
 
 			fmt.Fprintf(os.Stderr, "%#v", affectedMap)
-			resp = append(resp, orgmcp.PrintCsv(slices.Collect(maps.Values(affectedMap)), input.Columns))
+			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(slices.Collect(maps.Values(affectedMap))), input.Columns))
 		}
 
 		var diff string

@@ -46,3 +46,10 @@ func (t *Table) Location(table map[Uid]int) (loc int) {
 func (t *Table) Path() string {
 	return t.parent.Path() + "/" + t.uid.String()
 }
+
+func (t *Table) File() string {
+	if t.parent == nil {
+		return ""
+	}
+	return t.parent.File()
+}
