@@ -176,6 +176,13 @@ Switching models requires regenerating embeddings: vectors from different models
 			os.Exit(1)
 		}
 
+		// Persist freshly assigned header :ID:s first: vectors are keyed
+		// by UID, and an unpersisted ID is re-randomised on next load.
+		if _, err := mcp.WriteOrgFileToDisk(ctx, orgFile, file); err != nil {
+			logger.Error(fmt.Sprintf("Failed to persist header IDs in %s: %v", file, err))
+			os.Exit(1)
+		}
+
 		stats, err := orgFile.GenerateEmbeddings()
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to generate embeddings for %s: %v", file, err))
@@ -191,12 +198,6 @@ Switching models requires regenerating embeddings: vectors from different models
 			ix.Close()
 		}
 		logger.Info(fmt.Sprintf("Embeddings for %d items in %s (%d generated, %d reused)", stats.Total, file, stats.Generated, stats.Reused))
-
-		_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, file)
-		if err != nil {
-			logger.Error(fmt.Sprintf("Failed to write updated org file to disk: %v", err))
-			os.Exit(1)
-		}
 	},
 }
 

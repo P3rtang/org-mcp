@@ -78,9 +78,24 @@ func NewTableFromReader(r *reader.PeekReader) (t Table, err error) {
 	}
 
 	for ; err == nil && isTableRow(strings.TrimSpace(string(bytes))); bytes, err = r.PeekBytes('\n') {
-		r.Discard()
-
 		line := strings.TrimSpace(string(bytes))
+
+		// A #+NAME:/#+TYPE: line after rows, when this table already
+		// has a name/type, belongs to the next block (e.g. a named
+		// codeblock following the table) — stop without consuming it.
+		// Legacy files with trailing metadata still work: their first
+		// trailing #+NAME: sets the uid (consumed below), and only a
+		// second one breaks out.
+		if len(t.rows) > 0 {
+			if _, ok := parseNameMetadata(line); ok && t.uid.String() != "" {
+				break
+			}
+			if _, ok := parseTypeMetadata(line); ok && t.types != "" {
+				break
+			}
+		}
+
+		r.Discard()
 
 		fmt.Fprintf(os.Stderr, "Parsing table line: %s\n", line)
 

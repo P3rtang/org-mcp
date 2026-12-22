@@ -2,6 +2,8 @@
   :PROPERTIES:
   :ID: 77777777
   :END:
+  #+NAME: sql_test_table
+  #+TYPE: 
   | Name  | Age | Department | Salary |
   |-------+-----+------------+--------|
   | Alice | 30  | Eng        | 90000  |
@@ -9,5 +11,3 @@
   | Carol | 35  | Eng        | 100000 |
   | Dave  | 28  | Marketing  | 70000  |
   | Eve   | 40  | Sales      | 85000  |
-  #+NAME: sql_test_table
-  #+TYPE: 
