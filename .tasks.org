@@ -669,6 +669,33 @@
    * manage_table writes a stray ~#+TYPE: ~ (empty) line into the file on every edit
    * parsers ignore flush-left tables after a blank line and a later manage_table write deleted my hand-written table wholesale — silent data destruction, reverse of the inteded UX
    * query_items TYPE column returns raw Go type names like ~*orgmcp.Header~ instead of friendly values (e.g. =header=) — fine for debugging, noisy for steering; suggest a doc-level enum
+** Implemented changes audit (embeddings, multi-file search, SQLite index era) :audit:history:
+   :PROPERTIES:
+   :ID: 89034875
+   :END:
+   - [x] Embedding model configurable via ORG_MCP_EMBED_MODEL (default qwen3-embedding:0.6b) and ORG_MCP_OLLAMA_URL (default http://localhost:11434; this PC uses 127.0.0.1 native Ollama) (PR 34)
+   - [x] vector_search returns relevance order with SCORE always appended; SearchScore/Printable narrowing so PrintCsv/PrintTable are generic over Printable (PR 36/38)
+   - [x] regenerate_embeddings tool added; embed CLI checks errors and exits 1; vectors mirrored into the central index (PR 40)
+   - [x] Missing-embeddings error names regenerate_embeddings; stale embeddings (org mtime newer) append a warning to vector_search results (PR 42)
+   - [x] regenerate_embeddings warns that first/full generation on large files may exceed harness tool-call timeouts; prefer CLI org-mcp embed for large first generations; a timed-out call may still finish server-side
+   - [x] Incremental embedding regeneration via <name>_embeddings.hashes.json sidecar (per-item SHA-256 + model/URL); unchanged items reuse vectors, model/endpoint switch or corrupt sidecar forces full regeneration (PR 43)
+   - [x] Multi-file search: query_items and vector_search accept paths (files and/or directories, recursive *.org), leading FILE column, shared eachOrgFile; row-based printing (orgmcp.Row), File() on Printable, OrderedRows; OrgFile *OrgFile identity bug fixed; VectorSearch split into LoadEmbeddings/ScoreEmbeddings/SortSearchScores (PR 44)
+   - [x] Central SQLite index + search_memory implemented (sqlc schema/queries, refresh-on-search with no daemon, embeddings mirrored at regenerate time); see also bullet 55845642.b14 (PR 45)
+   - [x] README documents search_memory and the SQLite index (index env vars, refresh, search_memory usage)
+   - [x] TestMain isolation in all test packages so tests never register fixtures in the user's real index DB; see also 55845642.b16
+   - [x] prune-index CLI: deletes registered files missing from disk, --all clears the whole index; dead temp-fixture rows pruned from the real user index; see also 55845642.b15
+   - [x] Table/codeblock name binding fixed: leading #+NAME:/#+TYPE: render before rows, parser stops before a second NAME/TYPE without consuming it; embeddings generation/scoring skip the OrgFile root UID 0; regenerate_embeddings persists freshly assigned header IDs before embedding
+   - [x] Input validation: empty/blank semantic queries and negative top_n error before file/index access in vector_search and search_memory; empty query_items items is an error; status matching case-insensitive; cold-index warning when zero files registered
+   - [x] Mutation errors surfaced as per-op message strings instead of raw errors (which marshal to {}); AddChildren errors propagated on add paths and bullet parent type validated, ending phantom successes; negative table rows use the centralized ROW_NEGATIVE format
+   - [x] Stable TypeName() on RenderBase/Printable (header/bullet/text/table/codeblock/file); TYPE column no longer leaks Go type names like *orgmcp.Header
+   - [x] Bullet enum typo Uncheked corrected to Unchecked in both schemas; codeblock preview empty-boundary fixed (single-line blocks no longer labelled EMPTY); PROGRESS documented as computed only for headers whose title carries an [x/y] cookie
+   - [x] Header.TagList dedupes inherited tags by first occurrence while preserving org inheritance semantics (fixes duplicated tags and status_overview double-counting)
+   - [x] result.Collect added: short-circuiting []Result[T] to Result[[]T] combinator for independent fallible computations, used by marshalSearchLists
+   - [x] search_memory scoping (all/path/project via searchScope dispatch; omitted scope infers path, then project, then all) with PROJECT column always after FILE; reversible numbered index migrations (up/down pairs, schema_migrations tracking) plus org-mcp migrate-index CLI; real user index migrated to 0001_files_project
+   - [x] query_items pagination: limit defaults to 100 when omitted (explicit 0 = unlimited, negative = error), offset paging over globally ordered rows, truncation warning naming total and continue-offset
+   - [x] Token-footprint trim (option: dedupe/trim in place): tools/list 32,963 to 21,272 chars (~8.2k to ~5.3k tokens), server instructions 4,392 to 2,742 chars; columns enumeration lives once in instructions (schema names only), repeated path/show_diff/show_affected/columns boilerplate shortened, tool descriptions compressed while keeping operational traps in the tool definitions (instructions/skills can be dropped after compaction)
+   - [x] Repo-local CRLF fix: core.autocrlf=false in this clone only (global flag untouched), working tree renormalized to LF, full tests green (local git config, no code change)
+   - [x] Decision recorded: query_items depth default stays 1 with loud documentation (children included even when unmatched); depth:0 for strictly-matching rows only
 * DONE Issue-12 fix: Header corruption when updating text content :issue:12:parsing:text:memory::
   CLOSED: [2026-03-28 Sat 15:25]
   :PROPERTIES:
