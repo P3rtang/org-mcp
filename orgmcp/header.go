@@ -62,7 +62,7 @@ func (h *HeaderStatus) UnmarshalJSON(input []byte) error {
 }
 
 func (s HeaderStatus) String() string {
-	if s == None {
+	if s == None || s == "" {
 		return ""
 	}
 
@@ -109,6 +109,7 @@ type Header struct {
 	Progress option.Option[Progress]
 	Tags     option.Option[TagList]
 	location int
+	literal  bool
 
 	Parent     option.Option[Render]
 	children   []Render
@@ -128,6 +129,7 @@ func NewHeader(status HeaderStatus, content string) Header {
 		status:   status,
 		Progress: option.None[Progress](),
 		Tags:     option.None[TagList](),
+		literal:  true,
 
 		Parent:    option.None[Render](),
 		children:  []Render{},
@@ -261,12 +263,13 @@ func (h *Header) Schedule() option.Option[*Schedule] {
 
 func (h *Header) SetContent(c string) {
 	h.Content = c
+	h.literal = true
 }
 
 func (h *Header) Render(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat("*", h.Level()))
 	builder.WriteString(" ")
-	if h.status != None {
+	if h.status != None && h.status != "" {
 		builder.WriteString(h.status.String())
 		builder.WriteString(" ")
 	}
@@ -325,7 +328,7 @@ func (h *Header) Render(builder *strings.Builder, depth int) {
 }
 
 func (h *Header) CheckProgress() option.Option[Progress] {
-	if h.Progress.IsNone() && h.status != None {
+	if h.Progress.IsNone() && h.status != None && h.status != "" {
 		return option.Some(NewProgress(option.Some(h.status == Done)))
 	}
 
@@ -417,7 +420,15 @@ func (b *Header) ChildrenRec(depth int) (children []Render) {
 }
 
 func (b *Header) Uid() Uid {
-	return NewUid(b.properties.content["ID"].String())
+	if prop, ok := b.properties.content["ID"]; ok && prop != nil {
+		return NewUid(prop.String())
+	}
+	for key, prop := range b.properties.content {
+		if strings.EqualFold(key, "ID") && prop != nil {
+			return NewUid(prop.String())
+		}
+	}
+	return NewUid("")
 }
 
 // GetParentUid returns the UID of the parent header, if it exists
@@ -442,6 +453,8 @@ func (h *Header) Project() string {
 	}
 	return ""
 }
+
+func (h *Header) MarkdownChildIndent() int { return 0 }
 
 // CreateSubheader creates a new header as a child of the current header
 // The new header's level will be one more than the parent's level
@@ -538,11 +551,7 @@ func (h *Header) TagList() (list TagList) {
 }
 
 func (h *Header) Preview(length int) string {
-	if length < 0 || length >= len(h.Content) {
-		return h.Content
-	}
-
-	return h.Content[:length]
+	return truncatePreview(h.Content, length)
 }
 
 func (h *Header) Path() string {
@@ -570,8 +579,13 @@ func (h *Header) SetProperty(key string, value string) {
 }
 
 func (h *Header) GetProperty(key string) option.Option[string] {
-	if prop, ok := h.properties.content[key]; ok {
+	if prop, ok := h.properties.content[key]; ok && prop != nil {
 		return option.Some(prop.String())
+	}
+	for candidate, prop := range h.properties.content {
+		if strings.EqualFold(candidate, key) && prop != nil {
+			return option.Some(prop.String())
+		}
 	}
 
 	return option.None[string]()

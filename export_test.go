@@ -54,3 +54,38 @@ func TestRunExportRejectsUnknownFormat(t *testing.T) {
 		t.Fatal("expected unknown export format to error")
 	}
 }
+
+func TestRunExportRejectsUnsupportedExtensionAndOrgInPlace(t *testing.T) {
+	dir := t.TempDir()
+	unsupported := filepath.Join(dir, "notes.txt")
+	original := "# Task\n\nBody.\n"
+	if err := os.WriteFile(unsupported, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runExport(context.Background(), unsupported, "", "markdown", io.Discard); err == nil {
+		t.Fatal("expected unsupported input extension to error")
+	}
+	after, err := os.ReadFile(unsupported)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != original {
+		t.Errorf("unsupported input was modified:\n%s", after)
+	}
+
+	orgInput := filepath.Join(dir, "tasks.org")
+	orgSource := "* Task\n  :PROPERTIES:\n  :ID: 12345678\n  :END:\n"
+	if err := os.WriteFile(orgInput, []byte(orgSource), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runExport(context.Background(), orgInput, orgInput, "markdown", io.Discard); err == nil {
+		t.Fatal("expected in-place Org->Markdown export to be refused")
+	}
+	orgAfter, err := os.ReadFile(orgInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(orgAfter) != orgSource {
+		t.Errorf("Org input was overwritten in place:\n%s", orgAfter)
+	}
+}

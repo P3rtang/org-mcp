@@ -1,7 +1,6 @@
 package orgmcp
 
 import (
-	"regexp"
 	"strings"
 )
 
@@ -32,19 +31,96 @@ func (w MarkdownWriter) WriteContent(builder *strings.Builder, content string) {
 	builder.WriteString(orgToMarkdownStyle(content))
 }
 
-var (
-	orgBoldRegex   = regexp.MustCompile(`\*(.*?)\*`)
-	orgItalicRegex = regexp.MustCompile(`//(.*?)//`)
-	orgCodeRegex   = regexp.MustCompile("~(.*?)~")
-)
+func orgEmphasisBoundary(content string, index int) bool {
+	if index < 0 || index >= len(content) {
+		return true
+	}
+	c := content[index]
+	switch c {
+	case ' ', '\t', '\n', '\r', '(', '[', '{', '"', '\'':
+		return true
+	default:
+		return false
+	}
+}
+
+func orgDelimiterBoundaryAfter(content string, index int) bool {
+	if index >= len(content) {
+		return true
+	}
+	switch content[index] {
+	case ' ', '\t', '\n', '\r', '.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'':
+		return true
+	default:
+		return false
+	}
+}
+
+func findOrgDelimiter(content string, from int, delimiter string) int {
+	for {
+		rel := strings.Index(content[from:], delimiter)
+		if rel < 0 {
+			return -1
+		}
+		index := from + rel
+		beforeOK := index > 0 && !strings.ContainsRune(" \t\n\r", rune(content[index-1]))
+		afterIndex := index + len(delimiter)
+		if beforeOK && orgDelimiterBoundaryAfter(content, afterIndex) {
+			return index
+		}
+		from = index + len(delimiter)
+	}
+}
 
 func orgToMarkdownStyle(content string) string {
-	// Protect URL scheme separators from the italic regex.
-	content = strings.ReplaceAll(content, "://", ":\x00")
-
-	content = orgCodeRegex.ReplaceAllString(content, "`$1`")
-	content = orgBoldRegex.ReplaceAllString(content, "**$1**")
-	content = orgItalicRegex.ReplaceAllString(content, "*$1*")
-
-	return strings.ReplaceAll(content, ":\x00", "://")
+	var out strings.Builder
+	for i := 0; i < len(content); {
+		if strings.HasPrefix(content[i:], "[[") {
+			if end := strings.Index(content[i+2:], "]]"); end >= 0 {
+				raw := content[i+2 : i+2+end]
+				target := raw
+				label := raw
+				if sep := strings.Index(raw, "]["); sep >= 0 {
+					target = raw[:sep]
+					label = raw[sep+2:]
+				}
+				out.WriteString("[" + label + "](" + target + ")")
+				i += 2 + end + 2
+				continue
+			}
+		}
+		if content[i] == '*' && i+1 < len(content) && !strings.ContainsRune(" \t\n\r", rune(content[i+1])) && orgEmphasisBoundary(content, i-1) {
+			if close := findOrgDelimiter(content, i+1, "*"); close > i+1 {
+				inner := content[i+1 : close]
+				if strings.TrimSpace(inner) != "" {
+					out.WriteString("**" + orgToMarkdownStyle(inner) + "**")
+					i = close + 1
+					continue
+				}
+			}
+		}
+		if strings.HasPrefix(content[i:], "//") && i+2 < len(content) && !strings.ContainsRune(" \t\n\r", rune(content[i+2])) && orgEmphasisBoundary(content, i-1) {
+			if close := findOrgDelimiter(content, i+2, "//"); close > i+2 {
+				inner := content[i+2 : close]
+				if strings.TrimSpace(inner) != "" {
+					out.WriteString("*" + orgToMarkdownStyle(inner) + "*")
+					i = close + 2
+					continue
+				}
+			}
+		}
+		if content[i] == '~' && i+1 < len(content) && !strings.ContainsRune(" \t\n\r", rune(content[i+1])) && orgEmphasisBoundary(content, i-1) {
+			if close := findOrgDelimiter(content, i+1, "~"); close > i+1 {
+				inner := content[i+1 : close]
+				if strings.TrimSpace(inner) != "" && !strings.ContainsRune(inner, '~') {
+					out.WriteString("`" + inner + "`")
+					i = close + 1
+					continue
+				}
+			}
+		}
+		out.WriteByte(content[i])
+		i++
+	}
+	return out.String()
 }

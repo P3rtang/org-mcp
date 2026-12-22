@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
@@ -193,14 +194,15 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 			}
 		}
 
-		// Write back as before: this persists load-time ID
-		// assignment. Note SQL mutating statements run against a
-		// scratch database built from the parsed rows, so their
-		// effects do not persist into the org table (the file
-		// write-back only carries the parsed/rendered org items).
-		diff, err := mcp.WriteOrgFileToDisk(ctx, orgFile, path)
-		if input.ShowDiff {
-			resp = append(resp, diff)
+		// Org write-back persists load-time ID assignment. Markdown IDs
+		// are deterministic, so read-only table queries leave the source
+		// byte-identical.
+		if orgFile.FileType() != orgmcp.MarkdownFileType {
+			diff, err := mcp.WriteOrgFileToDisk(ctx, orgFile, path)
+			if input.ShowDiff {
+				resp = append(resp, diff)
+			}
+			return resp, err
 		}
 
 		return

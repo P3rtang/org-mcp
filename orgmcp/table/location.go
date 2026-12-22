@@ -78,3 +78,10 @@ func (t *Table) Project() string {
 	}
 	return t.parent.Project()
 }
+
+func (t *Table) MarkdownChildIndent() int {
+	if t.parent == nil {
+		return 0
+	}
+	return t.parent.MarkdownChildIndent()
+}

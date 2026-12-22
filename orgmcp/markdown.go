@@ -24,7 +24,23 @@ func renderMarkdownChild(child Render, builder *strings.Builder, depth int, writ
 func renderMarkdownChildren(children []Render, builder *strings.Builder, depth int, writer ContentWriter) {
 	for i, child := range children {
 		renderMarkdownChild(child, builder, depth, writer)
-		if _, isTable := child.(*table.Table); isTable && i < len(children)-1 {
+		if i >= len(children)-1 {
+			continue
+		}
+		_, childIsBullet := child.(*Bullet)
+		_, nextIsBullet := children[i+1].(*Bullet)
+		if childIsBullet && nextIsBullet {
+			continue
+		}
+		if _, isTable := child.(*table.Table); isTable {
+			builder.WriteRune('\n')
+			continue
+		}
+		if _, nextIsTable := children[i+1].(*table.Table); nextIsTable {
+			builder.WriteRune('\n')
+			continue
+		}
+		if !childIsBullet || !nextIsBullet {
 			builder.WriteRune('\n')
 		}
 	}
@@ -71,7 +87,11 @@ func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 	builder.WriteRune(' ')
 	h.status.RenderMarkdown(builder)
 
-	writer.WriteContent(builder, h.Content)
+	renderedContent := h.Content
+	if h.literal {
+		renderedContent = escapeMarkdownHeaderLiteral(renderedContent, h.status == None || h.status == "")
+	}
+	writer.WriteContent(builder, renderedContent)
 	builder.WriteRune(' ')
 
 	h.Progress.Then(func(p Progress) {
@@ -121,7 +141,11 @@ func (b *Bullet) RenderMarkdown(builder *strings.Builder, depth int) {
 }
 
 func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
-	builder.WriteString(strings.Repeat(" ", b.BulletLevel()*2))
+	indent := 0
+	if parent, ok := b.parent.Split(); ok {
+		indent = parent.MarkdownChildIndent()
+	}
+	builder.WriteString(strings.Repeat(" ", indent))
 
 	// Render checkbox status
 	if b.checkbox == NoCheck {
@@ -131,7 +155,11 @@ func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 	}
 
 	// Render content
-	writer.WriteContent(builder, b.content)
+	content := b.content
+	if b.literal {
+		content = escapeMarkdownBulletLiteral(content)
+	}
+	writer.WriteContent(builder, content)
 	builder.WriteRune('\n')
 
 	if depth == 0 {
@@ -146,13 +174,25 @@ func (t *PlainText) RenderMarkdown(builder *strings.Builder, depth int) {
 }
 
 func (t *PlainText) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
-	builder.WriteString(strings.Repeat(" ", t.indent))
-	writer.WriteContent(builder, strings.TrimRight(t.content, "\n"))
+	indent := t.indent
+	if parent, ok := t.parent.Split(); ok {
+		if parentIndent := parent.MarkdownChildIndent(); parentIndent > 0 {
+			indent = parentIndent
+		} else if t.indent < 4 {
+			indent = 0
+		}
+	}
+	builder.WriteString(strings.Repeat(" ", indent))
+	content := strings.TrimRight(t.content, "\n")
+	if t.literal {
+		content = escapeMarkdownLiteralBlock(content)
+	}
+	writer.WriteContent(builder, content)
 	builder.WriteRune('\n')
 }
 
 func (s HeaderStatus) RenderMarkdown(builder *strings.Builder) {
-	if s == None {
+	if s == None || s == "" {
 		return
 	}
 
