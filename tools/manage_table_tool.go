@@ -36,10 +36,10 @@ func getTable(ctx context.Context, uid Uid) (*table.Table, error) {
 type TaggedUnion = mcp.GenericOneOf[*ManageTableInputUnion, TableApplicableTool]
 
 type ManageTableInput struct {
-	Items        []TaggedUnion `json:"items" jsonschema:"description=List of table operations to perform. Multiple operations can be performed in a single call."`
-	Path         string        `json:"path,omitempty" jsonschema:"description=The file path to the Org file to modify. It will target the ./.tasks.org by default and you don't have to pass this in unless you want to target a different file.,required=false"`
-	ShowDiff     bool          `json:"show_diff,omitempty" jsonschema:"description=Whether to return the diff of changes made to the file. Can be used to inform you and the user of what changed.,required=false"`
-	ShowAffected *bool         `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include direct neighbors of the affected item as well.,default=true,required=false"`
+	Items        []TaggedUnion `json:"items" jsonschema:"description=Table operations; several per call, applied sequentially."`
+	Path         string        `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool          `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
+	ShowAffected *bool         `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and neighbors) in response.,default=true,required=false"`
 }
 
 type ManageTableInputUnion struct {
@@ -201,9 +201,9 @@ func (u *ManageTableInputUnion) FromJSON(data []byte) error {
 
 type CreateTable struct {
 	Method string   `json:"method" jsonschema:"enum=create"`
-	Uid    Uid      `json:"uid" jsonschema:"description=The uid of the header under which to create the table."`
-	Name   string   `json:"name" jsonschema:"description=The name for the table; becomes the #+NAME: line and completes the table uid together with the header uid."`
-	Header []string `json:"cells" jsonschema:"description=The cell values for the header row of the new table."`
+	Uid    Uid      `json:"uid" jsonschema:"description=Header uid to create the table under."`
+	Name   string   `json:"name" jsonschema:"description=Table name; becomes #+NAME: and completes the table uid."`
+	Header []string `json:"cells" jsonschema:"description=Header-row cell values."`
 }
 
 func (c *CreateTable) Apply(ctx context.Context) (res TableApplyResult) {
@@ -230,42 +230,42 @@ func (c *CreateTable) Apply(ctx context.Context) (res TableApplyResult) {
 
 type AddTableRow struct {
 	Method string   `json:"method" jsonschema:"enum=add"`
-	Uid    Uid      `json:"uid" jsonschema:"description=The uid of the table to modify."`
-	Row    int      `json:"row" jsonschema:"description=The row number you want this new element to sit at. Keep in mind this will bump row numbers for every row behind."`
-	Cells  []string `json:"cells" jsonschema:"description=The cell values for the new row."`
+	Uid    Uid      `json:"uid" jsonschema:"description=Table uid."`
+	Row    int      `json:"row" jsonschema:"description=Insert row index (0 = first below header); bumps later rows."`
+	Cells  []string `json:"cells" jsonschema:"description=New row cell values."`
 }
 
 type UpdateTableRow struct {
 	Method string   `json:"method" jsonschema:"enum=update"`
-	Uid    Uid      `json:"uid" jsonschema:"description=The uid of the table to modify."`
-	Row    int      `json:"row" jsonschema:"description=The row number of the table element you want to edit."`
-	Cells  []string `json:"cells" jsonschema:"description=The new cell values for the row."`
+	Uid    Uid      `json:"uid" jsonschema:"description=Table uid."`
+	Row    int      `json:"row" jsonschema:"description=Row index to edit."`
+	Cells  []string `json:"cells" jsonschema:"description=Replacement cell values."`
 }
 
 type RemoveTableRow struct {
 	Method string `json:"method" jsonschema:"enum=remove"`
-	Uid    Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
-	Row    int    `json:"row" jsonschema:"description=The row number of the table element you want to remove. Keep in mind this will bump row numbers for every row behind."`
+	Uid    Uid    `json:"uid" jsonschema:"description=Table uid."`
+	Row    int    `json:"row" jsonschema:"description=Row index to remove; bumps later rows up."`
 }
 
 type AddTableColumn struct {
 	Method  string `json:"method" jsonschema:"enum=add_col"`
-	Uid     Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
+	Uid     Uid    `json:"uid" jsonschema:"description=Table uid."`
 	Col     int    `json:"col" jsonschema:"description=The column number to add the new column at."`
 	Name    string `json:"name" jsonschema:"description=The header name for the new column."`
-	Default string `json:"default,omitempty" jsonschema:"description=The default value for the new column. This is only used in this tool call and not for future rows."`
+	Default string `json:"default,omitempty" jsonschema:"description=Default for existing rows only (not future rows)."`
 }
 
 type UpdateTableColumn struct {
 	Method string `json:"method" jsonschema:"enum=update_col"`
-	Uid    Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
+	Uid    Uid    `json:"uid" jsonschema:"description=Table uid."`
 	Col    int    `json:"col" jsonschema:"description=The column number to update."`
 	Name   string `json:"name" jsonschema:"description=The new header name for the column."`
 }
 
 type RemoveTableColumn struct {
 	Method string `json:"method" jsonschema:"enum=remove_col"`
-	Uid    Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
+	Uid    Uid    `json:"uid" jsonschema:"description=Table uid."`
 	Col    int    `json:"col" jsonschema:"description=The column number to remove."`
 }
 
@@ -402,18 +402,8 @@ func (r *RemoveTableColumn) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 var ManageTableTool = mcp.GenericTool[ManageTableInput]{
-	Name: "manage_table",
-	Description: "Add, update or remove rows and columns in a table, or create a new table, within an Org file.\n" +
-		"The method parameter defines the action to take: 'add', 'update', or 'remove' for rows; 'add_col', 'update_col', or 'remove_col' for columns; or 'create' for a new table.\n" +
-		"In these instructions:\n" +
-		"- 'add': Adds a new row at the specified index under the given table uid. Row 0 sits directly below the table header; row numbers refer to content rows only. An out-of-range row appends at the end, with the actual index reported back. Negative index errors.\n" +
-		"- 'update': Updates the cell values of an existing row. Out-of-range errors.\n" +
-		"- 'remove': Removes a row, bumping rows after it. Out-of-range errors.\n" +
-		"- 'add_col': Adds a new column at the given index with an optional default value; out-of-range appends the column at the end.\n" +
-		"- 'update_col': Renames a column heading. Out-of-range errors.\n" +
-		"- 'remove_col': Removes a column from every row.\n" +
-		"- 'create': Creates a new table under a header uid (pass the HEADER uid, not a table uid). Requires 'name' (becomes the #+NAME: line; completes the table uid as parent_uid.name) and 'cells' (the header row of the new table). Creating a second table under the same header is allowed; a name that already exists under that header errors.\n" +
-		"IMPORTANT: The input 'uid' always refers to a table unless method is 'create', which targets a header. Multiple operations can be performed in a single call; each returns its own result chunk. Check the response for per-op errors instead of assuming all operations succeeded.",
+	Name:        "manage_table",
+	Description: "Add/update/remove table rows (add/update/remove), columns (add_col/update_col/remove_col), or create a table (create). uid is the TABLE uid except for create, which takes the HEADER uid plus name (#+NAME: line; table uid = parent_uid.name; duplicate name under that header errors) and cells (new header row). Row 0 is the first content row below the header; negative rows error. add/add_col out-of-range appends (actual index reported); update/remove/update_col out-of-range errors. Ops run sequentially in one call, one result chunk each — check per-op errors, don't assume all succeeded.",
 	Callback: func(ctx context.Context, input ManageTableInput, options mcp.FuncOptions) (resp []any, err error) {
 		var path string
 		if input.Path == "" {

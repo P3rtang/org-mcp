@@ -17,10 +17,10 @@ import (
 
 type TextInputSchema struct {
 	Texts        []mcp.OneOf[*TextInputUnion] `json:"texts" jsonschema:"description=The list of text modifications to perform"`
-	Path         string                       `json:"path,omitempty" jsonschema:"description=The path to the Org file to modify; if not provided it will default to the current workspace file,required=false"`
-	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Whether to show a diff of the changes made; default is false,default=false"`
-	ShowAffected *bool                        `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include all items that were modified as well as their children.,default=true,required=false"`
-	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID ; PREVIEW]."`
+	Path         string                       `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
+	ShowAffected *bool                        `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
+	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
 }
 
 type TextInputUnion struct {
@@ -107,8 +107,8 @@ func (t *TextInputUnion) FromJSON(data []byte) error {
 
 type TextInputAdd struct {
 	Method  string `json:"method" jsonschema:"description=Add new text content under the specified parent element.,enum=add"`
-	Parent  string `json:"parent" jsonschema:"description=The UID of the parent element under which the text will be added. This can be either a header or a bullet point."`
-	Content string `json:"content" jsonschema:"description=The text content to add. Newlines will result in multiple plain text elements being added, one for each line of text."`
+	Parent  string `json:"parent" jsonschema:"description=Parent uid (header or bullet) to add text under."`
+	Content string `json:"content" jsonschema:"description=Text to add; newlines split into one element per line."`
 }
 
 func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -189,32 +189,8 @@ func (t *TextInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 }
 
 var TextTool = mcp.GenericTool[TextInputSchema]{
-	Name: "manage_text",
-	Description: `
-Add, update or remove text content in an Org file.
-Plain text is a special type of content that cannot contain any nested elements.
-It is solely used for storing text content within a header or bullet point.
-
-Most of the time it will be more correct to use a bullet point to store text content as it allows for better organization and structuring of the content.
-But there are situations where plain text is more appropriate, such as large block of text without structure, like github issues etc.
-
-## Methods
-` +
-		"`add`: Adds new text content to the specified parent element. The parent is passed via the parent parameter.\n" +
-		"`update`: Updates the text content of the specified element. The element is identified by its uid.\n" +
-		"`remove`: Removes the text content of the specified element. The element is identified by its uid.\n" +
-		`
-## UID Constructions
-You can target either a header or a bullet point when adding text content. The uid will be the parent itself.
-Otherwise the uid construction is similar to the bullet tool.
-The text index is relative to the parent element, you can have multiple text elements under the same parent.
-The index is based on newline separation, but is deligneated by the parent element.
-
-## Diff
-You always have the options with any modification to show a diff of the changes made.
-This can inform both you as well as the user about what exactly a tool call changed, and always you to undo changes if needed.
-` +
-		"`parent_uid + .t + text_index`\n",
+	Name:        "manage_text",
+	Description: "Add, update or remove plain-text content (unstructured text directly under a header or bullet; prefer bullets for structured content). add takes a parent (header or bullet uid) and content (newlines split into multiple text elements); update/remove address an element by uid. Text uid = parent_uid + '.t' + index among ALL of the parent's children — positional like bullet uids, so it shifts when siblings are inserted/removed: re-query after structural changes. show_diff returns the file diff of the change.",
 	Callback: func(ctx context.Context, input TextInputSchema, options mcp.FuncOptions) (resp []any, err error) {
 		var path string
 		if input.Path == "" {

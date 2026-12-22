@@ -13,10 +13,10 @@ import (
 )
 
 type QueryTableInput struct {
-	Queries   []mcp.GenericOneOf[*QueryTableUnion, TableApplicableTool] `json:"queries" jsonschema:"description=The list of queries to execute on the given table uids."`
-	ShowDiff  bool                                                      `json:"show_diff,omitempty" jsonschema:"description=Whether to show a diff of the changes made; default is false,default=false"`
-	HideTypes bool                                                      `json:"hide_types,omitempty" jsonschema:"description=Hide the #+TYPES specifier of the table (if one is available at all). This could be useful to ignore on repeated query call that do not require this information."`
-	Path      string                                                    `json:"path,omitempty" jsonschema:"description=The path to the org file containing the tables to query. If not provided, the default path will be used."`
+	Queries   []mcp.GenericOneOf[*QueryTableUnion, TableApplicableTool] `json:"queries" jsonschema:"description=Table queries to execute."`
+	ShowDiff  bool                                                      `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
+	HideTypes bool                                                      `json:"hide_types,omitempty" jsonschema:"description=Hide the table's #+TYPE: hint row."`
+	Path      string                                                    `json:"path,omitempty" jsonschema:"description=Org file containing the tables (default ./.tasks.org)."`
 }
 
 type TableApplyResult struct {
@@ -150,9 +150,8 @@ func (q *QueryTableSimple) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 var QueryTableTool = mcp.GenericTool[QueryTableInput]{
-	Name: "query_table",
-	Description: "Query a table in detail, with two methods for querying: SQL, and simple. For quick query that don't require complex queries simple is by far the prefered method to query. If calculation have to be run or more complex behaviour is needed the SQL method is the right choice. The SQL backend is sqlite so queries should keep it's dialect of SQL in mind.\n" +
-		"Results return as CSV lines, one row per element. A leading #+TYPE: line in the file appears as a hint row with type information; hide_types skips it. Column selection limits which columns return.",
+	Name:        "query_table",
+	Description: "Query a table by uid, as CSV rows (one per element). method simple (column/range selection) for most reads; method sql (SQLite dialect; the table is available as a SQL table) when calculations are needed. A file's #+TYPE: line appears as a leading hint row unless hide_types; columns limits returned columns.",
 	Callback: func(ctx context.Context, input QueryTableInput, options mcp.FuncOptions) (resp []any, err error) {
 		var path string
 		if input.Path == "" {
