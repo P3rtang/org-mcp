@@ -116,10 +116,9 @@ func (c Column) Value(r Printable, quoteChars string) (val string) {
 	case ColChildrenCount:
 		val = fmt.Sprint(len(r.Children()))
 	case ColTags:
+		// No manual quoting here: PrintCsv applies proper CSV quoting
+		// once; quoting here too produced double-quoted fields.
 		val = strings.Join(r.TagList(), ",")
-		if strings.ContainsAny(val, quoteChars) {
-			val = fmt.Sprintf("\"%s\"", val)
-		}
 	case ColLevel:
 		val = fmt.Sprintf("%d", r.Level())
 	case ColPath:
@@ -211,10 +210,14 @@ func (c *Column) UnmarshalJSON(input []byte) error {
 		*c = ColDeadline
 	case "CLOSED":
 		*c = ColClosed
+	case "PROJECT":
+		*c = ColProject
+	case "LANGUAGE":
+		*c = ColLanguage
 	case "SCORE":
 		*c = ColScore
 	default:
-		return fmt.Errorf("Unknown column type %s\n, potential values are: %s\n", col, AllColumnsStr)
+		return fmt.Errorf("Unknown column type %s, potential values are: %s", col, AllColumnsStr)
 	}
 
 	return nil
@@ -344,11 +347,14 @@ func PrintCsv(rows []Row, cols []*Column) string {
 			} else if *col == ColProject {
 				val = row.Project
 			} else {
-				val = col.Value(row.Item, ",")
+				val = col.Value(row.Item, "")
 			}
 
-			if strings.ContainsRune(val, ',') {
-				val = `"` + val + `"`
+			// Proper CSV quoting, applied exactly once: quote when the
+			// field contains a comma, quote or newline, doubling any
+			// embedded quotes.
+			if strings.ContainsAny(val, ",\"\n") {
+				val = `"` + strings.ReplaceAll(val, `"`, `""`) + `"`
 			}
 
 			builder.WriteString(val)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,7 +17,7 @@ import (
 
 type ViewItem struct {
 	Uid     string        `json:"uid,omitempty" jsonschema:"description=Item UID to view; omit to consider all items."`
-	Status  *RenderStatus `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive), e.g. TODO, DONE; bullets match CHECKED/UNCHECKED."`
+	Status  *RenderStatus `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive); e.g. TODO or DONE; bullets match CHECKED/UNCHECKED."`
 	Content string        `json:"content,omitempty" jsonschema:"description=Case-sensitive regex on the header preview only (metadata/children/bullet text not searched); prefix (?i) for insensitive."`
 	Tags    []string      `json:"tags,omitempty" jsonschema:"description=All must be present on the item (inherited tags count)."`
 	Depth   *int          `json:"depth,omitempty" jsonschema:"description=Child levels to include; default 1 (children included even if unmatched). 0 = matches only."`
@@ -50,7 +49,7 @@ type DateFilter struct {
 	Match      string  `json:"match,omitempty" jsonschema:"description=The type of date match to perform.,enum=SCHEDULED;DEADLINE;CLOSED,required=true"`
 	ShowClosed bool    `json:"show_closed,omitempty" jsonschema:"description=Include closed items in date matching."`
 	Date       *string `json:"date,omitempty" jsonschema:"description=Reference date YYYY-MM-DD (default today)."`
-	Range      *int    `json:"range,omitempty" jsonschema:"description=Days from the reference date: positive = [date, date+range], negative = [date+range, date). Omit for the day itself."`
+	Range      *int    `json:"range,omitempty" jsonschema:"description=Days from the reference date: positive = [date..date+range]; negative = [date+range..date]; both ends inclusive; 0 = the day itself. Omit range for overdue items (up to the reference date)."`
 }
 
 // filterOrgItems applies the view filters to one loaded file. The
@@ -128,11 +127,16 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 		if len(input.Items) == 0 {
 			return nil, fmt.Errorf("items must contain at least one filter (e.g. a uid, status, tag or content pattern); an empty items list matches nothing and is almost certainly a mistake")
 		}
+		for _, it := range input.Items {
+			if it.Depth != nil && *it.Depth < 0 {
+				return nil, fmt.Errorf(DEPTH_NEGATIVE, *it.Depth)
+			}
+		}
 		if input.Limit != nil && *input.Limit < 0 {
-			return nil, fmt.Errorf("limit must not be negative (got %d); omit it for the default of 100, or set 0 for no limit", *input.Limit)
+			return nil, fmt.Errorf(LIMIT_NEGATIVE, *input.Limit)
 		}
 		if input.Offset < 0 {
-			return nil, fmt.Errorf("offset must not be negative (got %d)", input.Offset)
+			return nil, fmt.Errorf(OFFSET_NEGATIVE, input.Offset)
 		}
 		limit := 100
 		if input.Limit != nil {
@@ -194,61 +198,63 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 
 func FilterDate(r Render, dateFilter *DateFilter) (match bool, err error) {
 	if dateFilter == nil {
-		return true, err
+		return true, nil
+	}
+
+	// Validate the keyword up front so a bogus/missing match is a
+	// hard error instead of silently matching nothing.
+	scheduleStatus, err := orgmcp.NewScheduleStatus(dateFilter.Match)
+	if err != nil {
+		return false, err
 	}
 
 	var header *orgmcp.Header
 	var ok bool
 
 	if header, ok = r.(*orgmcp.Header); !ok {
-		return
+		return false, nil
 	}
 
 	var schedule *orgmcp.Schedule
 	if schedule, ok = header.Schedule().Split(); !ok {
-		return
+		return false, nil
 	}
 
 	var filterDate = time.Now()
 	if dateFilter.Date != nil {
 		var parsed time.Time
 		if parsed, err = time.Parse("2006-01-02", *dateFilter.Date); err != nil {
-			return
+			return false, err
 		}
 
 		filterDate = parsed
 	}
 
-	var startDate, endDate time.Time
+	// Inclusive window on both ends. Range omitted = overdue:
+	// everything up to and including the reference date. Explicit
+	// range: positive = [date, date+range], negative =
+	// [date+range, date], 0 = exactly that day. (Previously the
+	// start boundary was excluded, so exact-day queries and
+	// start-of-window items could never match.)
+	startDate := time.Time{}
+	endDate := filterDate
 	if dateFilter.Range != nil {
+		startDate = filterDate
+		endDate = filterDate
 		if *dateFilter.Range < 0 {
 			startDate = filterDate.AddDate(0, 0, *dateFilter.Range)
-			endDate = filterDate
 		} else {
-			startDate = filterDate
 			endDate = filterDate.AddDate(0, 0, *dateFilter.Range)
 		}
-	} else {
-		startDate = filterDate
 	}
 
-	scheduleStatus, err := orgmcp.NewScheduleStatus(dateFilter.Match)
-	if err != nil {
-		return
-	}
 	date := schedule.Values[scheduleStatus]
 
-	fmt.Fprintf(os.Stderr, "Filtering date %v between %v and %v\n", date.T, startDate, endDate)
-
 	if !dateFilter.ShowClosed && slices.Contains(itertools.Collect(maps.Keys(schedule.Values)), orgmcp.Closed) {
-		return
+		return false, nil
 	}
 
-	if endDate.IsZero() && date.T.Before(startDate) {
-		return true, nil
-	}
-
-	if date.T.Equal(startDate) || date.T.Before(startDate) || date.T.After(endDate) {
+	if date.T.IsZero() || date.T.Before(startDate) || date.T.After(endDate) {
 		return false, nil
 	}
 

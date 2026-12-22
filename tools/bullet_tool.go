@@ -20,7 +20,7 @@ type BulletInput struct {
 	Path         string                         `json:"path,omitempty" jsonschema:"description=Optional file path; defaults to ./.tasks.org."`
 	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
 	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true"`
-	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
+	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type BulletInputUnion struct {
@@ -77,8 +77,46 @@ type BulletInputAdd struct {
 	Status   string `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
 }
 
+// resolveCheckbox maps the checkbox/status alias pair to a
+// BulletStatus. It runs BEFORE NewBullet (which immediately
+// registers the bullet with its parent): validating after creation
+// reported an error but still inserted the bullet.
+func resolveCheckbox(checkbox, status string) (orgmcp.BulletStatus, error) {
+	if checkbox == "" && status == "" {
+		return orgmcp.NoCheck, nil
+	}
+	s := status
+	if checkbox != "" {
+		s = checkbox
+	}
+	switch strings.ToLower(s) {
+	case "none":
+		return orgmcp.NoCheck, nil
+	case "unchecked":
+		return orgmcp.Unchecked, nil
+	case "checked":
+		return orgmcp.Checked, nil
+	default:
+		return orgmcp.NoCheck, fmt.Errorf(INVALID_CHECKBOX, s)
+	}
+}
+
 func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
 	res.affectedItems = make(map[Uid]Render)
+
+	if b.Content == "" {
+		res.err = fmt.Errorf(EMPTY_CONTENT, "bullet")
+		return
+	}
+	if strings.Contains(b.Content, "\n") {
+		res.err = fmt.Errorf(MULTILINE_CONTENT, "Bullet")
+		return
+	}
+	checkboxStatus, err := resolveCheckbox(b.Checkbox, b.Status)
+	if err != nil {
+		res.err = err
+		return
+	}
 
 	parent, ok := of.GetUid(NewUid(b.Parent)).Split()
 	if !ok {
@@ -98,27 +136,9 @@ func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res App
 		return
 	}
 
-	bullet := orgmcp.NewBullet(parent, orgmcp.NewBulletStatus(b.Status))
+	bullet := orgmcp.NewBullet(parent, checkboxStatus)
 
 	bullet.SetContent(b.Content)
-	if b.Checkbox != "" || b.Status != "" {
-		s := b.Status
-		if b.Checkbox != "" {
-			s = b.Checkbox
-		}
-
-		switch strings.ToLower(s) {
-		case "none":
-			bullet.SetCheckbox(orgmcp.NoCheck)
-		case "unchecked":
-			bullet.SetCheckbox(orgmcp.Unchecked)
-		case "checked":
-			bullet.SetCheckbox(orgmcp.Checked)
-		default:
-			res.err = fmt.Errorf("invalid checkbox value: %s", s)
-			return
-		}
-	}
 
 	res.affectedItems[bullet.Uid()] = bullet
 
@@ -144,31 +164,32 @@ func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 
 	bullet, ok := selected.(*orgmcp.Bullet)
 	if !ok {
-		res.err = fmt.Errorf("UID %s does not correspond to a bullet, skipping update.", b.Uid)
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, b.Uid, "bullet")
 		return
+	}
+
+	if strings.Contains(b.Content, "\n") {
+		res.err = fmt.Errorf(MULTILINE_CONTENT, "Bullet")
+		return
+	}
+	// Validate before mutating anything: previously a bad checkbox
+	// value errored after the content had already been changed.
+	checkboxSet := b.Checkbox != "" || b.Status != ""
+	var checkboxStatus orgmcp.BulletStatus
+	if checkboxSet {
+		var err error
+		if checkboxStatus, err = resolveCheckbox(b.Checkbox, b.Status); err != nil {
+			res.err = err
+			return
+		}
 	}
 
 	if b.Content != "" {
 		bullet.SetContent(b.Content)
 	}
 
-	if b.Checkbox != "" || b.Status != "" {
-		s := b.Status
-		if b.Checkbox != "" {
-			s = b.Checkbox
-		}
-
-		switch strings.ToLower(s) {
-		case "none":
-			bullet.SetCheckbox(orgmcp.NoCheck)
-		case "unchecked":
-			bullet.SetCheckbox(orgmcp.Unchecked)
-		case "checked":
-			bullet.SetCheckbox(orgmcp.Checked)
-		default:
-			res.err = fmt.Errorf("invalid checkbox value: %s", b.Checkbox)
-			return
-		}
+	if checkboxSet {
+		bullet.SetCheckbox(checkboxStatus)
 	}
 
 	res.affectedItems[bullet.Uid()] = bullet
@@ -187,6 +208,14 @@ func (b *BulletInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 	selected, ok := of.GetUid(NewUid(b.Uid)).Split()
 	if !ok {
 		res.err = fmt.Errorf("Uid %s not found", b.Uid)
+		return
+	}
+
+	// Type-check: removing by a header/text UID previously deleted
+	// that item (or, after index shifts, whatever now sat at the
+	// positional UID) instead of erroring.
+	if _, isBullet := selected.(*orgmcp.Bullet); !isBullet {
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, b.Uid, "bullet")
 		return
 	}
 

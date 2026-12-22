@@ -20,7 +20,7 @@ type TextInputSchema struct {
 	Path         string                       `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
 	ShowAffected *bool                        `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
-	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
+	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type TextInputUnion struct {
@@ -113,6 +113,12 @@ type TextInputAdd struct {
 
 func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
 	res.affectedItems = make(map[Uid]Render)
+
+	if t.Content == "" {
+		res.err = fmt.Errorf(EMPTY_CONTENT, "text element")
+		return
+	}
+
 	parentUid, ok := of.GetUid(NewUid(t.Parent)).Split()
 
 	if !ok {
@@ -154,10 +160,15 @@ func (t *TextInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 	}
 
 	if plain, ok := selected.(*orgmcp.PlainText); ok {
-		plain.SetContent(t.Content)
+		// Omitted/empty content keeps the existing text, like the
+		// other update tools; previously it silently cleared the
+		// element to a blank line.
+		if t.Content != "" {
+			plain.SetContent(t.Content)
+		}
 		res.affectedItems[plain.Uid()] = plain
 	} else {
-		res.err = fmt.Errorf("Uid %s is not a plain text element, cannot update content", t.Uid)
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, t.Uid, "plain text element")
 	}
 
 	return
@@ -174,6 +185,13 @@ func (t *TextInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 
 	if !ok {
 		res.err = fmt.Errorf("Item with uid %s not found in %s.", t.Uid, of.Name())
+		return
+	}
+
+	// Type-check: removing by a header/bullet UID previously
+	// deleted that item instead of erroring.
+	if _, isText := selected.(*orgmcp.PlainText); !isText {
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, t.Uid, "plain text element")
 		return
 	}
 
@@ -236,6 +254,13 @@ var TextTool = mcp.GenericTool[TextInputSchema]{
 			slices.SortFunc(ordered, func(a, b Render) int {
 				return (*locationTable)[a.Uid()] - (*locationTable)[b.Uid()]
 			})
+
+			// Same default as the other manage tools; without it
+			// the affected chunk was blank lines only and callers
+			// never learned the new/edited UID.
+			if len(input.Columns) == 0 {
+				input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
+			}
 
 			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
 			resp = append(resp, map[string]any{

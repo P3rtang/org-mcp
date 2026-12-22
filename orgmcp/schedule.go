@@ -2,11 +2,11 @@ package orgmcp
 
 import (
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"time"
 
+	orgmcp_types "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/option"
 	"github.com/p3rtang/org-mcp/utils/reader"
 )
@@ -34,7 +34,7 @@ func NewScheduleStatus(str string) (ScheduleStatus, error) {
 	case "CLOSED":
 		return Closed, nil
 	default:
-		return 0, nil
+		return 0, fmt.Errorf(orgmcp_types.INVALID_SCHEDULE_KEYWORD, str)
 	}
 }
 
@@ -127,7 +127,6 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 
 	if len(matches) > 3 {
 		if t, err := time.Parse("2006-01-02 15:04", matches[1]+matches[3]); err == nil {
-			fmt.Fprintf(os.Stderr, "Parsed closed time with time: %s\n", t)
 			schedule.Values[Closed] = struct {
 				T        time.Time
 				withTime bool

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
@@ -20,7 +21,7 @@ type HeaderInput struct {
 	Path         string                         `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
 	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
-	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
+	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type HeaderInputUnion struct {
@@ -101,11 +102,47 @@ type HeaderInputAdd struct {
 	Tags    []string `json:"tags,omitempty" jsonschema:"description=Tags for the new header (empty/omit = none)."`
 }
 
+// normalizeHeaderStatus upper-cases a caller-supplied status and
+// validates it against the known keyword set. The schema enum is
+// advisory only (clients may not enforce it), so bogus values like
+// "BOGUS" or lowercase "todo" were previously stored verbatim.
+func normalizeHeaderStatus(s string) (string, error) {
+	s = strings.ToUpper(strings.TrimSpace(s))
+	switch s {
+	case "", "TODO", "NEXT", "PROG", "REVW", "DONE", "DELG", "NONE":
+		return s, nil
+	default:
+		return "", fmt.Errorf(INVALID_HEADER_STATUS, s)
+	}
+}
+
+func validateTags(tags []string) error {
+	for _, t := range tags {
+		if t == "" || strings.ContainsAny(t, " \t\n,:") {
+			return fmt.Errorf(INVALID_TAG, t)
+		}
+	}
+	return nil
+}
+
 func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
 	res.affectedItems = make(map[Uid]Render)
 
 	if h.Content == "" {
-		res.err = errors.New("Content cannot be empty when adding a header.")
+		res.err = fmt.Errorf(EMPTY_CONTENT, "header")
+		return
+	}
+	if strings.Contains(h.Content, "\n") {
+		res.err = fmt.Errorf(MULTILINE_CONTENT, "Header")
+		return
+	}
+	status, err := normalizeHeaderStatus(h.Status)
+	if err != nil {
+		res.err = err
+		return
+	}
+	if err := validateTags(h.Tags); err != nil {
+		res.err = err
 		return
 	}
 
@@ -116,7 +153,7 @@ func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 	}
 
 	header := orgmcp.NewHeader(
-		orgmcp.HeaderStatus(h.Status),
+		orgmcp.HeaderStatus(status),
 		h.Content,
 	)
 
@@ -131,7 +168,10 @@ func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		return
 	}
 
-	res.affectedItems[parent.Uid()] = &header
+	// Key by the new header's own UID, not the parent's: keying by
+	// parent made batched adds under one parent overwrite each
+	// other in the callback's map, so only the last row returned.
+	res.affectedItems[header.Uid()] = &header
 
 	return
 }
@@ -153,12 +193,26 @@ func (h HeaderInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 		return
 	}
 
+	if strings.Contains(h.Content, "\n") {
+		res.err = fmt.Errorf(MULTILINE_CONTENT, "Header")
+		return
+	}
+	status, err := normalizeHeaderStatus(h.Status)
+	if err != nil {
+		res.err = err
+		return
+	}
+	if err := validateTags(h.Tags); err != nil {
+		res.err = err
+		return
+	}
+
 	if h.Content != "" {
 		header.SetContent(h.Content)
 	}
 
 	if h.Status != "" {
-		header.SetStatus(orgmcp.HeaderStatus(h.Status))
+		header.SetStatus(orgmcp.HeaderStatus(status))
 	}
 
 	if len(h.Tags) != 0 {
@@ -178,9 +232,16 @@ type HeaderInputRemove struct {
 func (h HeaderInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
 	res.affectedItems = make(map[Uid]Render)
 
-	header, ok := of.GetUid(NewUid(h.Uid)).Split()
+	// Type-check like update does: removing by a bullet/text/table
+	// UID previously deleted that item instead of erroring.
+	item, ok := of.GetUid(NewUid(h.Uid)).Split()
 	if !ok {
 		res.err = fmt.Errorf("Header with UID %s not found.", h.Uid)
+		return
+	}
+	header, ok := item.(*orgmcp.Header)
+	if !ok {
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, h.Uid, "header")
 		return
 	}
 
@@ -203,7 +264,7 @@ func (h HeaderInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 
 var HeaderTool = mcp.GenericTool[HeaderInput]{
 	Name:        "manage_header",
-	Description: "Add, remove or update headers (method: add under parent — '0' = file root, requires content; remove by uid; update content/status/tags). depth controls how many child levels responses include. IMPORTANT: add's content must NOT include the status prefix — pass status separately (content 'TODO X' + status TODO yields 'TODO TODO X'). Headers get a persisted :ID: uid on first appearance; address them by that uid (pass uids as strings).",
+	Description: "Add, remove or update headers (method: add under parent — '0' = file root, requires content; remove by uid; update content/status/tags). Use columns/show_affected to control the response. IMPORTANT: add's content must NOT include the status prefix — pass status separately (content 'TODO X' + status TODO yields 'TODO TODO X'). Headers get a persisted :ID: uid on first appearance; address them by that uid (pass uids as strings).",
 	Callback: func(ctx context.Context, input HeaderInput, options mcp.FuncOptions) (resp []any, err error) {
 		var path string
 		if input.Path == "" {

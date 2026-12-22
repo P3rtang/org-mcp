@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand"
-	"os"
 	"strings"
 
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
@@ -96,8 +95,6 @@ func NewTableFromReader(r *reader.PeekReader) (t Table, err error) {
 		}
 
 		r.Discard()
-
-		fmt.Fprintf(os.Stderr, "Parsing table line: %s\n", line)
 
 		if strings.HasPrefix(line, "| ") {
 			items := strings.Split(line[1:len(line)-1], "|")

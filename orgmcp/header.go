@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -41,7 +40,6 @@ func StatusFromString(str string) HeaderStatus {
 func (h *HeaderStatus) UnmarshalJSON(input []byte) error {
 	switch strings.Trim(strings.ToLower(string(input)), "\"") {
 	case "todo":
-		fmt.Fprintf(os.Stderr, "Found todo")
 		*h = Todo
 	case "next":
 		*h = Next

@@ -121,7 +121,7 @@ type QueryTableSimple struct {
 	Uid     Uid                    `json:"uid" jsonschema:"description=The uid of the table to query."`
 	Method  string                 `json:"method" jsonschema:"description=The method to use for the query.,enum=simple"`
 	Range   table.TableRange       `json:"range"` // TODO: support column selection as well
-	Columns []table.ColumnSelector `json:"columns,omitempty" jsonschema:"description=Optional list of column selectors. Supports 0-based indices ('$0'), header names ('Name' or '${Name}'), and inclusive ranges ('$1:$3'). If omitted, returns all columns."`
+	Columns []table.ColumnSelector `json:"columns,omitempty" jsonschema:"description=Optional column selectors; supports 0-based indices ('$0'); header names ('Name' or '${Name}'); inclusive ranges ('$1:$3'). If omitted returns all columns."`
 }
 
 func (q *QueryTableSimple) Apply(ctx context.Context) (res TableApplyResult) {
@@ -170,7 +170,11 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 		for _, q := range input.Queries {
 			res := q.Value.Value().Apply(ctx)
 			if res.err != nil {
-				resp = append(resp, res.err)
+				// Append the message, not the error value: a raw
+				// error marshals to {} over JSON, making failures
+				// (e.g. unknown table uid) indistinguishable from
+				// an empty successful result.
+				resp = append(resp, res.err.Error())
 			}
 
 			if res.raw != "" {
@@ -194,6 +198,11 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 			}
 		}
 
+		// Write back as before: this persists load-time ID
+		// assignment. Note SQL mutating statements run against a
+		// scratch database built from the parsed rows, so their
+		// effects do not persist into the org table (the file
+		// write-back only carries the parsed/rendered org items).
 		diff, err := mcp.WriteOrgFileToDisk(ctx, orgFile, path)
 		if input.ShowDiff {
 			resp = append(resp, diff)

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -36,7 +37,7 @@ func getTable(ctx context.Context, uid Uid) (*table.Table, error) {
 type TaggedUnion = mcp.GenericOneOf[*ManageTableInputUnion, TableApplicableTool]
 
 type ManageTableInput struct {
-	Items        []TaggedUnion `json:"items" jsonschema:"description=Table operations; several per call, applied sequentially."`
+	Items        []TaggedUnion `json:"items" jsonschema:"description=Table operations; several per call (applied sequentially)."`
 	Path         string        `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool          `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
 	ShowAffected *bool         `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and neighbors) in response.,default=true,required=false"`
@@ -206,7 +207,23 @@ type CreateTable struct {
 	Header []string `json:"cells" jsonschema:"description=Header-row cell values."`
 }
 
+// validateCells rejects cell values that would corrupt the table
+// on disk: a newline is written verbatim by the renderer and then
+// re-parses as a separate line, silently losing data. (`|` is fine:
+// the renderer escapes it as \vert{} and the parser unescapes it.)
+func validateCells(cells []string) error {
+	for _, cell := range cells {
+		if strings.Contains(cell, "\n") {
+			return fmt.Errorf(INVALID_TABLE_CELL, cell)
+		}
+	}
+	return nil
+}
+
 func (c *CreateTable) Apply(ctx context.Context) (res TableApplyResult) {
+	if res.err = validateCells(c.Header); res.err != nil {
+		return
+	}
 	var parent Render
 	parent, res.err = orgmcp.OrgFileFromContext(ctx).Try(func(of *orgmcp.OrgFile) result.Result[Render] {
 		return of.GetUid(c.Uid).OkOr(fmt.Errorf("Could not find %s in the specified org file.", c.Uid))
@@ -270,6 +287,9 @@ type RemoveTableColumn struct {
 }
 
 func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if res.err = validateCells(a.Cells); res.err != nil {
+		return
+	}
 	if a.Row < 0 {
 		res.err = fmt.Errorf(ROW_NEGATIVE, a.Row)
 		return
@@ -296,6 +316,9 @@ func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 func (u *UpdateTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if res.err = validateCells(u.Cells); res.err != nil {
+		return
+	}
 	if u.Row < 0 {
 		res.err = fmt.Errorf(ROW_NEGATIVE, u.Row)
 		return
@@ -429,6 +452,7 @@ var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 				resp = append(resp, res.raw)
 			} else if res.rows != nil {
 				b := strings.Builder{}
+				w := csv.NewWriter(&b)
 				l := len(res.rows[0].Items())
 
 				for _, row := range res.rows {
@@ -439,8 +463,12 @@ var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 					items := make([]string, l)
 					copy(items, row.Items())
 
-					fmt.Fprintf(&b, "%s\n", strings.Join(items, ","))
+					// Proper CSV quoting, matching query_table:
+					// cells containing commas/quotes must not
+					// look like extra columns.
+					_ = w.Write(items)
 				}
+				w.Flush()
 				resp = append(resp, b.String())
 			}
 		}

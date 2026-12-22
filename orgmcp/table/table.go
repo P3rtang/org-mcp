@@ -41,11 +41,11 @@ func NewTable(name string, header []string) *Table {
 		uid:     NewUid(name),
 		columns: len(header),
 		header: &ContentRow{
-			cells: header,
+			cells: escapePipe(header),
 		},
 		rows: []TableRow{
 			&ContentRow{
-				cells: header,
+				cells: escapePipe(header),
 			},
 			&DividerRow{},
 		},
@@ -99,7 +99,11 @@ type ContentRow struct {
 }
 
 func NewContentRow(cells []string) ContentRow {
-	return ContentRow{cells}
+	// Escape pipes here too: setCells (the parser/update path)
+	// already escapes, but constructing rows directly bypassed it
+	// and wrote raw `|` cell values into the file, corrupting the
+	// table on reparse.
+	return ContentRow{escapePipe(cells)}
 }
 
 func (tr *ContentRow) ColWidths() (widths []int) {

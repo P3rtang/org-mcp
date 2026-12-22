@@ -3,7 +3,6 @@ package table
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/p3rtang/org-mcp/utils/option"
@@ -79,14 +78,22 @@ func (t *Table) ApplyColumnSelectors(cs []ColumnSelector) (*Table, error) {
 		newRow := ContentRow{}
 
 		for _, idx := range colIdcs {
-			newRow.cells = append(newRow.cells, row.Items()[idx])
+			// Ragged rows may be shorter than the selector index;
+			// pad with empty cells instead of panicking.
+			if idx >= 0 && idx < len(row.Items()) {
+				newRow.cells = append(newRow.cells, row.Items()[idx])
+			} else {
+				newRow.cells = append(newRow.cells, "")
+			}
 		}
 
 		newTable.rows = append(newTable.rows, &newRow)
 	}
 
-	newTable.columns = len(newTable.rows)
-	newTable.header = newTable.rows[0]
+	newTable.columns = len(colIdcs)
+	if len(newTable.rows) > 0 {
+		newTable.header = newTable.rows[0]
+	}
 
 	return &newTable, nil
 }
@@ -117,17 +124,17 @@ func (t *Table) GetRange(rg TableRange) ([]TableRow, error) {
 		end = len(filteredRows) + end
 	}
 
+	// Python-slice semantics: clamp both bounds into range; a
+	// reversed or fully out-of-range window yields no content rows
+	// (previously this panicked the server process).
+	begin = max(0, min(begin, len(filteredRows)))
+	end = max(0, min(end, len(filteredRows)))
 	if begin > end {
-		slices.Reverse(filteredRows)
-		begin, end = len(filteredRows)-begin, len(filteredRows)-end
-	}
-
-	if len(filteredRows) < begin {
-		return filteredRows, fmt.Errorf("Start of table bounds out of range, table length: %d, got: %d", len(filteredRows), begin)
+		begin = end
 	}
 
 	rows := []TableRow{t.rows[0]}
-	rows = append(rows, filteredRows[begin:min(end, len(filteredRows))]...)
+	rows = append(rows, filteredRows[begin:end]...)
 
 	return rows, nil
 }

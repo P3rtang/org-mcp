@@ -102,9 +102,11 @@ func OpenIndex() (*Index, error) {
 			db.Close()
 			return nil, err
 		}
-	} else if _, err := applyMigrations(db); err != nil {
-		db.Close()
-		return nil, err
+	} else if os.Getenv("ORG_MCP_INDEX_NO_MIGRATE") == "" {
+		if _, err := applyMigrations(db); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 
 	return &Index{db: db, q: indexdb.New(db)}, nil
