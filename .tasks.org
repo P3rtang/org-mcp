@@ -512,7 +512,7 @@
     - [ ] Create ~export_to_notion~ MCP tool.
     - [ ] Implement unit tests for the block converter.
     - [ ] Integration tests with a test Notion workspace.
-** PROG Tool Design & AI UX Improvements [3/12] :ux:ui:design:
+** PROG Tool Design & AI UX Improvements [3/13] :ux:ui:design:
    :PROPERTIES:
    :ID: 30384709
    :END:
@@ -579,6 +579,17 @@
     - [ ] *Strategic Gap*: `items` map doesn't sync after `add` operations. Fix required for 'Temporary IDs'.
     - [ ] *Design Decision*: Support `#+NAME` as a stable UID for Tables.
     - [x] *Decision Resolved: Naming Stability*: `#+NAME` is the primary UID. If the user changes it, the AI must re-discover it via `query_items`. Not a system-level concern.
+*** TODO Editor install command for skills (future token-footprint reduction) :ux:tokens:skills:
+    :PROPERTIES:
+    :ID: 47082280
+    :END:
+    - [ ] Context: tool definitions were trimmed in place (32,963 to 21,272 chars, about 8.2k to 5.3k tokens; instructions 1.1k to 0.7k). That route is exhausted for now; a skill is the next lever for further reduction.
+    - [ ] Goal: an org-mcp CLI install command, e.g. org-mcp install-skill --editor opencode|copilot|vscode|all with optional --scope user|project, that writes an embedded org-mcp skill file into the editor's skills directory (opencode user/project skills dirs, Copilot skills dir, etc.), so the deep reference can move out of always-sent tool descriptions.
+    - [ ] Skill content should mirror the trimmed reference: columns semantics, query then decide then edit then re-query workflow, depth and positional-UID traps, batch per-op error checking, table contract, and when to use search_memory vs vector_search vs query_items.
+    - [ ] Keep operational traps in the tool definitions regardless: instructions and skills are dropped or not followed after compaction, while tool definitions are re-sent per request. The skill is a mirror for depth, never the only copy of a trap.
+    - [ ] Caveats to weigh: opencode-specific behaviour (skills may not load in Copilot or VS Code the same way), sync burden between skill text and tool definitions, and the risk that a model skips loading the skill and loses the reference.
+    - [ ] Install ergonomics: idempotent, versioned skill file (safe to re-run and overwrite), --dry-run or diff preview before writing, and print the exact paths written so the user can review or delete them.
+    - [ ] Open questions: which editors and directories to target first, whether to embed the skill in the binary or ship it in the repo, and how to detect/update stale installed copies after org-mcp upgrades.
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
