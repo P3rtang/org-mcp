@@ -53,8 +53,11 @@ Convert Org files to Markdown for sharing or publishing.
 | `query_items` | Query headers with filters and return token-efficient CSV |
 | `vector_search` | Semantic search across all headers using embeddings |
 | `regenerate_embeddings` | Regenerate the embeddings file so `vector_search` sees recent edits |
+| `search_memory` | Search across every org file registered in the central SQLite index (tags/status/text filters, optional semantic ranking) |
 
 Embeddings are generated with the `regenerate_embeddings` tool (or the equivalent `./org-mcp embed` CLI command) against a local Ollama server (`/api/embed`). Unchanged items reuse their previous vectors (tracked in a `<name>_embeddings.hashes.json` sidecar), so regenerating after small edits is fast; a first generation still embeds every item before returning, which can take a while on larger files and may hit tool-call timeouts in some harnesses — for large org files prefer the CLI. The model defaults to `qwen3-embedding:0.6b` and can be changed with the `ORG_MCP_EMBED_MODEL` environment variable (e.g. `embeddinggemma`); `ORG_MCP_OLLAMA_URL` overrides the endpoint (default `http://localhost:11434`). The same environment must be set for the server process so `vector_search` queries use the same model. Switching models requires regenerating embeddings — vectors from different models are not comparable.
+
+Every file the server loads or writes is also registered in a central SQLite index (`<user cache>/org-mcp/index.sqlite`, override with `ORG_MCP_INDEX_DB`, disable with `off`), holding all items with tags/status as indexed columns plus embeddings mirrored at regeneration time. `search_memory` queries that index across all known files; before searching it refreshes files whose mtime/size changed (hand edits included), never creating embeddings implicitly — `regenerate_embeddings` stays the only place vectors are made.
 | `status_overview` | Get a summary of task statuses and a list of tags in use |
 
 - **Full support for basic org mode items**: Properties, tags, scheduled/deadline dates, CLOSED timestamps
