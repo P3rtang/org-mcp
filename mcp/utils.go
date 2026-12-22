@@ -6,8 +6,21 @@ import (
 	"strings"
 
 	"github.com/p3rtang/org-mcp/orgmcp"
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 	"github.com/p3rtang/org-mcp/utils/diff"
 )
+
+// indexOrgFile best-effort indexes a loaded/written file into the
+// central SQLite index. Indexing must never break the calling tool:
+// failures are ignored (the next search refreshes from disk anyway).
+func indexOrgFile(of *orgmcp.OrgFile) {
+	ix, err := sqlite.OpenIndex()
+	if err != nil || ix == nil {
+		return
+	}
+	defer ix.Close()
+	_ = ix.IndexFile(of)
+}
 
 // LoadOrgFile loads an OrgFile from the given file path.
 // It opens the file, reads it using OrgFileFromReader, and returns the result.
@@ -23,6 +36,7 @@ func LoadOrgFile(ctx context.Context, filePath string) (*orgmcp.OrgFile, error) 
 		return nil, err
 	}
 	of.SetName(filePath)
+	indexOrgFile(of)
 
 	return of, nil
 }
@@ -53,6 +67,10 @@ func WriteOrgFileToDisk(ctx context.Context, of *orgmcp.OrgFile, filePath string
 	if err != nil {
 		return
 	}
+
+	// Server-side edits update the index synchronously, so the
+	// search-time refresh scan already sees matching watermarks.
+	indexOrgFile(of)
 
 	res = diff.GetDiff(filePath, string(oldContent), newContent)
 

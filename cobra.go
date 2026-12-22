@@ -9,6 +9,7 @@ import (
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 	"github.com/p3rtang/org-mcp/tools"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -63,6 +64,7 @@ This command can be simply run without the "serve" subcommand, as it is the defa
 		server.AddTool(&tools.BulletTool)
 		server.AddTool(&tools.StatusTool)
 		server.AddTool(&tools.VectorSearch)
+		server.AddTool(&tools.SearchMemory)
 		server.AddTool(&tools.RegenerateEmbeddings)
 		server.AddTool(&tools.TextTool)
 		server.AddTool(&tools.QueryTableTool)
@@ -175,6 +177,15 @@ Switching models requires regenerating embeddings: vectors from different models
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to generate embeddings for %s: %v", file, err))
 			os.Exit(1)
+		}
+
+		// Mirror vectors into the central index for search_memory.
+		// Best effort: the sibling embeddings JSON is authoritative.
+		if ix, ixErr := sqlite.OpenIndex(); ixErr == nil && ix != nil {
+			if ixErr := ix.IndexEmbeddings(orgFile); ixErr != nil {
+				logger.Warn(fmt.Sprintf("Could not mirror embeddings into the index: %v", ixErr))
+			}
+			ix.Close()
 		}
 		logger.Info(fmt.Sprintf("Embeddings for %d items in %s (%d generated, %d reused)", stats.Total, file, stats.Generated, stats.Reused))
 
