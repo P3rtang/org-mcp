@@ -205,4 +205,39 @@ func TestIndexLifecycle(t *testing.T) {
 			t.Errorf("missing file still searchable: %+v", result.Hits)
 		}
 	})
+
+	// Step 5: prune forgets the missing file entirely; clear then
+	// empties whatever remains (here: a reindexed live file).
+	t.Run("prune missing and clear", func(t *testing.T) {
+		n, err := ix.PruneMissing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("expected 1 pruned file, got %d", n)
+		}
+		var files int
+		if err := ix.db.QueryRow(`SELECT COUNT(*) FROM files`).Scan(&files); err != nil {
+			t.Fatal(err)
+		}
+		if files != 0 {
+			t.Fatalf("expected empty files registry after prune, got %d rows", files)
+		}
+
+		live := writeTestOrg(t, filepath.Join(dir, "b.org"), orgContent(exampleItems))
+		loadAndIndex(t, ix, live)
+		cleared, err := ix.Clear()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cleared != 1 {
+			t.Errorf("expected clear to remove 1 registered file, got %d", cleared)
+		}
+		if err := ix.db.QueryRow(`SELECT COUNT(*) FROM items`).Scan(&files); err != nil {
+			t.Fatal(err)
+		}
+		if files != 0 {
+			t.Errorf("expected no items after clear, got %d rows", files)
+		}
+	})
 }

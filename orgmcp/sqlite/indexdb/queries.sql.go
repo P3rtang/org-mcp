@@ -11,6 +11,42 @@ import (
 	"github.com/p3rtang/org-mcp/utils/option"
 )
 
+const deleteAllEmbeddings = `-- name: DeleteAllEmbeddings :exec
+DELETE FROM embeddings
+`
+
+func (q *Queries) DeleteAllEmbeddings(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllEmbeddings)
+	return err
+}
+
+const deleteAllFiles = `-- name: DeleteAllFiles :exec
+DELETE FROM files
+`
+
+func (q *Queries) DeleteAllFiles(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllFiles)
+	return err
+}
+
+const deleteAllItems = `-- name: DeleteAllItems :exec
+DELETE FROM items
+`
+
+func (q *Queries) DeleteAllItems(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllItems)
+	return err
+}
+
+const deleteAllTags = `-- name: DeleteAllTags :exec
+DELETE FROM item_tags
+`
+
+func (q *Queries) DeleteAllTags(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, deleteAllTags)
+	return err
+}
+
 const deleteEmbedding = `-- name: DeleteEmbedding :exec
 DELETE FROM embeddings WHERE file_path = ?1 AND uid = ?2
 `
@@ -22,6 +58,24 @@ type DeleteEmbeddingParams struct {
 
 func (q *Queries) DeleteEmbedding(ctx context.Context, arg DeleteEmbeddingParams) error {
 	_, err := q.db.ExecContext(ctx, deleteEmbedding, arg.FilePath, arg.Uid)
+	return err
+}
+
+const deleteEmbeddingsByFile = `-- name: DeleteEmbeddingsByFile :exec
+DELETE FROM embeddings WHERE file_path = ?1
+`
+
+func (q *Queries) DeleteEmbeddingsByFile(ctx context.Context, filePath string) error {
+	_, err := q.db.ExecContext(ctx, deleteEmbeddingsByFile, filePath)
+	return err
+}
+
+const deleteFile = `-- name: DeleteFile :exec
+DELETE FROM files WHERE path = ?1
+`
+
+func (q *Queries) DeleteFile(ctx context.Context, path string) error {
+	_, err := q.db.ExecContext(ctx, deleteFile, path)
 	return err
 }
 
