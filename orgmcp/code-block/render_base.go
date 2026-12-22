@@ -37,6 +37,13 @@ func (c *CodeBlock) Project() string {
 	}
 	return c.parent.Project()
 }
+
+func (c *CodeBlock) MarkdownChildIndent() int {
+	if c.parent == nil {
+		return 0
+	}
+	return c.parent.MarkdownChildIndent()
+}
 func (c *CodeBlock) Status() RenderStatus { return "" }
 func (c *CodeBlock) TagList() TagList     { return c.parent.TagList() }
 

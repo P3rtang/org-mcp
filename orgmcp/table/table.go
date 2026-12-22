@@ -31,9 +31,21 @@ type Table struct {
 	parent Render
 	types  string
 
-	columns int
-	header  TableRow
-	rows    []TableRow
+	columns    int
+	header     TableRow
+	rows       []TableRow
+	alignments []string
+}
+
+// SetMarkdownAlignments records the per-column alignment from a Markdown
+// table delimiter row ("left", "right", "center", or "" for default).
+func (t *Table) SetMarkdownAlignments(alignments []string) {
+	t.alignments = append([]string(nil), alignments...)
+}
+
+// MarkdownAlignments returns the recorded Markdown column alignments.
+func (t *Table) MarkdownAlignments() []string {
+	return append([]string(nil), t.alignments...)
 }
 
 func NewTable(name string, header []string) *Table {

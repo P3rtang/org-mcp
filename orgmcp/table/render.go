@@ -62,12 +62,29 @@ func escapeMarkdownTableMetadata(value string) string {
 	return value
 }
 
+func markdownAlignmentDelimiter(alignment string) string {
+	switch alignment {
+	case "left":
+		return ":---"
+	case "right":
+		return "---:"
+	case "center":
+		return ":---:"
+	default:
+		return "---"
+	}
+}
+
 func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
 	rows := t.markdownRows()
 	if len(rows) == 0 {
 		return
 	}
-	indent := strings.Repeat(" ", t.IndentLevel())
+	indentWidth := 0
+	if t.parent != nil {
+		indentWidth = t.parent.MarkdownChildIndent()
+	}
+	indent := strings.Repeat(" ", indentWidth)
 	metadata := []string{}
 	if name := t.uid.String(); name != "" {
 		metadata = append(metadata, "#+NAME: "+escapeMarkdownTableMetadata(name))
@@ -88,8 +105,12 @@ func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
 		if i == 0 {
 			builder.WriteString(indent)
 			builder.WriteRune('|')
-			for range cells {
-				builder.WriteString(" --- |")
+			for col := range cells {
+				alignment := ""
+				if col < len(t.alignments) {
+					alignment = t.alignments[col]
+				}
+				fmt.Fprintf(builder, " %s |", markdownAlignmentDelimiter(alignment))
 			}
 			builder.WriteRune('\n')
 		}

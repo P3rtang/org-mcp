@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 
@@ -25,6 +26,9 @@ func indexOrgFile(of *orgmcp.OrgFile) {
 // LoadOrgFile loads an OrgFile from the given file path, selecting the
 // Org or Markdown parser from the file extension.
 func LoadOrgFile(ctx context.Context, filePath string) (*orgmcp.OrgFile, error) {
+	if !orgmcp.IsSupportedPath(filePath) {
+		return nil, fmt.Errorf("unsupported file format for %s; expected .org, .md, or .markdown", filePath)
+	}
 	file, err := os.Open(filePath)
 	if err != nil {
 		return nil, err

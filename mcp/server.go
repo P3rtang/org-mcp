@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -185,6 +186,12 @@ func (s *Server) handleToolCall(ctx context.Context, id any, params json.RawMess
 		workspace = abs
 	}
 	default_path := filepath.Join(workspace, ".tasks.org")
+	if _, err := os.Stat(default_path); os.IsNotExist(err) {
+		markdownPath := filepath.Join(workspace, ".tasks.md")
+		if _, mdErr := os.Stat(markdownPath); mdErr == nil {
+			default_path = markdownPath
+		}
+	}
 
 	if tool := s.tools[toolCall.Name]; tool != nil {
 		startTime := time.Now()

@@ -86,6 +86,7 @@ type Bullet struct {
 	prefix   bulletPrefix
 	index    int
 	location int
+	literal  bool
 
 	parent   o.Option[Render]
 	children []Render
@@ -143,6 +144,7 @@ func NewBullet(parent Render, status BulletStatus) *Bullet {
 		parent:   o.Some(parent),
 		prefix:   prefix,
 		checkbox: status,
+		literal:  true,
 	}
 
 	parent.AddChildren(bullet)
@@ -156,6 +158,7 @@ func (b *Bullet) SetIndex(idx int) {
 
 func (b *Bullet) SetContent(content string) {
 	b.content = content
+	b.literal = true
 }
 
 func (b *Bullet) CheckProgress() o.Option[Progress] {
@@ -320,6 +323,13 @@ func (b *Bullet) Project() string {
 	return ""
 }
 
+func (b *Bullet) MarkdownChildIndent() int {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.MarkdownChildIndent() + 2
+	}
+	return 2
+}
+
 func (b *Bullet) SetCheckbox(s BulletStatus) {
 	if s == NoCheck {
 		b.checkbox = NoCheck
@@ -376,11 +386,7 @@ func (b *Bullet) TagList() (list TagList) {
 }
 
 func (b *Bullet) Preview(length int) string {
-	if length < 0 || length >= len(b.content) {
-		return b.content
-	}
-
-	return b.content[:length]
+	return truncatePreview(b.content, length)
 }
 
 func (b *Bullet) Path() string {

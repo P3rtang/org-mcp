@@ -151,6 +151,9 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 			}
 			rows = append(rows, matched...)
 
+			if orgFile.FileType() == orgmcp.MarkdownFileType {
+				return nil
+			}
 			_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, file)
 			return err
 		})

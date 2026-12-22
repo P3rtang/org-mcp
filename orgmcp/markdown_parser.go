@@ -54,7 +54,12 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 
 			bytes, err := r.ReadBytes('\n')
 			if len(bytes) > 0 {
-				line := strings.TrimRight(string(bytes), "\r\n")
+				raw := strings.TrimRight(string(bytes), "\r\n")
+				parts := strings.Split(raw, "\r")
+				line := parts[0]
+				if len(parts) > 1 {
+					pending = append(parts[1:], pending...)
+				}
 				if firstLine {
 					line = strings.TrimPrefix(line, "\ufeff")
 					firstLine = false
@@ -105,10 +110,10 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 						return
 					}
 				} else {
-					pending = append(pending, frontMatter...)
+					pending = append(frontMatter, pending...)
 				}
 			} else {
-				pending = append(pending, first)
+				pending = append([]string{first}, pending...)
 			}
 		}
 
@@ -121,6 +126,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 		var hasPendingBlockName bool
 		var pendingBlockType string
 		var hasPendingBlockType bool
+		var pendingHeaderEntries []markdownMetadataEntry
 		resetBlockMetadata := func() {
 			pendingBlockName = ""
 			hasPendingBlockName = false
@@ -141,12 +147,17 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					headerEntries = append(headerEntries, entry)
 				}
 			}
-			if currentHeader != nil && len(headerEntries) > 0 {
+			if len(headerEntries) == 0 {
+				return
+			}
+			if currentHeader != nil {
 				applyMarkdownHeaderEntries(currentHeader, headerEntries)
+			} else {
+				pendingHeaderEntries = append(pendingHeaderEntries, headerEntries...)
 			}
 		}
 
-		tableNameCounts := map[string]int{}
+		usedTableNames := map[string]bool{}
 		headerIDCounts := map[string]int{}
 		containerFor := func(indent int) Render {
 			for len(bulletStack) > 0 && bulletStack[len(bulletStack)-1].indent >= indent {
@@ -194,18 +205,22 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				}
 				rows = append(rows, normalizeMarkdownRow(parseMarkdownTableRow(next), len(headerCells)))
 			}
-			tbl, ok := newMarkdownTable(rows)
+			tbl, ok := newMarkdownTable(rows, delimiterCells)
 			if !ok {
 				return nil, false, nil
 			}
 			if hasPendingBlockName && pendingBlockName != "" {
 				tbl.SetName(pendingBlockName)
+				usedTableNames[pendingBlockName] = true
 			} else {
 				base := tbl.Uid().String()
-				count := tableNameCounts[base]
-				tableNameCounts[base] = count + 1
-				if count > 0 {
-					tbl.SetName(fmt.Sprintf("%s_%d", base, count+1))
+				candidate := base
+				for suffix := 2; usedTableNames[candidate]; suffix++ {
+					candidate = fmt.Sprintf("%s_%d", base, suffix)
+				}
+				usedTableNames[candidate] = true
+				if candidate != base {
+					tbl.SetName(candidate)
 				}
 			}
 			if hasPendingBlockType {
@@ -250,14 +265,22 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				}
 				header.SetProperty("ID", defaultID)
 				header.properties.parent = &header
-				if commentsHaveMarkdownProperties(comments) {
+
+				headerEntries := append([]markdownMetadataEntry{}, pendingHeaderEntries...)
+				pendingHeaderEntries = nil
+				for _, comment := range comments {
+					headerEntries = append(headerEntries, parseMarkdownMetadataEntries(comment)...)
+				}
+				headerEntries = filterMarkdownHeaderEntries(headerEntries)
+				if markdownEntriesHaveHeaderProperties(headerEntries) {
 					header.properties = Properties{parent: &header}
-					if !commentsHaveMarkdownProperty(comments, "ID") {
+					if !markdownEntriesHaveKey(headerEntries, "ID") {
 						header.SetProperty("ID", defaultID)
 					}
 				}
-				for _, comment := range comments {
-					applyMarkdownMetadataComment(&header, comment)
+				applyMarkdownHeaderEntries(&header, headerEntries)
+				if header.GetProperty("ID").UnwrapOrDefault() == "" {
+					header.SetProperty("ID", defaultID)
 				}
 
 				for deeper := range headersByLevel {
@@ -284,6 +307,17 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 
 			if marker, language, ok := parseMarkdownFenceOpen(trimmed); ok && !topLevelIndentedCode {
 				lastListLine = false
+				if strings.Contains(language, "<!--") {
+					if cleanedInfo, comments := extractMarkdownMetadataComments(language); len(comments) > 0 {
+						for _, comment := range comments {
+							applyBlockOrHeaderComment(comment)
+						}
+						language = strings.TrimSpace(cleanedInfo)
+						if fields := strings.Fields(language); len(language) > 0 && strings.ContainsAny(language, " \t") {
+							language = fields[0]
+						}
+					}
+				}
 				parent := containerFor(indent)
 				var content strings.Builder
 				for {
@@ -318,7 +352,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				continue
 			}
 
-			if strings.Contains(line, "<!--") {
+			if strings.HasPrefix(trimmed, "<!--") && strings.Contains(line, "<!--") {
 				for markdownCommentBalance(line) > 0 {
 					next, more, err := readLine()
 					if err != nil {
@@ -393,7 +427,8 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			}
 			_, parentIsBullet := parent.(*Bullet)
 			lastListLine = parentIsBullet
-			text := &PlainText{content: trimmed, indent: indent}
+			textContent, wasLiteral := unescapeMarkdownLiteralLine(trimmed)
+			text := &PlainText{content: textContent, indent: indent, literal: wasLiteral}
 			if !yield(ParsedItem{Item: text, Parent: parent}, nil) {
 				return
 			}
@@ -444,13 +479,14 @@ func stripMarkdownIndent(line string, indent int) string {
 }
 
 func parseMarkdownHeading(line string) (level int, title string, ok bool) {
+	line = strings.TrimPrefix(line, "\ufeff")
 	if !strings.HasPrefix(line, "#") {
 		return 0, "", false
 	}
 	for level < len(line) && line[level] == '#' {
 		level++
 	}
-	if level == 0 || level > 6 {
+	if level == 0 {
 		return 0, "", false
 	}
 	if level < len(line) && line[level] != ' ' && line[level] != '\t' {
@@ -491,31 +527,55 @@ func markdownHeaderFallbackID(level int, title string) string {
 }
 
 func parseMarkdownHeader(level int, title string) Header {
-	tokens := strings.Fields(title)
+	rest := strings.TrimSpace(title)
 	status := None
-	if len(tokens) > 0 {
-		if parsed := StatusFromString(tokens[0]); parsed != None {
+	if rest != "" {
+		first := rest
+		remainder := ""
+		if idx := strings.IndexAny(rest, " \t"); idx >= 0 {
+			first = rest[:idx]
+			remainder = strings.TrimLeft(rest[idx:], " \t")
+		}
+		if parsed := StatusFromString(first); parsed != None {
 			status = parsed
-			tokens = tokens[1:]
+			rest = remainder
 		}
 	}
 
-	var contentParts []string
 	var tags TagList
 	progress := option.None[Progress]()
-	for _, token := range tokens {
-		if p, ok := ProgressFromString(token).Split(); ok {
-			progress = option.Some(p)
-			continue
+	for {
+		trimmed := strings.TrimRight(rest, " \t")
+		if trimmed == "" {
+			rest = ""
+			break
+		}
+		lastSep := strings.LastIndexAny(trimmed, " \t")
+		token := trimmed
+		prefix := ""
+		if lastSep >= 0 {
+			token = trimmed[lastSep+1:]
+			prefix = strings.TrimRight(trimmed[:lastSep], " \t")
+		}
+		if progress.IsNone() {
+			if p, ok := ProgressFromString(token).Split(); ok {
+				progress = option.Some(p)
+				rest = prefix
+				continue
+			}
 		}
 		if parsedTags, ok := TagListFromString(token).Split(); ok {
-			tags = append(tags, parsedTags...)
+			tags = append(parsedTags, tags...)
+			rest = prefix
 			continue
 		}
-		contentParts = append(contentParts, token)
+		rest = trimmed
+		break
 	}
 
-	header := NewHeader(status, strings.Join(contentParts, " "))
+	rest, wasLiteral := unescapeMarkdownHeaderLiteral(rest)
+	header := NewHeader(status, rest)
+	header.literal = wasLiteral
 	header.SetLevel(level)
 	header.Progress = progress
 	if len(tags) > 0 {
@@ -529,49 +589,91 @@ type markdownMetadataEntry struct {
 	value string
 }
 
+func isValidMarkdownMetadataKey(key string) bool {
+	if key == "" {
+		return false
+	}
+	if key == "#+NAME" || key == "#+TYPE" {
+		return true
+	}
+	for i, r := range key {
+		isLetter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		isDigit := r >= '0' && r <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if !isLetter && !isDigit && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 func parseMarkdownMetadataEntries(comment string) []markdownMetadataEntry {
+	entries, ok := parseStrictMarkdownMetadataEntries(comment)
+	if !ok {
+		return nil
+	}
+	return entries
+}
+
+func parseStrictMarkdownMetadataEntries(comment string) ([]markdownMetadataEntry, bool) {
 	entries := []markdownMetadataEntry{}
-	for _, entry := range splitMarkdownMetadataEntries(comment) {
-		key, value, ok := strings.Cut(entry, ":")
-		if !ok {
+	for _, raw := range splitMarkdownMetadataEntries(comment) {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
 			continue
 		}
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
+		key, value, ok := strings.Cut(entry, ":")
+		if !ok {
+			return nil, false
+		}
+		key = strings.ToUpper(strings.TrimSpace(key))
+		if !isValidMarkdownMetadataKey(key) {
+			return nil, false
 		}
 		entries = append(entries, markdownMetadataEntry{
 			key:   key,
 			value: strings.TrimSpace(value),
 		})
 	}
-	return entries
+	return entries, len(entries) > 0
 }
 
 func isMarkdownMetadataComment(comment string) bool {
-	return len(parseMarkdownMetadataEntries(comment)) > 0
+	_, ok := parseStrictMarkdownMetadataEntries(comment)
+	return ok
 }
 
-func commentsHaveMarkdownProperty(comments []string, property string) bool {
-	for _, comment := range comments {
-		for _, entry := range parseMarkdownMetadataEntries(comment) {
-			if strings.EqualFold(entry.key, property) {
-				return true
-			}
+func filterMarkdownHeaderEntries(entries []markdownMetadataEntry) []markdownMetadataEntry {
+	filtered := make([]markdownMetadataEntry, 0, len(entries))
+	for _, entry := range entries {
+		switch strings.ToUpper(entry.key) {
+		case "#+NAME", "#+TYPE":
+			continue
+		default:
+			filtered = append(filtered, entry)
+		}
+	}
+	return filtered
+}
+
+func markdownEntriesHaveHeaderProperties(entries []markdownMetadataEntry) bool {
+	for _, entry := range entries {
+		switch strings.ToUpper(entry.key) {
+		case "#+NAME", "#+TYPE", "SCHEDULED", "DEADLINE", "CLOSED":
+			continue
+		default:
+			return true
 		}
 	}
 	return false
 }
 
-func commentsHaveMarkdownProperties(comments []string) bool {
-	for _, comment := range comments {
-		for _, entry := range parseMarkdownMetadataEntries(comment) {
-			switch strings.ToUpper(entry.key) {
-			case "", "#+NAME", "#+TYPE", "SCHEDULED", "DEADLINE", "CLOSED":
-				continue
-			default:
-				return true
-			}
+func markdownEntriesHaveKey(entries []markdownMetadataEntry, key string) bool {
+	for _, entry := range entries {
+		if strings.EqualFold(entry.key, key) {
+			return true
 		}
 	}
 	return false
@@ -630,11 +732,14 @@ func applyMarkdownMetadataComment(header *Header, comment string) {
 func applyMarkdownHeaderEntries(header *Header, entries []markdownMetadataEntry) {
 	var scheduleParts []string
 	for _, entry := range entries {
-		switch strings.ToUpper(entry.key) {
+		key := strings.ToUpper(entry.key)
+		switch key {
+		case "#+NAME", "#+TYPE":
+			continue
 		case "SCHEDULED", "DEADLINE", "CLOSED":
-			scheduleParts = append(scheduleParts, strings.ToUpper(entry.key)+": "+entry.value)
+			scheduleParts = append(scheduleParts, key+": "+entry.value)
 		default:
-			header.SetProperty(entry.key, unescapeMarkdownPropertyValue(entry.value))
+			header.SetProperty(key, unescapeMarkdownPropertyValue(entry.value))
 		}
 	}
 	if len(scheduleParts) == 0 {
@@ -753,25 +858,44 @@ func parseMarkdownBulletLine(trimmed string) (*Bullet, bool) {
 			rest = strings.TrimSpace(rest[3:])
 		}
 	}
+	rest, wasLiteral := unescapeMarkdownBulletLiteral(rest)
 
 	return &Bullet{
 		prefix:   prefix,
 		checkbox: checkbox,
 		content:  rest,
+		literal:  wasLiteral,
 	}, true
 }
 
-func hasUnescapedMarkdownPipe(line string) bool {
+func markdownPipeBeforeCode(line string, codeTicks int) bool {
 	for i := 0; i < len(line); i++ {
+		if line[i] == '`' {
+			run := 1
+			for i+run < len(line) && line[i+run] == '`' {
+				run++
+			}
+			if codeTicks == 0 {
+				codeTicks = run
+			} else if run == codeTicks {
+				codeTicks = 0
+			}
+			i += run - 1
+			continue
+		}
 		if line[i] == '\\' && i+1 < len(line) {
 			i++
 			continue
 		}
-		if line[i] == '|' {
+		if line[i] == '|' && codeTicks == 0 {
 			return true
 		}
 	}
 	return false
+}
+
+func hasUnescapedMarkdownPipe(line string) bool {
+	return markdownPipeBeforeCode(line, 0)
 }
 
 func parseMarkdownTableRow(line string) []string {
@@ -785,13 +909,28 @@ func parseMarkdownTableRow(line string) []string {
 
 	cells := []string{}
 	var cell strings.Builder
+	codeTicks := 0
 	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] == '`' {
+			run := 1
+			for i+run < len(trimmed) && trimmed[i+run] == '`' {
+				run++
+			}
+			if codeTicks == 0 {
+				codeTicks = run
+			} else if run == codeTicks {
+				codeTicks = 0
+			}
+			cell.WriteString(trimmed[i : i+run])
+			i += run - 1
+			continue
+		}
 		if trimmed[i] == '\\' && i+1 < len(trimmed) && trimmed[i+1] == '|' {
 			cell.WriteByte('|')
 			i++
 			continue
 		}
-		if trimmed[i] == '|' {
+		if trimmed[i] == '|' && codeTicks == 0 {
 			cells = append(cells, strings.TrimSpace(cell.String()))
 			cell.Reset()
 			continue
@@ -800,6 +939,24 @@ func parseMarkdownTableRow(line string) []string {
 	}
 	cells = append(cells, strings.TrimSpace(cell.String()))
 	return cells
+}
+
+func markdownAlignmentsFromDelimiter(cells []string) []string {
+	alignments := make([]string, len(cells))
+	for i, cell := range cells {
+		cell = strings.TrimSpace(cell)
+		left := strings.HasPrefix(cell, ":")
+		right := strings.HasSuffix(cell, ":")
+		switch {
+		case left && right:
+			alignments[i] = "center"
+		case left:
+			alignments[i] = "left"
+		case right:
+			alignments[i] = "right"
+		}
+	}
+	return alignments
 }
 
 func normalizeMarkdownRow(cells []string, columns int) []string {
@@ -825,7 +982,7 @@ func isMarkdownTableSeparator(cells []string) bool {
 	return true
 }
 
-func newMarkdownTable(rows [][]string) (*table.Table, bool) {
+func newMarkdownTable(rows [][]string, delimiterCells []string) (*table.Table, bool) {
 	if len(rows) == 0 || len(rows[0]) == 0 {
 		return nil, false
 	}
@@ -840,6 +997,7 @@ func newMarkdownTable(rows [][]string) (*table.Table, bool) {
 	}
 
 	tbl := table.NewTable(fmt.Sprintf("table_%d", hash.Sum32()), rows[0])
+	tbl.SetMarkdownAlignments(markdownAlignmentsFromDelimiter(delimiterCells))
 	for _, cells := range rows[1:] {
 		row := table.NewContentRow(cells)
 		tbl.AddRow(tbl.Len(false), &row)

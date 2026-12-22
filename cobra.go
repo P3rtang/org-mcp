@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
@@ -97,19 +98,25 @@ inputs are handled as Markdown rather than Org. If no input file is provided,
 it defaults to .tasks.org. If no output file is provided, output goes to stdout.
 `,
 	Run: func(cmd *cobra.Command, args []string) {
-		if os.Getenv("SHOW_DEBUG") == "" {
-			os.Stderr, _ = os.OpenFile("/dev/null", os.O_WRONLY, 0644)
-		}
-
 		ctx := cmd.Context()
 		logger := ctx.Value("logger").(*slog.Logger)
 
 		input, _ := cmd.Flags().GetString("input")
 		output, _ := cmd.Flags().GetString("output")
 		format, _ := cmd.Flags().GetString("format")
+		workspace, _ := cmd.Root().PersistentFlags().GetString("workspace")
+		if workspace != "" {
+			if input != "" && !filepath.IsAbs(input) {
+				input = filepath.Join(workspace, input)
+			}
+			if output != "" && !filepath.IsAbs(output) {
+				output = filepath.Join(workspace, output)
+			}
+		}
 
 		if err := runExport(ctx, input, output, format, os.Stdout); err != nil {
 			logger.Error(err.Error())
+			fmt.Fprintf(os.Stderr, "ERROR | %v\n", err)
 			os.Exit(1)
 		}
 	},
@@ -128,6 +135,16 @@ func runExport(ctx context.Context, inputPath, outputPath, format string, stdout
 	}
 	if format != "markdown" && format != "table" {
 		return fmt.Errorf("unsupported export format %q; expected markdown or table", format)
+	}
+	if !orgmcp.IsSupportedPath(inputPath) {
+		return fmt.Errorf("unsupported input format for %s; expected .org, .md, or .markdown", inputPath)
+	}
+	if outputPath != "" {
+		inputAbs, inputErr := filepath.Abs(inputPath)
+		outputAbs, outputErr := filepath.Abs(outputPath)
+		if inputErr == nil && outputErr == nil && inputAbs == outputAbs && orgmcp.FileTypeForPath(inputPath) != orgmcp.MarkdownFileType {
+			return fmt.Errorf("refusing to overwrite %s in place with %s export output", inputPath, format)
+		}
 	}
 
 	file, err := os.Open(inputPath)

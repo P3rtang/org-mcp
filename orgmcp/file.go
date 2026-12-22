@@ -98,6 +98,8 @@ func (of *OrgFile) SetProject(project string) {
 	of.project = project
 }
 
+func (of *OrgFile) MarkdownChildIndent() int { return 0 }
+
 // EmbeddingStats reports what a GenerateEmbeddings run did: how many items
 // there are in total, how many reused their previously computed vector, and
 // how many were freshly embedded.

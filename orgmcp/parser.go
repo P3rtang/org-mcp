@@ -65,6 +65,16 @@ func IsMarkdownPath(path string) bool {
 	}
 }
 
+// IsOrgPath reports whether path names an Org file by extension.
+func IsOrgPath(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".org")
+}
+
+// IsSupportedPath reports whether path has a supported Org/Markdown extension.
+func IsSupportedPath(path string) bool {
+	return IsOrgPath(path) || IsMarkdownPath(path)
+}
+
 // ParserForPath selects the syntax front-end from the file extension.
 func ParserForPath(path string) Parser {
 	if IsMarkdownPath(path) {

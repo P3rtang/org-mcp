@@ -39,7 +39,7 @@ func searchEntries(paths []string, path string, options mcp.FuncOptions) []strin
 }
 
 func isSupportedOrgPath(path string) bool {
-	return strings.EqualFold(filepath.Ext(path), ".org") || orgmcp.IsMarkdownPath(path)
+	return orgmcp.IsSupportedPath(path)
 }
 
 // resolveOrgFiles expands search entries into concrete Org/Markdown files.
@@ -72,6 +72,10 @@ func resolveOrgFiles(entries []string) (files []string, skipped []string) {
 		}
 
 		if !info.IsDir() {
+			if !isSupportedOrgPath(entry) {
+				skipped = append(skipped, fmt.Sprintf("%s: unsupported file extension (expected .org, .md, or .markdown)", entry))
+				continue
+			}
 			add(entry)
 			continue
 		}

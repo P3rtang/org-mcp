@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp"
 )
 
 type StatusInputSchema struct {
@@ -27,7 +28,9 @@ var StatusTool = mcp.GenericTool[StatusInputSchema]{
 			"tag_overview":    orgFile.GetTagOverview(),
 		}}
 
-		_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, path)
+		if orgFile.FileType() != orgmcp.MarkdownFileType {
+			_, err = mcp.WriteOrgFileToDisk(ctx, orgFile, path)
+		}
 
 		return
 	},

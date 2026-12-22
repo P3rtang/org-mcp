@@ -47,6 +47,10 @@ type RenderBase interface {
 	// root (empty unless populated by search_memory); leaf implementations
 	// walk the parent chain like File().
 	Project() string
+	// MarkdownChildIndent is the indentation for child blocks in Markdown
+	// output. Root/header bodies render flush-left (0); each bullet level
+	// adds two spaces. Implementations walk the parent chain like File().
+	MarkdownChildIndent() int
 
 	Status() RenderStatus
 	CheckProgress() option.Option[Progress]
