@@ -16,7 +16,7 @@ type QueryTableInput struct {
 	Queries   []mcp.GenericOneOf[*QueryTableUnion, TableApplicableTool] `json:"queries" jsonschema:"description=Table queries to execute."`
 	ShowDiff  bool                                                      `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
 	HideTypes bool                                                      `json:"hide_types,omitempty" jsonschema:"description=Hide the table's #+TYPE: hint row."`
-	Path      string                                                    `json:"path,omitempty" jsonschema:"description=Org file containing the tables (default ./.tasks.org)."`
+	Path      string                                                    `json:"path,omitempty" jsonschema:"description=Org or Markdown file containing the tables (default ./.tasks.org)."`
 }
 
 type TableApplyResult struct {

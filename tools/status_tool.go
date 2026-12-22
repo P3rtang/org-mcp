@@ -7,7 +7,7 @@ import (
 )
 
 type StatusInputSchema struct {
-	Path string `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	Path string `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
 }
 
 var StatusTool = mcp.GenericTool[StatusInputSchema]{

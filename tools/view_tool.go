@@ -29,7 +29,7 @@ type ViewInput struct {
 	Limit   *int       `json:"limit,omitempty" jsonschema:"description=Max rows (default 100; 0 = unlimited; truncation warns with total+offset)."`
 	Offset  int        `json:"offset,omitempty" jsonschema:"description=Rows to skip before results (paging with limit; default 0)."`
 	Columns ColumnList `json:"columns,omitempty"`
-	Path    string     `json:"path,omitempty" jsonschema:"description=Org file or directory (recursive *.org); default ./.tasks.org."`
+	Path    string     `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org); default ./.tasks.org."`
 	Paths   []string   `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); adds FILE column."`
 }
 

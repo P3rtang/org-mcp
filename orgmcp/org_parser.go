@@ -24,6 +24,10 @@ func NewOrgParser() *OrgParser {
 
 var _ Parser = (*OrgParser)(nil)
 
+func (OrgParser) FileType() FileType {
+	return OrgFileType
+}
+
 func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 	return func(yield func(ParsedItem, error) bool) {
 		// All per-document placement state lives in the iterator closure, so a

@@ -20,7 +20,7 @@ type SearchMemoryInput struct {
 	Contains string           `json:"contains,omitempty" jsonschema:"description=Case-insensitive substring in preview/content."`
 	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 10)."`
 	Scope    string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
-	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: org file or directory (recursive *.org)."`
+	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org)."`
 	Paths    []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
 	Project  string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
 	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE; PROJECT; UID; PREVIEW; TAGS; STATUS; PATH]. FILE and PROJECT always present."`

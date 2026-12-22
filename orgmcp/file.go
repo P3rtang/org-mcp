@@ -46,6 +46,7 @@ func (s SearchScore) Score() float64 {
 
 type OrgFile struct {
 	name     string
+	fileType FileType
 	children []Render
 
 	items       map[Uid]Render
@@ -77,6 +78,14 @@ func (of *OrgFile) Name() string {
 
 func (of *OrgFile) SetName(name string) {
 	of.name = name
+}
+
+func (of *OrgFile) FileType() FileType {
+	return of.fileType
+}
+
+func (of *OrgFile) SetFileType(fileType FileType) {
+	of.fileType = fileType
 }
 
 // EmbeddingStats reports what a GenerateEmbeddings run did: how many items
@@ -341,6 +350,10 @@ func (of *OrgFile) VectorSearch(query string, top_n int) ([]SearchScore, error) 
 }
 
 func (of *OrgFile) Render(builder *strings.Builder, depth int) {
+	if of.fileType == MarkdownFileType {
+		of.RenderMarkdown(builder, depth)
+		return
+	}
 	if depth == 0 {
 		return
 	}

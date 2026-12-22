@@ -499,7 +499,7 @@ func parseOrgFile(path string) (*orgmcp.OrgFile, error) {
 	}
 	defer file.Close()
 
-	of, err := orgmcp.OrgFileFromReader(context.Background(), file).Split()
+	of, err := orgmcp.OrgFileFromReaderForPath(context.Background(), path, file).Split()
 	if err != nil {
 		return nil, err
 	}

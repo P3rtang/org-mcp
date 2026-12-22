@@ -17,7 +17,7 @@ import (
 
 type TextInputSchema struct {
 	Texts        []mcp.OneOf[*TextInputUnion] `json:"texts" jsonschema:"description=The list of text modifications to perform"`
-	Path         string                       `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	Path         string                       `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
 	ShowAffected *bool                        `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
 	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`

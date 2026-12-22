@@ -415,6 +415,7 @@ func TestMarkdownImport(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parse markdown: %v", err)
 			}
+			assertEqual(t, "file type", of.FileType(), orgmcp.MarkdownFileType)
 			tt.check(t, of)
 		})
 	}
@@ -496,6 +497,7 @@ func TestMarkdownRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OrgFileFromReader: %v", err)
 			}
+			assertEqual(t, "original file type", original.FileType(), orgmcp.OrgFileType)
 
 			var rendered strings.Builder
 			original.RenderMarkdown(&rendered, -1)
@@ -508,6 +510,7 @@ func TestMarkdownRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("OrgFileFromMarkdown: %v\nmarkdown:\n%s", err, markdown)
 			}
+			assertEqual(t, "imported file type", imported.FileType(), orgmcp.MarkdownFileType)
 			assertRoundTripTree(t, imported, tt.edited)
 		})
 	}

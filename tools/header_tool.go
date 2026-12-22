@@ -18,7 +18,7 @@ import (
 
 type HeaderInput struct {
 	Headers      []mcp.OneOf[*HeaderInputUnion] `json:"headers" jsonschema:"description=Header operations; several per call."`
-	Path         string                         `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
+	Path         string                         `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
 	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
 	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`

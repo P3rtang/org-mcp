@@ -8,7 +8,9 @@ import (
 	"iter"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
@@ -39,6 +41,51 @@ type Parser interface {
 	Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error]
 }
 
+// FileType identifies the source format an OrgFile was parsed from.
+type FileType int
+
+const (
+	OrgFileType FileType = iota
+	MarkdownFileType
+)
+
+// FileTyper is optionally implemented by parser front-ends so the parsed
+// OrgFile carries its source format and can pick the matching renderer.
+type FileTyper interface {
+	FileType() FileType
+}
+
+// FileTypeForPath selects the source format from the file extension.
+func FileTypeForPath(path string) FileType {
+	if IsMarkdownPath(path) {
+		return MarkdownFileType
+	}
+	return OrgFileType
+}
+
+// IsMarkdownPath reports whether path names a Markdown file by extension.
+func IsMarkdownPath(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".md", ".markdown":
+		return true
+	default:
+		return false
+	}
+}
+
+// ParserForPath selects the syntax front-end from the file extension.
+func ParserForPath(path string) Parser {
+	if IsMarkdownPath(path) {
+		return NewMarkdownParser()
+	}
+	return NewOrgParser()
+}
+
+// OrgFileFromReaderForPath parses r with the front-end selected by path.
+func OrgFileFromReaderForPath(ctx context.Context, path string, r io.Reader) result.Result[*OrgFile] {
+	return OrgFileFromParser(ctx, ParserForPath(path), r)
+}
+
 // OrgFileFromParser assembles an OrgFile from items emitted by the given
 // syntax front-end. It handles only shared document scaffolding (attaching
 // items to their resolved parents, UIDs, location table and ordering), so
@@ -51,8 +98,14 @@ func OrgFileFromParser(ctx context.Context, parser Parser, r io.Reader) result.R
 	// items' parent chains reference this root, so returning a copy
 	// would let later mutations (SetName, AddChildren) diverge from
 	// the root the items actually point to.
+	fileType := OrgFileType
+	if typed, ok := parser.(FileTyper); ok {
+		fileType = typed.FileType()
+	}
+
 	org_file := &OrgFile{
-		items: map[Uid]Render{},
+		items:    map[Uid]Render{},
+		fileType: fileType,
 	}
 
 	org_file.items[NewUid(0)] = org_file
