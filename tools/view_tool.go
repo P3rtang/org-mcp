@@ -27,6 +27,8 @@ type ViewItem struct {
 
 type ViewInput struct {
 	Items   []ViewItem `json:"items" jsonschema:"description=List of items to view based on their UIDs and filters.,required=true"`
+	Limit   *int       `json:"limit,omitempty" jsonschema:"description=Maximum number of rows to return. Defaults to 100 when omitted; set to 0 for no limit. When rows are cut, a warning names the total and the offset to continue from."`
+	Offset  int        `json:"offset,omitempty" jsonschema:"description=Number of matching rows to skip before returning results (with limit, for paging). Defaults to 0."`
 	Columns ColumnList `json:"columns,omitempty"`
 	Path    string     `json:"path,omitempty" jsonschema:"description=An optional org file or directory path; a directory is searched recursively for *.org files. Will default to ./.tasks.org"`
 	Paths   []string   `json:"paths,omitempty" jsonschema:"description=Optional list of org file and/or directory paths to search across (directories recursively, *.org only). Takes precedence over path. Results carry a FILE column so rows from different files stay unambiguous."`
@@ -158,6 +160,8 @@ var ViewTool = mcp.GenericTool[ViewInput]{
   - path: string (defaults to ./.tasks.org), unless you encounter errors about file not found or otherwise specified leave this empty. May be a file or a directory; a directory is searched recursively for *.org files.
   - paths: Array<string> (optional) — search across multiple files and/or directories at once. Takes precedence over path. Multi-file results get a leading FILE column (the source org file per row), because UIDs are only unique within one file; pass that file as path to the manage_* tools to act on a row.
   - columns: Array of column names to include in the output CSV. Defaults to [UID ; PREVIEW]. See the columns section below for available columns.
+  - limit: number (optional, defaults to 100) - maximum rows to return. 0 means no limit. When cut, a warning reports the total and the offset to continue from.
+  - offset: number (optional, defaults to 0) - rows to skip before returning results, for paging with limit.
 
 ## Summary
   Returns a CSV of matching items. See the columns section in the common instructions for what columns you can specify.
@@ -165,6 +169,16 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 	Callback: func(ctx context.Context, input ViewInput, options mcp.FuncOptions) (resp []any, err error) {
 		if len(input.Items) == 0 {
 			return nil, fmt.Errorf("items must contain at least one filter (e.g. a uid, status, tag or content pattern); an empty items list matches nothing and is almost certainly a mistake")
+		}
+		if input.Limit != nil && *input.Limit < 0 {
+			return nil, fmt.Errorf("limit must not be negative (got %d); omit it for the default of 100, or set 0 for no limit", *input.Limit)
+		}
+		if input.Offset < 0 {
+			return nil, fmt.Errorf("offset must not be negative (got %d)", input.Offset)
+		}
+		limit := 100
+		if input.Limit != nil {
+			limit = *input.Limit // 0 means no limit
 		}
 
 		var rows []orgmcp.Row
@@ -182,6 +196,22 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 			return nil, err
 		}
 
+		// Pagination over the globally ordered rows (per-file document
+		// order, files in input order): stable across calls with the
+		// same inputs, so offset paging neither repeats nor skips.
+		total := len(rows)
+		if input.Offset > 0 {
+			if input.Offset >= total {
+				rows = nil
+			} else {
+				rows = rows[input.Offset:]
+			}
+		}
+		truncated := limit > 0 && len(rows) > limit
+		if truncated {
+			rows = rows[:limit]
+		}
+
 		cols := input.Columns
 		if len(cols) == 0 {
 			cols = []*orgmcp.Column{&orgmcp.ColUidValue, &orgmcp.ColPreviewValue}
@@ -193,6 +223,11 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 		resp = append(resp, orgmcp.PrintCsv(rows, cols))
 		for _, warning := range warnings {
 			resp = append(resp, warning)
+		}
+		if truncated {
+			resp = append(resp, fmt.Sprintf("Warning: showing rows %d-%d of %d total (limit %d); pass offset=%d to continue.", input.Offset+1, input.Offset+len(rows), total, limit, input.Offset+len(rows)))
+		} else if input.Offset > 0 && input.Offset >= total && total > 0 {
+			resp = append(resp, fmt.Sprintf("Warning: offset %d is beyond the %d matching rows.", input.Offset, total))
 		}
 
 		return resp, nil
