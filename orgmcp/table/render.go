@@ -38,7 +38,30 @@ func (t *Table) Render(
 	}
 }
 
-func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {}
+func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
+	rows := t.ContentRows(true)
+	if len(rows) == 0 {
+		return
+	}
+	indent := strings.Repeat(" ", t.IndentLevel())
+	for i, row := range rows {
+		cells := row.Items()
+		builder.WriteString(indent)
+		builder.WriteRune('|')
+		for _, cell := range cells {
+			fmt.Fprintf(builder, " %s |", cell)
+		}
+		builder.WriteRune('\n')
+		if i == 0 {
+			builder.WriteString(indent)
+			builder.WriteRune('|')
+			for range cells {
+				builder.WriteString(" --- |")
+			}
+			builder.WriteRune('\n')
+		}
+	}
+}
 
 // Ignore the length argument since we want to inform with a consistent message regardless of the length of the preview.
 func (t *Table) Preview(int) string {

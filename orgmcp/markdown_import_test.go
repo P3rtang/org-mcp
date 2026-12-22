@@ -228,7 +228,7 @@ func assertPlainMarkdown(t *testing.T, of *orgmcp.OrgFile) {
 		Status:  RenderStatus(orgmcp.None),
 		Content: "Data",
 	})
-	assertEqual(t, "Data table", tableView(findTable(t, data.Children())), []string{"Name|Value", "a|1"})
+	assertEqual(t, "Data table", tableView(findTable(t, data.Children())), []string{"Name|Value", "alpha|1"})
 	assertEqual(t, "Data code block", codeBlockViewOf(findCodeBlock(t, data.Children())), codeBlockView{
 		Language: "go",
 		Content:  `fmt.Println("hi")`,

@@ -52,7 +52,20 @@ func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
 		builder.WriteRune(' ')
 	})
 
+	h.Tags.Then(func(tl TagList) {
+		tl.Render(builder)
+		builder.WriteRune(' ')
+	})
+
 	h.properties.RenderMarkdown(builder)
+
+	h.schedule.Then(func(s Schedule) {
+		var scheduleBuilder strings.Builder
+		s.Render(&scheduleBuilder)
+		if line := strings.TrimSpace(scheduleBuilder.String()); line != "" {
+			fmt.Fprintf(builder, "<!-- %s -->\n", line)
+		}
+	})
 
 	if depth == 0 {
 		return
@@ -106,7 +119,8 @@ func (b *Bullet) RenderMarkdown(builder *strings.Builder, depth int) {
 
 func (t *PlainText) RenderMarkdown(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat(" ", t.indent))
-	builder.WriteString(orgToMarkdownStyle(t.content))
+	builder.WriteString(orgToMarkdownStyle(strings.TrimRight(t.content, "\n")))
+	builder.WriteRune('\n')
 }
 
 func (s HeaderStatus) RenderMarkdown(builder *strings.Builder) {
