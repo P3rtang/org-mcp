@@ -10,6 +10,7 @@ import (
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 	. "github.com/p3rtang/org-mcp/tools/test/utils"
 )
@@ -130,7 +131,7 @@ func TestTextTool(t *testing.T) {
 					Content: "This should fail",
 				}),
 			},
-			expected: []any{"is not a plain text element, cannot update content"},
+			expected: []any{fmt.Sprintf(ITEM_NOT_OF_TYPE, updateHeaderUid, "plain text element")},
 		},
 		// TODO: this should test multiple entries are added now
 		// {

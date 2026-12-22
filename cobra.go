@@ -10,6 +10,7 @@ import (
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
+	orgmcp_types "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -152,6 +153,7 @@ If no output file is provided, it defaults to out.md.
 
 var embedCommand = cobra.Command{
 	Use:   "embed",
+	Args:  cobra.NoArgs,
 	Short: "Generate embeddings for Org file content",
 	Long: `
 Generates vector embeddings for the content of an Org file. This can be used for tasks like semantic search or clustering.
@@ -175,6 +177,7 @@ Switching models requires regenerating embeddings: vectors from different models
 		orgFile, err := mcp.LoadOrgFile(ctx, file)
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to parse %s: %v", file, err))
+			fmt.Fprintf(os.Stderr, orgmcp_types.EMBED_PARSE_FAILED+"\n", file, err)
 			os.Exit(1)
 		}
 
@@ -188,6 +191,7 @@ Switching models requires regenerating embeddings: vectors from different models
 		stats, err := orgFile.GenerateEmbeddings()
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to generate embeddings for %s: %v", file, err))
+			fmt.Fprintf(os.Stderr, orgmcp_types.EMBED_GENERATE_FAILED+"\n", file, err)
 			os.Exit(1)
 		}
 
@@ -200,11 +204,13 @@ Switching models requires regenerating embeddings: vectors from different models
 			ix.Close()
 		}
 		logger.Info(fmt.Sprintf("Embeddings for %d items in %s (%d generated, %d reused)", stats.Total, file, stats.Generated, stats.Reused))
+		fmt.Printf("Embeddings for %d items in %s (%d generated, %d reused)\n", stats.Total, file, stats.Generated, stats.Reused)
 	},
 }
 
 var migrateIndexCmd = cobra.Command{
 	Use:   "migrate-index [up|down]",
+	Args:  cobra.MaximumNArgs(1),
 	Short: "Apply or roll back SQLite index migrations",
 	Long: `
 Opens the central SQLite index and applies any pending schema
@@ -220,6 +226,21 @@ binary — without starting the server. Up is the default.
 		ctx := cmd.Context()
 		logger := ctx.Value("logger").(*slog.Logger)
 
+		direction := "up"
+		if len(args) > 0 {
+			direction = args[0]
+		}
+		if direction != "up" && direction != "down" {
+			fmt.Fprintf(os.Stderr, orgmcp_types.INVALID_MIGRATE_DIRECTION+"\n", direction)
+			os.Exit(1)
+		}
+		if direction == "down" {
+			// Don't let OpenIndex re-apply the migration we are
+			// about to roll back (previously every `down` call
+			// re-migrated up on open, then rolled back again).
+			os.Setenv("ORG_MCP_INDEX_NO_MIGRATE", "1")
+		}
+
 		ix, err := sqlite.OpenIndex()
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to open index: %v", err))
@@ -231,10 +252,6 @@ binary — without starting the server. Up is the default.
 		}
 		defer ix.Close()
 
-		direction := "up"
-		if len(args) > 0 {
-			direction = args[0]
-		}
 		var newly int
 		switch direction {
 		case "up":
@@ -247,12 +264,10 @@ binary — without starting the server. Up is the default.
 			rolledBack, rbErr := ix.MigrateDown()
 			if rbErr != nil {
 				logger.Error(fmt.Sprintf("Failed to roll back migration: %v", rbErr))
+				fmt.Fprintf(os.Stderr, orgmcp_types.MIGRATE_ROLLBACK_FAILED+"\n", rbErr)
 				os.Exit(1)
 			}
 			fmt.Printf("Rolled back migration %s\n", rolledBack)
-		default:
-			logger.Error(fmt.Sprintf("Invalid direction %q; expected up or down", direction))
-			os.Exit(1)
 		}
 		applied, total, err := ix.MigrationStatus()
 		if err != nil {
@@ -267,6 +282,7 @@ binary — without starting the server. Up is the default.
 
 var pruneIndexCmd = cobra.Command{
 	Use:   "prune-index",
+	Args:  cobra.NoArgs,
 	Short: "Prune the central org index",
 	Long: `
 Removes registered files that no longer exist on disk from the central

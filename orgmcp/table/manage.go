@@ -29,7 +29,6 @@ func (t *Table) AddRow(idx int, row TableRow) {
 	// normal % does keep negatives which we do not want
 	modIdx := ((boundedIdx)%(len(cr)+1) + (len(cr) + 1)) % (len(cr) + 1)
 
-
 	newRows := []TableRow{}
 	counter := 0
 	for idx, r := range t.rows {
@@ -59,7 +58,6 @@ func (t *Table) UpdateRow(idx int, row TableRow) error {
 	if len(cr) <= idx || -len(cr) > idx {
 		return fmt.Errorf(ROW_OUT_OF_RANGE, len(cr), idx)
 	}
-
 
 	// make sure to modulo the negative indices to a positive from 0 to len(t.rows)
 	// normal % does keep negatives which we do not want
@@ -172,6 +170,11 @@ func (t *Table) RemoveColumn(idx int) (string, error) {
 		return "", fmt.Errorf(COLUMN_OUT_OF_RANGE, t, t.Uid(), t.columns, idx)
 	}
 
+	// Capture before mutating rows: the removal below rewrites the
+	// shared backing array, so reading headerItems[idx] afterwards
+	// would name the following column instead of the removed one.
+	removed := headerItems[idx]
+
 	for _, r := range t.ContentRows(true) {
 		items := r.Items()
 
@@ -185,5 +188,5 @@ func (t *Table) RemoveColumn(idx int) (string, error) {
 	}
 
 	t.columns -= 1
-	return headerItems[idx], nil
+	return removed, nil
 }

@@ -57,6 +57,16 @@ func (t *Table) populateTableQuery(uid Uid) string {
 }
 
 func (t *Table) Query(q string) (string, error) {
+	// Reject empty queries (the sqlite driver otherwise panics/
+	// errors obscurely). Mutating statements (INSERT/UPDATE/
+	// DELETE) are allowed to execute against the scratch database
+	// as before, but note they do not persist back into the org
+	// table — the scratch DB is rebuilt from the parsed rows on
+	// every Query call.
+	if strings.TrimSpace(q) == "" {
+		return "", fmt.Errorf(EMPTY_SQL_QUERY)
+	}
+
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		return "", err

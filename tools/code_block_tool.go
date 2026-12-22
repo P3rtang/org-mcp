@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -86,7 +85,7 @@ func (mcb *ManageCodeBlockInputUnion) FromJSON(data []byte) error {
 		mcb.tag = "remove"
 		return json.Unmarshal(data, &mcb.Remove)
 	default:
-		return fmt.Errorf("invalid method for table operation: %s", temp.Method)
+		return fmt.Errorf("invalid method for codeblock operation: %s", temp.Method)
 	}
 }
 
@@ -95,7 +94,7 @@ type ManageCodeBlockInput struct {
 	Path         string           `json:"path,omitempty" jsonschema:"description=Org file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool             `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
 	HideAffected bool             `json:"hide_affected,omitempty" jsonschema:"description=Hide affected items from response.,default=false"`
-	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]."`
+	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type AddCodeBlock struct {
@@ -182,6 +181,22 @@ func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 		}
 
 		if u.Name != "" {
+			// Rename collision check, mirroring add: renaming onto
+			// an existing sibling name previously created two
+			// blocks with the same #+NAME: (and uid). Flattened
+			// functionally: ContainsFunc over the siblings, with
+			// Option.IsSomeAnd for the name comparison.
+			collided := false
+			if parent, ok := of.GetUid(code_block.ParentUid()).Split(); ok {
+				collided = slices.ContainsFunc(parent.Children(), func(child Render) bool {
+					sibling, isCB := child.(*codeblock.CodeBlock)
+					return isCB && sibling != code_block && sibling.Name().IsSomeAnd(func(n string) bool { return n == u.Name })
+				})
+			}
+			if collided {
+				res.err = fmt.Errorf(DUPLICATE_NAME, u.Name, code_block.ParentUid())
+				return
+			}
 			code_block.SetName(u.Name)
 		}
 
@@ -209,6 +224,14 @@ func (r RemoveCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 	item, res.err = of.GetUid(r.Uid).OkOr(fmt.Errorf(ITEM_NOT_FOUND, r.Uid)).Split()
 
 	if res.err != nil {
+		return
+	}
+
+	// Type-check like update does: removing by a header/bullet UID
+	// previously deleted that item (for a top-level header, the
+	// entire file content) instead of erroring.
+	if _, isCodeBlock := item.(*codeblock.CodeBlock); !isCodeBlock {
+		res.err = fmt.Errorf(WRONG_TYPE, r.Uid, "CodeBlock", reflect.TypeOf(item))
 		return
 	}
 
@@ -264,7 +287,6 @@ var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 				input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
 			}
 
-			fmt.Fprintf(os.Stderr, "%#v", affectedMap)
 			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(slices.Collect(maps.Values(affectedMap))), input.Columns))
 		}
 

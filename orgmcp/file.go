@@ -128,7 +128,11 @@ func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[*OrgFile]
 				currentContentIndex = 0
 				currentContentIndent = 0
 			})
-		case ' ':
+		case ' ', '-', '|':
+			// Indented content lines, plus flush-left bullet/table
+			// lines (indent 0): previously flush-left lines hit the
+			// default branch and were silently discarded (and lost
+			// on the next rewrite).
 			indent := len(val) - len(strings.TrimLeft(string(val), " "))
 			ParseIndentedLine(peek_reader, currentParent[currentParentIdx], option.None[string]()).Then(func(r Render) {
 				if currentContentIndent == 0 {
@@ -173,17 +177,6 @@ func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[*OrgFile]
 	slices.SortFunc(ordered, func(i Render, j Render) int {
 		return org_file.locationMap[i.Uid()] - org_file.locationMap[j.Uid()]
 	})
-
-	fmt.Fprintf(os.Stderr, "%s", PrintTable(ordered, []Column{
-		ColType,
-		ColUid,
-		ColStatus,
-		ColPreview,
-		ColProgress,
-		ColScheduled,
-		ColDeadline,
-		ColClosed,
-	}))
 
 	return result.Ok(org_file)
 }

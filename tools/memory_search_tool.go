@@ -16,14 +16,14 @@ import (
 type SearchMemoryInput struct {
 	Query    string           `json:"query,omitempty" jsonschema:"description=Optional semantic query; ranks candidates by similarity (needs embeddings) and adds SCORE."`
 	Tags     []string         `json:"tags,omitempty" jsonschema:"description=All must match (inherited tags count); filtered before scoring."`
-	Status   string           `json:"status,omitempty" jsonschema:"description=Status filter, e.g. TODO, DONE (case-insensitive)."`
+	Status   string           `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive); e.g. TODO or DONE."`
 	Contains string           `json:"contains,omitempty" jsonschema:"description=Case-insensitive substring in preview/content."`
 	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 10)."`
-	Scope    string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file), path (path/paths only), or project (one project label)."`
+	Scope    string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
 	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: org file or directory (recursive *.org)."`
 	Paths    []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
 	Project  string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
-	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE,PROJECT,UID,PREVIEW,TAGS,STATUS,PATH]. FILE and PROJECT always present."`
+	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE; PROJECT; UID; PREVIEW; TAGS; STATUS; PATH]. FILE and PROJECT always present."`
 }
 
 var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
@@ -33,7 +33,7 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		// Validate before touching the index, so bad input is diagnosed
 		// as such even when the index is disabled/empty.
 		if input.TopN < 0 {
-			return nil, fmt.Errorf("top_n must not be negative (got %d); omit it for the default of 10", input.TopN)
+			return nil, fmt.Errorf(TOP_N_NEGATIVE, input.TopN, 10)
 		}
 		if strings.TrimSpace(input.Query) == "" && input.Query != "" {
 			return nil, fmt.Errorf("query must not be blank; omit it entirely for an unranked search")
@@ -68,6 +68,15 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 			return nil, err
 		}
 		warnings = append(warnings, scopeWarnings...)
+
+		// scope=path (explicit or inferred): register the named
+		// files first. Previously a never-loaded file silently
+		// returned nothing even though it was explicitly named.
+		for _, p := range scopePaths {
+			if _, loadErr := mcp.LoadOrgFile(ctx, p); loadErr != nil {
+				warnings = append(warnings, fmt.Sprintf("Warning: could not register %s for scope=path search: %v", p, loadErr))
+			}
+		}
 
 		result, err := ix.Search(sqlite.Query{
 			Tags:     input.Tags,
@@ -130,6 +139,9 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		resp = append(resp, orgmcp.PrintCsv(rows, cols))
 		for _, warning := range warnings {
 			resp = append(resp, warning)
+		}
+		if result.Candidates > len(result.Hits) {
+			resp = append(resp, fmt.Sprintf("Warning: showing %d of %d matching candidates (top_n %d); narrow the filters or raise top_n.", len(result.Hits), result.Candidates, topN))
 		}
 		if len(rows) == 0 {
 			if count, countErr := ix.FileCount(); countErr == nil && count == 0 {

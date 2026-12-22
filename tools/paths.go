@@ -122,7 +122,14 @@ func eachOrgFile(ctx context.Context, entries []string, fn func(of *orgmcp.OrgFi
 		}
 	}
 	if failures == len(files) {
-		return files, warnings, fmt.Errorf("no org files could be processed: %s", strings.Join(warnings, "; "))
+		// Warnings already carry their "Warning: " prefix for
+		// return-as-content use; strip it inside error text so
+		// messages don't read "Warning: Warning: skipped ...".
+		msgs := make([]string, len(warnings))
+		for i, w := range warnings {
+			msgs[i] = strings.TrimPrefix(w, "Warning: ")
+		}
+		return files, warnings, fmt.Errorf("no org files could be processed: %s", strings.Join(msgs, "; "))
 	}
 
 	return files, warnings, nil

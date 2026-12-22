@@ -9,6 +9,7 @@ import (
 	"github.com/p3rtang/org-mcp/embeddings"
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/option"
 )
 
@@ -16,13 +17,13 @@ type VectorSearchInput struct {
 	Query   string           `json:"query" jsonschema:"description=Search query.,required=true"`
 	TopN    int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 3; negative is an error)."`
 	Path    string           `json:"path,omitempty" jsonschema:"description=Org file or directory (recursive *.org); default ./.tasks.org."`
-	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged, top_n global."`
-	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID,PREVIEW]. SCORE is always appended."`
+	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
+	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
 }
 
 var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 	Name:        "vector_search",
-	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. Files without embeddings are skipped with a warning; stale embeddings warn too (refresh via regenerate_embeddings). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
+	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings warn too (refresh via regenerate_embeddings). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
 	Callback: func(ctx context.Context, input VectorSearchInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching files/embeddings, so a bad call is
 		// diagnosed as bad input rather than masked by e.g. a missing
@@ -31,7 +32,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 			return nil, fmt.Errorf("query must not be empty; provide a non-empty search string")
 		}
 		if input.TopN < 0 {
-			return nil, fmt.Errorf("top_n must not be negative (got %d); omit it for the default of 3", input.TopN)
+			return nil, fmt.Errorf(TOP_N_NEGATIVE, input.TopN, 3)
 		}
 		if input.TopN == 0 {
 			input.TopN = 3
@@ -60,7 +61,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 
 		queryEmbed, err := embeddings.Generate([]string{input.Query})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf(QUERY_EMBED_FAILED, err)
 		}
 
 		var scores []orgmcp.SearchScore

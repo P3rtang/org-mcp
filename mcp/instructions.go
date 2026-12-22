@@ -56,7 +56,7 @@ Tools with potentially large output accept columns to return only what's needed.
 	- UID: Unique identifier for the org item.
 	- TYPE: header, bullet, text, table, codeblock, or file (root).
 	- PREVIEW: Short preview (first 60 characters).
-	- CONTENT: Full rendered content incl. children — can be very large, use with caution.
+	- CONTENT: The item's own rendered line(s) only (a header's title line; children/body not included) — use PREVIEW/queries for children.
 	- PARENT: UID of the parent item, if any.
 	- LEVEL: Depth level in the org file (1 = top-level header).
 	- STATUS: TODO/checkbox status (e.g. TODO, DONE, CHECKED, UNCHECKED).
