@@ -39,9 +39,10 @@ func (c *CodeBlock) Preview(length int) string {
 		return c.content
 	}
 
-	lines := c.Lines()
-
-	if len(lines) <= 1 {
+	// Empty means no content at all: a single-line block is a real
+	// block (its one line may lack a trailing newline, which Split
+	// makes indistinguishable from empty by length alone).
+	if strings.TrimSpace(c.content) == "" {
 		return fmt.Sprintf("EMPTY CODE BLOCK ; LANG=`%s`", c.Language().UnwrapOr("UNKNOWN"))
 	}
 

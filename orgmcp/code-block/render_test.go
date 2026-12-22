@@ -324,6 +324,24 @@ func TestPreviewCodeBlock(t *testing.T) {
 			expected: "EMPTY CODE BLOCK ; LANG=`UNKNOWN`",
 		},
 		{
+			caseName: "SingleLineNoTrailingNewline",
+			content:  "console.log('hi');",
+			lang:     option.Some("js"),
+			expected: "CODE BLOCK ; LANG=`js`; FIRST LINE: console.log('hi');",
+		},
+		{
+			caseName: "SingleLineWithTrailingNewline",
+			content:  "x\n",
+			lang:     option.Some("rust"),
+			expected: "CODE BLOCK ; LANG=`rust`; FIRST LINE: x",
+		},
+		{
+			caseName: "WhitespaceOnlyIsEmpty",
+			content:  "  \n\t\n",
+			lang:     option.None[string](),
+			expected: "EMPTY CODE BLOCK ; LANG=`UNKNOWN`",
+		},
+		{
 			caseName: "WithLanguage",
 			content:  "fn main() {}\nlet x = 1;\n",
 			lang:     option.Some("rust"),

@@ -74,7 +74,7 @@ type BulletInputAdd struct {
 	Parent   string `json:"parent" jsonschema:"description=UID of the parent header or bullet under which to add the new bullet point."`
 	Content  string `json:"content" jsonschema:"description=Text content of the new bullet point."`
 	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the new bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Uncheked;Checked"`
+	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Unchecked;Checked"`
 }
 
 func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -130,7 +130,7 @@ type BulletInputUpdate struct {
 	Uid      string `json:"uid" jsonschema:"description=UID of the bullet point to modify.,required=true"`
 	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the bullet."`
 	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Uncheked;Checked"`
+	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Unchecked;Checked"`
 }
 
 func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {

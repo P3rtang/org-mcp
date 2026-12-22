@@ -82,7 +82,7 @@ Possible column to specify in a return are the following
 	- LEVEL: The depth level of the header in the org file (e.g. 1 for top-level headers, 2 for their children, etc.).
 	- STATUS: The TODO or checkbox status of the header or bullet (e.g. TODO, DONE, CHECKED, UNCHECKED).
 	- TAGS: A comma-separated list of tags associated with the header.
-	- PROGRESS: The progress of the header/bullet formatted as "X/Y" where X is the number of completed child items and Y is the total number of child items.
+	- PROGRESS: "X/Y" progress, computed only for headers whose title carries an [x/y] progress cookie (value recomputed from children: sub-headers by DONE status, bullets by checkbox; the cookie numbers themselves are not echoed). Empty otherwise.
 	- CHILDREN_COUNT: The number of child headers under this header or bullet.
 	- PATH: The hierarchical path to the header in the org file, represented as a string of header/bullet/etc. uids separated by "/".
 	- FILE: The org file the item came from (absolute path). UIDs are only unique within one file, so multi-file search results carry FILE to stay unambiguous; pass it as path to the manage_* tools to act on a row.
