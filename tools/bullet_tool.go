@@ -239,13 +239,7 @@ var BulletTool = mcp.GenericTool[BulletInput]{
 }
 
 func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions) (resp []any, err error) {
-	var path string
-
-	if input.Path == "" {
-		path = options.DefaultPath
-	} else {
-		path = input.Path
-	}
+	path := options.ResolvePath(input.Path)
 
 	orgFile, err := mcp.LoadOrgFile(ctx, path)
 	if err != nil {

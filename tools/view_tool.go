@@ -29,7 +29,7 @@ type ViewInput struct {
 	Limit   *int       `json:"limit,omitempty" jsonschema:"description=Max rows (default 100; 0 = unlimited; truncation warns with total+offset)."`
 	Offset  int        `json:"offset,omitempty" jsonschema:"description=Rows to skip before results (paging with limit; default 0)."`
 	Columns ColumnList `json:"columns,omitempty"`
-	Path    string     `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org); default ./.tasks.org."`
+	Path    string     `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
 	Paths   []string   `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); adds FILE column."`
 }
 
@@ -122,7 +122,7 @@ func filterOrgItems(orgFile *orgmcp.OrgFile, items []ViewItem) ([]orgmcp.Row, er
 
 var ViewTool = mcp.GenericTool[ViewInput]{
 	Name:        "query_items",
-	Description: "Query org items by filters and return CSV. items: array of filters (OR between them): uid, status (case-insensitive; also bullet CHECKED/UNCHECKED), content (case-SENSITIVE regex on header preview only — use (?i) for insensitive; bullet text is not searched), tags (all required; inherited tags match), date {match: SCHEDULED|DEADLINE|CLOSED, range days (negative=past), show_closed, date}. depth defaults to 1: direct children are included EVEN IF they don't match the filters — set depth:0 for strictly-matching rows only. path (default ./.tasks.org) or paths (wins): file or directory (recursive *.org); results get a leading FILE column (UIDs are only unique per file — pass FILE as path to manage_* tools). limit defaults to 100 (0 = unlimited; truncation warns with total + offset to continue), offset pages. columns defaults to [UID, PREVIEW]; names/meanings in server instructions.",
+	Description: "Query org items by filters and return CSV. items: array of filters (OR between them): uid, status (case-insensitive; also bullet CHECKED/UNCHECKED), content (case-SENSITIVE regex on header preview only — use (?i) for insensitive; bullet text is not searched), tags (all required; inherited tags match), date {match: SCHEDULED|DEADLINE|CLOSED, range days (negative=past), show_closed, date}. depth defaults to 1: direct children are included EVEN IF they don't match the filters — set depth:0 for strictly-matching rows only. path (default ./.tasks.org) or paths (wins): file or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace. results get a leading FILE column (UIDs are only unique per file — pass FILE as path to manage_* tools). limit defaults to 100 (0 = unlimited; truncation warns with total + offset to continue), offset pages. columns defaults to [UID, PREVIEW]; names/meanings in server instructions.",
 	Callback: func(ctx context.Context, input ViewInput, options mcp.FuncOptions) (resp []any, err error) {
 		if len(input.Items) == 0 {
 			return nil, fmt.Errorf("items must contain at least one filter (e.g. a uid, status, tag or content pattern); an empty items list matches nothing and is almost certainly a mistake")
@@ -144,7 +144,7 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 		}
 
 		var rows []orgmcp.Row
-		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options.DefaultPath), func(orgFile *orgmcp.OrgFile, file string) error {
+		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options), func(orgFile *orgmcp.OrgFile, file string) error {
 			matched, err := filterOrgItems(orgFile, input.Items)
 			if err != nil {
 				return err

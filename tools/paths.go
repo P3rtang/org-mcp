@@ -13,29 +13,44 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 )
 
-// searchEntries picks the raw entries a search tool should look at:
-// the explicit paths list wins over the single path, which wins over
-// the configured default file.
-func searchEntries(paths []string, path, def string) []string {
-	if len(paths) > 0 {
-		return paths
+// searchEntries picks the entries a search tool should look at: the
+// explicit paths list wins over the single path, which wins over the
+// configured default file. Relative entries resolve against the client
+// workspace when one is known.
+func searchEntries(paths []string, path string, options mcp.FuncOptions) []string {
+	var raw []string
+	switch {
+	case len(paths) > 0:
+		raw = slices.Clone(paths)
+	case path != "":
+		raw = []string{path}
+	default:
+		raw = []string{options.DefaultPath}
 	}
-	if path != "" {
-		return []string{path}
+	entries := make([]string, len(raw))
+	for i, entry := range raw {
+		if entry == "" || options.Workspace == "" || filepath.IsAbs(entry) {
+			entries[i] = entry
+			continue
+		}
+		entries[i] = filepath.Join(options.Workspace, entry)
 	}
-	return []string{def}
+	return entries
 }
 
-// resolveOrgFiles expands search entries into concrete org files.
+func isSupportedOrgPath(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".org") || orgmcp.IsMarkdownPath(path)
+}
+
+// resolveOrgFiles expands search entries into concrete Org/Markdown files.
 // An entry may be a file (any extension, searched as given) or a
-// directory, which is walked recursively for *.org files; hidden
-// directories and node_modules are skipped. Results keep the path
-// as given (walked paths join onto the given directory entry) so
-// FILE values read exactly as the caller specified them, while
-// deduplication keys on the absolute path. Order is first-seen
-// (directories walk in lexical order). Entries that cannot be used
-// are reported in skipped as "entry: reason" so callers can warn
-// per entry instead of failing the whole multi-file search.
+// directory, which is walked recursively for *.org, *.md and *.markdown
+// files; hidden directories and node_modules are skipped. Results keep the
+// path as given (walked paths join onto the given directory entry) so FILE
+// values read as the caller specified them, while deduplication keys on the
+// absolute path. Order is first-seen (directories walk in lexical order).
+// Entries that cannot be used are reported in skipped as "entry: reason" so
+// callers can warn per entry instead of failing the whole multi-file search.
 func resolveOrgFiles(entries []string) (files []string, skipped []string) {
 	seen := map[string]bool{}
 	add := func(display string) {
@@ -75,7 +90,7 @@ func resolveOrgFiles(entries []string) (files []string, skipped []string) {
 				}
 				return nil
 			}
-			if strings.EqualFold(filepath.Ext(p), ".org") {
+			if isSupportedOrgPath(p) {
 				add(p)
 			}
 			return nil
@@ -103,7 +118,7 @@ func eachOrgFile(ctx context.Context, entries []string, fn func(of *orgmcp.OrgFi
 		warnings = append(warnings, fmt.Sprintf("Warning: skipped %s", skippedEntry))
 	}
 	if len(files) == 0 {
-		return files, warnings, fmt.Errorf("no org files found (skipped: %s)", strings.Join(skipped, "; "))
+		return files, warnings, fmt.Errorf("no org or markdown files found (skipped: %s)", strings.Join(skipped, "; "))
 	}
 
 	single := len(files) == 1 && len(skipped) == 0
@@ -129,7 +144,7 @@ func eachOrgFile(ctx context.Context, entries []string, fn func(of *orgmcp.OrgFi
 		for i, w := range warnings {
 			msgs[i] = strings.TrimPrefix(w, "Warning: ")
 		}
-		return files, warnings, fmt.Errorf("no org files could be processed: %s", strings.Join(msgs, "; "))
+		return files, warnings, fmt.Errorf("no org or markdown files could be processed: %s", strings.Join(msgs, "; "))
 	}
 
 	return files, warnings, nil

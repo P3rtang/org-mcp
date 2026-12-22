@@ -210,12 +210,7 @@ var TextTool = mcp.GenericTool[TextInputSchema]{
 	Name:        "manage_text",
 	Description: "Add, update or remove plain-text content (unstructured text directly under a header or bullet; prefer bullets for structured content). add takes a parent (header or bullet uid) and content (newlines split into multiple text elements); update/remove address an element by uid. Text uid = parent_uid + '.t' + index among ALL of the parent's children — positional like bullet uids, so it shifts when siblings are inserted/removed: re-query after structural changes. show_diff returns the file diff of the change.",
 	Callback: func(ctx context.Context, input TextInputSchema, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		if err != nil {

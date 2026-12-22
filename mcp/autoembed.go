@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
 
+	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 )
 
@@ -83,8 +83,9 @@ func (s *Server) autoRefreshEmbeddings() {
 			return
 		}
 		for _, file := range files {
-			base := strings.TrimSuffix(file, ".org")
-			if !fileExists(base+"_embeddings.hashes.json") || !fileExists(base+"_embeddings.json") {
+			hashesFile := orgmcp.ExistingEmbeddingsHashesFileName(file)
+			embeddingsFile := orgmcp.ExistingEmbeddingsFileName(file)
+			if !fileExists(hashesFile) || !fileExists(embeddingsFile) {
 				continue
 			}
 			of, err := LoadOrgFile(ctx, file)

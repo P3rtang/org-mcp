@@ -16,7 +16,7 @@ import (
 type VectorSearchInput struct {
 	Query   string           `json:"query" jsonschema:"description=Search query.,required=true"`
 	TopN    int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 3; negative is an error)."`
-	Path    string           `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org); default ./.tasks.org."`
+	Path    string           `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
 	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
 	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
 }
@@ -47,7 +47,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 			embeddings map[string]embeddings.Embedding
 		}
 		var searchable []searchableFile
-		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options.DefaultPath), func(of *orgmcp.OrgFile, file string) error {
+		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options), func(of *orgmcp.OrgFile, file string) error {
 			loaded, err := of.LoadEmbeddings()
 			if err != nil {
 				return err
@@ -99,7 +99,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 			if statErr != nil {
 				continue
 			}
-			embeddingsPath := strings.TrimSuffix(file, ".org") + "_embeddings.json"
+			embeddingsPath := orgmcp.ExistingEmbeddingsFileName(file)
 			if embInfo, statErr := os.Stat(embeddingsPath); statErr == nil && orgInfo.ModTime().After(embInfo.ModTime()) {
 				resp = append(resp, fmt.Sprintf("Warning: %s: the embeddings file is older than the org file; call regenerate_embeddings with that path to refresh search results.", file))
 			}

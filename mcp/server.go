@@ -18,7 +18,26 @@ import (
 
 type FuncOptions struct {
 	DefaultPath string
+	Workspace   string
 	Logger      *slog.Logger
+}
+
+// ResolvePath maps a tool's path argument to the client workspace.
+// Empty input keeps the configured default; absolute paths are left
+// untouched; relative paths are joined to the workspace when known.
+// An empty workspace preserves the historical cwd-relative behavior for
+// direct callback use/tests.
+func (o FuncOptions) ResolvePath(path string) string {
+	if path == "" {
+		if o.Workspace != "" && o.DefaultPath != "" && !filepath.IsAbs(o.DefaultPath) {
+			return filepath.Join(o.Workspace, o.DefaultPath)
+		}
+		return o.DefaultPath
+	}
+	if o.Workspace == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(o.Workspace, path)
 }
 
 type ToolFunc func(map[string]any, FuncOptions) ([]any, error)
@@ -161,12 +180,16 @@ func (s *Server) handleToolCall(ctx context.Context, id any, params json.RawMess
 
 	s.log.Debug("Tool call: %s with arguments %v", toolCall.Name, toolCall.Arguments)
 
-	default_path := s.workspace + "/.tasks.org"
+	workspace := s.workspace
+	if abs, err := filepath.Abs(workspace); err == nil {
+		workspace = abs
+	}
+	default_path := filepath.Join(workspace, ".tasks.org")
 
 	if tool := s.tools[toolCall.Name]; tool != nil {
 		startTime := time.Now()
 
-		resp, error := tool.Execute(ctx, toolCall.Arguments, FuncOptions{DefaultPath: default_path, Logger: s.log})
+		resp, error := tool.Execute(ctx, toolCall.Arguments, FuncOptions{DefaultPath: default_path, Workspace: workspace, Logger: s.log})
 
 		if error != nil {
 			s.log.Warn(fmt.Sprintf("Tool error: %v", error))

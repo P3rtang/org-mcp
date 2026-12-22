@@ -23,6 +23,20 @@ func (c *CodeBlock) File() string {
 	}
 	return c.parent.File()
 }
+
+func (c *CodeBlock) FileType() SourceFormat {
+	if c.parent == nil {
+		return OrgSourceFormat
+	}
+	return c.parent.FileType()
+}
+
+func (c *CodeBlock) Project() string {
+	if c.parent == nil {
+		return ""
+	}
+	return c.parent.Project()
+}
 func (c *CodeBlock) Status() RenderStatus { return "" }
 func (c *CodeBlock) TagList() TagList     { return c.parent.TagList() }
 

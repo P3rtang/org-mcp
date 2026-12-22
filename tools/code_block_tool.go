@@ -250,12 +250,7 @@ var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 	Name:        "manage_codeblock",
 	Description: "Add, update or remove a codeblock. A name becomes its #+NAME: line and stable uid suffix (parent_uid.name; a duplicate name under the same parent errors); unnamed blocks get a generated uid that changes on reload, so name blocks you will address later. lang is optional and only affects rendering.",
 	Callback: func(ctx context.Context, input ManageCodeBlockInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		ctx = orgFile.OrgFileToContext(ctx)

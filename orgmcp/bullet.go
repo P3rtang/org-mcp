@@ -306,6 +306,20 @@ func (b *Bullet) ParentUid() Uid {
 	}).UnwrapOr(NewUid(0))
 }
 
+func (b *Bullet) FileType() FileType {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.FileType()
+	}
+	return OrgFileType
+}
+
+func (b *Bullet) Project() string {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.Project()
+	}
+	return ""
+}
+
 func (b *Bullet) SetCheckbox(s BulletStatus) {
 	if s == NoCheck {
 		b.checkbox = NoCheck

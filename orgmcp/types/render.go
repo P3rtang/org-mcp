@@ -39,6 +39,14 @@ type RenderBase interface {
 	// item is detached from any file). Implementations walk the parent
 	// chain to the OrgFile root, mirroring Path().
 	File() string
+	// FileType is the source format of the owning OrgFile root. Leaf
+	// implementations walk the parent chain like File() and fall back to
+	// OrgSourceFormat when detached.
+	FileType() SourceFormat
+	// Project is the index project label attached to the owning OrgFile
+	// root (empty unless populated by search_memory); leaf implementations
+	// walk the parent chain like File().
+	Project() string
 
 	Status() RenderStatus
 	CheckProgress() option.Option[Progress]

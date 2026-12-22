@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -13,7 +15,6 @@ import (
 	orgmcp_types "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 )
 
 func init() {
@@ -88,10 +89,12 @@ This command can be simply run without the "serve" subcommand, as it is the defa
 
 var exportCmd = cobra.Command{
 	Use:   "export",
-	Short: "Export an Org file to Markdown format",
+	Short: "Export an Org or Markdown file to Markdown format",
 	Long: `
-Exports the specified Org file to Markdown format. If no input file is provided, it defaults to .tasks.org.
-If no output file is provided, it defaults to out.md.
+Exports the specified Org or Markdown file to Markdown format. Input files
+are parsed with the format selected by their extension, so .md/.markdown
+inputs are handled as Markdown rather than Org. If no input file is provided,
+it defaults to .tasks.org. If no output file is provided, output goes to stdout.
 `,
 	Run: func(cmd *cobra.Command, args []string) {
 		if os.Getenv("SHOW_DEBUG") == "" {
@@ -101,56 +104,62 @@ If no output file is provided, it defaults to out.md.
 		ctx := cmd.Context()
 		logger := ctx.Value("logger").(*slog.Logger)
 
-		f := ".tasks.org"
-		writer := os.Stdout
-		format := "markdown"
+		input, _ := cmd.Flags().GetString("input")
+		output, _ := cmd.Flags().GetString("output")
+		format, _ := cmd.Flags().GetString("format")
 
-		cmd.Flags().Visit(func(flag *pflag.Flag) {
-			switch flag.Name {
-			case "input":
-				f = flag.Value.String()
-			case "output":
-				outFile := flag.Value.String()
-				if outFile != "" {
-					var err error
-					writer, err = os.OpenFile(outFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-
-					if err != nil {
-						logger.Error(fmt.Sprintf("Failed to open output file %s: %v", outFile, err))
-						os.Exit(1)
-					}
-				}
-			case "format":
-				format = flag.Value.String()
-			}
-		})
-
-		file, err := os.Open(f)
-		if err != nil {
-			logger.Error(fmt.Sprintf("Failed to open %s: %v", f, err))
+		if err := runExport(ctx, input, output, format, os.Stdout); err != nil {
+			logger.Error(err.Error())
 			os.Exit(1)
 		}
-
-		orgFile, err := orgmcp.OrgFileFromReader(ctx, file).Split()
-		if err != nil {
-			logger.Error(fmt.Sprintf("Failed to parse %s: %v", f, err))
-			os.Exit(1)
-		}
-
-		file.Close()
-
-		builder := strings.Builder{}
-
-		switch format {
-		case "markdown":
-			orgFile.RenderMarkdown(&builder, -1)
-		case "table":
-			table := orgmcp.PrintTable(orgFile.ChildrenRec(-1), orgmcp.AllColumns)
-			builder.WriteString(table)
-		}
-
-		_, err = writer.WriteString(builder.String())
 	},
+}
+
+// runExport parses input with the extension-selected front-end, renders the
+// requested format, and only then opens/writes output. Separating parsing
+// from output opening prevents in-place export (-i file.md -o file.md) from
+// truncating the source before it has been read.
+func runExport(ctx context.Context, inputPath, outputPath, format string, stdout io.Writer) error {
+	if strings.TrimSpace(inputPath) == "" {
+		inputPath = ".tasks.org"
+	}
+	if format == "" {
+		format = "markdown"
+	}
+	if format != "markdown" && format != "table" {
+		return fmt.Errorf("unsupported export format %q; expected markdown or table", format)
+	}
+
+	file, err := os.Open(inputPath)
+	if err != nil {
+		return fmt.Errorf("failed to open %s: %w", inputPath, err)
+	}
+	orgFile, parseErr := orgmcp.OrgFileFromReaderForPath(ctx, inputPath, file).Split()
+	closeErr := file.Close()
+	if parseErr != nil {
+		return fmt.Errorf("failed to parse %s: %w", inputPath, parseErr)
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+
+	builder := strings.Builder{}
+	switch format {
+	case "markdown":
+		orgFile.RenderMarkdown(&builder, -1)
+	case "table":
+		builder.WriteString(orgmcp.PrintTable(orgFile.ChildrenRec(-1), orgmcp.AllColumns))
+	}
+	content := builder.String()
+
+	if outputPath != "" {
+		if err := os.WriteFile(outputPath, []byte(content), 0o644); err != nil {
+			return fmt.Errorf("failed to write output file %s: %w", outputPath, err)
+		}
+		return nil
+	}
+	_, err = io.WriteString(stdout, content)
+	return err
 }
 
 var embedCommand = cobra.Command{

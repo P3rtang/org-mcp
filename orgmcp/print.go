@@ -99,7 +99,17 @@ func (c Column) Value(r Printable, quoteChars string) (val string) {
 		val = strings.ReplaceAll(val, "\n", "\\n")
 	case ColContent:
 		var contentBuilder strings.Builder
-		r.Render(&contentBuilder, 0)
+		if r.FileType() == MarkdownFileType {
+			if markdown, ok := r.(interface {
+				RenderMarkdown(*strings.Builder, int)
+			}); ok {
+				markdown.RenderMarkdown(&contentBuilder, 0)
+			} else {
+				r.Render(&contentBuilder, 0)
+			}
+		} else {
+			r.Render(&contentBuilder, 0)
+		}
 		val = strings.TrimRight(contentBuilder.String(), "\n")
 		val = strings.ReplaceAll(val, "\n", "\\n")
 		if strings.ContainsAny(val, quoteChars) {
@@ -159,6 +169,8 @@ func (c Column) Value(r Printable, quoteChars string) (val string) {
 			}
 		}
 
+	case ColProject:
+		val = r.Project()
 	case ColScore:
 		if scored, ok := r.(interface{ Score() float64 }); ok {
 			val = fmt.Sprintf("%.4f", scored.Score())
@@ -284,10 +296,6 @@ func PrintTable[T Printable](r []T, cols []Column) string {
 type Row struct {
 	Item  Printable
 	Score option.Option[float64]
-	// Project is the index-registered project label of the item's
-	// file (see ColProject); empty unless a caller that knows it
-	// (search_memory) sets it.
-	Project string
 }
 
 // OrderedRows deduplicates items by (file, uid) — UIDs are only unique
@@ -324,7 +332,7 @@ func RowsOf[T Printable](items []T) []Row {
 }
 
 // PrintCsv renders rows as CSV. SCORE comes from the row; every other
-// column (including FILE, via the item) reads from the item as usual.
+// column (including FILE, PROJECT and CONTENT) reads from the item.
 func PrintCsv(rows []Row, cols []*Column) string {
 	builder := strings.Builder{}
 
@@ -344,8 +352,6 @@ func PrintCsv(rows []Row, cols []*Column) string {
 				if score, ok := row.Score.Split(); ok {
 					val = fmt.Sprintf("%.4f", score)
 				}
-			} else if *col == ColProject {
-				val = row.Project
 			} else {
 				val = col.Value(row.Item, "")
 			}

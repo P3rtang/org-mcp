@@ -427,6 +427,22 @@ func (h *Header) ParentUid() Uid {
 	}).UnwrapOr(NewUid(0))
 }
 
+// FileType inherits the source format of the owning OrgFile root.
+func (h *Header) FileType() FileType {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent.FileType()
+	}
+	return OrgFileType
+}
+
+// Project inherits the project label attached to the owning OrgFile root.
+func (h *Header) Project() string {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent.Project()
+	}
+	return ""
+}
+
 // CreateSubheader creates a new header as a child of the current header
 // The new header's level will be one more than the parent's level
 // A unique UID will be generated and assigned using NewPropertiesWithUID
