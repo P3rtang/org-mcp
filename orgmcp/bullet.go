@@ -21,6 +21,8 @@ const (
 	NoCheck BulletStatus = iota
 	Unchecked
 	Checked
+	Indeterminate
+	IndeterminateCircle
 )
 
 func NewBulletStatus(str string) BulletStatus {
@@ -31,8 +33,42 @@ func NewBulletStatus(str string) BulletStatus {
 		fallthrough
 	case "check":
 		return Checked
+	case "indeterminate":
+		return Indeterminate
+	case "indeterminatecircle":
+		return IndeterminateCircle
 	default:
 		return NoCheck
+	}
+}
+
+func bulletCheckboxStatus(marker byte) (BulletStatus, bool) {
+	switch marker {
+	case ' ':
+		return Unchecked, true
+	case 'x', 'X':
+		return Checked, true
+	case '-':
+		return Indeterminate, true
+	case 'o', 'O':
+		return IndeterminateCircle, true
+	default:
+		return NoCheck, false
+	}
+}
+
+func bulletCheckboxMarker(status BulletStatus) string {
+	switch status {
+	case Unchecked:
+		return "[ ]"
+	case Checked:
+		return "[x]"
+	case Indeterminate:
+		return "[-]"
+	case IndeterminateCircle:
+		return "[o]"
+	default:
+		return ""
 	}
 }
 
@@ -41,6 +77,7 @@ type bulletPrefix string
 const (
 	Star bulletPrefix = "*"
 	Dash bulletPrefix = "-"
+	Plus bulletPrefix = "+"
 )
 
 type Bullet struct {
@@ -66,7 +103,7 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 		return o.None[*Bullet]()
 	}
 
-	str := strings.TrimLeft(string(line), " ")
+	str := strings.TrimLeft(string(line), " \t")
 
 	if len(str) < 2 {
 		return o.None[*Bullet]()
@@ -82,16 +119,12 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 	}
 
 	if len(str) > 4 && str[2] == '[' && str[4] == ']' {
-		bullet.checkbox = Unchecked
-
-		switch str[3] {
-		case 'X':
-			fallthrough
-		case 'x':
-			bullet.checkbox = Checked
+		if status, ok := bulletCheckboxStatus(str[3]); ok {
+			bullet.checkbox = status
+			bullet.content = strings.TrimSpace(str[5:])
+		} else {
+			bullet.content = strings.TrimSpace(str[2:])
 		}
-
-		bullet.content = strings.TrimSpace(str[5:])
 	} else {
 		bullet.content = strings.TrimSpace(str[2:])
 	}
@@ -129,10 +162,10 @@ func (b *Bullet) CheckProgress() o.Option[Progress] {
 	switch b.checkbox {
 	case NoCheck:
 		return o.None[Progress]()
-	case Unchecked:
-		return o.Some(NewProgress(o.Some(false)))
 	case Checked:
 		return o.Some(NewProgress(o.Some(true)))
+	case Unchecked, Indeterminate, IndeterminateCircle:
+		return o.Some(NewProgress(o.Some(false)))
 	default:
 		panic("unreachable")
 	}
@@ -142,13 +175,10 @@ func (b *Bullet) Render(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat(" ", b.IndentLevel()))
 
 	// Render checkbox status
-	switch b.checkbox {
-	case NoCheck:
+	if b.checkbox == NoCheck {
 		fmt.Fprintf(builder, "%s ", string(b.prefix))
-	case Unchecked:
-		fmt.Fprintf(builder, "%s [ ] ", string(b.prefix))
-	case Checked:
-		fmt.Fprintf(builder, "%s [x] ", string(b.prefix))
+	} else {
+		fmt.Fprintf(builder, "%s %s ", string(b.prefix), bulletCheckboxMarker(b.checkbox))
 	}
 
 	// Render content
@@ -286,11 +316,11 @@ func (b *Bullet) SetCheckbox(s BulletStatus) {
 	}
 }
 
-// ToggleCheckbox toggles the checkbox state between Unchecked and Checked
-// Only works for bullets that already have a checkbox (not NoCheck)
+// ToggleCheckbox toggles the checkbox state between Unchecked and Checked.
+// Indeterminate variants become Checked when explicitly toggled.
 func (b *Bullet) ToggleCheckbox() {
 	switch b.checkbox {
-	case Unchecked:
+	case Unchecked, Indeterminate, IndeterminateCircle:
 		b.checkbox = Checked
 	case Checked:
 		b.checkbox = Unchecked
@@ -316,6 +346,8 @@ func (b *Bullet) Status() RenderStatus {
 		return "UNCHECKED"
 	case Checked:
 		return "CHECKED"
+	case Indeterminate, IndeterminateCircle:
+		return "INDETERMINATE"
 	default:
 		return ""
 	}

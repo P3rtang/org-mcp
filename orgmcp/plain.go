@@ -99,7 +99,7 @@ func (p *PlainText) AddChildren(r ...Render) error {
 func (p *PlainText) SetParent(r Render) error {
 	p.parent = option.Some(r)
 	p.index = len(r.Children())
-	p.indent = r.ChildIndentLevel()
+	p.indent = max(p.indent, r.ChildIndentLevel())
 
 	return nil
 }

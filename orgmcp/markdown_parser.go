@@ -43,12 +43,12 @@ type markdownBulletFrame struct {
 
 func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 	return func(yield func(ParsedItem, error) bool) {
-		var pending *string
+		var pending []string
 		firstLine := true
 		readLine := func() (string, bool, error) {
-			if pending != nil {
-				line := *pending
-				pending = nil
+			if len(pending) > 0 {
+				line := pending[0]
+				pending = pending[1:]
 				return line, true, nil
 			}
 
@@ -69,10 +69,53 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			}
 			return "", false, nil
 		}
+		unreadLine := func(line string) {
+			pending = append([]string{line}, pending...)
+		}
+
+		// YAML front matter is a file preamble, not Markdown content. Keep it
+		// as one opaque verbatim block so list/heading lines inside it do not
+		// become root items, and write it back with its original delimiters.
+		if first, more, err := readLine(); err != nil {
+			yield(ParsedItem{}, err)
+			return
+		} else if more {
+			if strings.TrimSpace(first) == "---" {
+				frontMatter := []string{first}
+				closed := false
+				for {
+					next, nextMore, err := readLine()
+					if err != nil {
+						yield(ParsedItem{}, err)
+						return
+					}
+					if !nextMore {
+						break
+					}
+					frontMatter = append(frontMatter, next)
+					delimiter := strings.TrimSpace(next)
+					if delimiter == "---" || delimiter == "..." {
+						closed = true
+						break
+					}
+				}
+				if closed {
+					preamble := &PlainText{content: strings.Join(frontMatter, "\n"), indent: 0}
+					if !yield(ParsedItem{Item: preamble, Parent: nil}, nil) {
+						return
+					}
+				} else {
+					pending = append(pending, frontMatter...)
+				}
+			} else {
+				pending = append(pending, first)
+			}
+		}
 
 		headersByLevel := map[int]*Header{}
 		var currentHeader *Header
 		var bulletStack []markdownBulletFrame
+		lastListLine := false
 
 		var pendingBlockName string
 		var hasPendingBlockName bool
@@ -132,7 +175,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			}
 			delimiterCells := parseMarkdownTableRow(next)
 			if len(delimiterCells) != len(headerCells) || !isMarkdownTableSeparator(delimiterCells) {
-				pending = &next
+				unreadLine(next)
 				return nil, false, nil
 			}
 
@@ -146,7 +189,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					break
 				}
 				if !hasUnescapedMarkdownPipe(next) || strings.TrimSpace(next) == "" {
-					pending = &next
+					unreadLine(next)
 					break
 				}
 				rows = append(rows, normalizeMarkdownRow(parseMarkdownTableRow(next), len(headerCells)))
@@ -184,13 +227,17 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 
 			trimmed := strings.TrimSpace(line)
 			if trimmed == "" {
+				lastListLine = false
 				continue
 			}
 
 			indent := markdownIndent(line)
+			topLevelIndentedCode := len(bulletStack) == 0 && indent >= 4
+			insideListIndent := len(bulletStack) > 0 && indent > bulletStack[0].indent
 
-			if level, title, ok := parseMarkdownHeading(trimmed); ok {
+			if level, title, ok := parseMarkdownHeading(trimmed); ok && indent <= 3 && !topLevelIndentedCode && !insideListIndent {
 				resetBlockMetadata()
+				lastListLine = false
 				clear, comments := extractMarkdownMetadataComments(title)
 				clear = stripMarkdownATXClosingHashes(clear)
 				header := parseMarkdownHeader(level, clear)
@@ -235,7 +282,8 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				continue
 			}
 
-			if marker, language, ok := parseMarkdownFenceOpen(trimmed); ok {
+			if marker, language, ok := parseMarkdownFenceOpen(trimmed); ok && !topLevelIndentedCode {
+				lastListLine = false
 				parent := containerFor(indent)
 				var content strings.Builder
 				for {
@@ -294,9 +342,12 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				}
 				trimmed = strings.TrimSpace(line)
 				indent = markdownIndent(line)
+				topLevelIndentedCode = len(bulletStack) == 0 && indent >= 4
+				insideListIndent = len(bulletStack) > 0 && indent > bulletStack[0].indent
 			}
 
 			if key, value, ok := parseMarkdownBlockMetadataLine(trimmed); ok {
+				lastListLine = false
 				switch strings.ToUpper(key) {
 				case "#+NAME":
 					pendingBlockName = unescapeMarkdownPropertyValue(value)
@@ -308,29 +359,40 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				continue
 			}
 
-			if bullet, ok := parseMarkdownBulletLine(trimmed); ok {
+			if bullet, ok := parseMarkdownBulletLine(trimmed); ok && !topLevelIndentedCode {
 				resetBlockMetadata()
 				parent := containerFor(indent)
 				bulletStack = append(bulletStack, markdownBulletFrame{indent: indent, bullet: bullet})
+				lastListLine = true
 				if !yield(ParsedItem{Item: bullet, Parent: parent}, nil) {
 					return
 				}
 				continue
 			}
 
-			if tbl, ok, err := tryReadTable(line); err != nil {
-				yield(ParsedItem{}, err)
-				return
-			} else if ok {
-				parent := containerFor(indent)
-				if !yield(ParsedItem{Item: tbl, Parent: parent}, nil) {
+			if !topLevelIndentedCode && !strings.HasPrefix(trimmed, ">") {
+				if tbl, ok, err := tryReadTable(line); err != nil {
+					yield(ParsedItem{}, err)
 					return
+				} else if ok {
+					lastListLine = false
+					parent := containerFor(indent)
+					if !yield(ParsedItem{Item: tbl, Parent: parent}, nil) {
+						return
+					}
+					continue
 				}
-				continue
 			}
 
 			resetBlockMetadata()
-			parent := containerFor(indent)
+			var parent Render
+			if len(bulletStack) > 0 && lastListLine && indent == 0 {
+				parent = bulletStack[len(bulletStack)-1].bullet
+			} else {
+				parent = containerFor(indent)
+			}
+			_, parentIsBullet := parent.(*Bullet)
+			lastListLine = parentIsBullet
 			text := &PlainText{content: trimmed, indent: indent}
 			if !yield(ParsedItem{Item: text, Parent: parent}, nil) {
 				return
@@ -340,12 +402,45 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 }
 
 func markdownIndent(line string) int {
-	return len(line) - len(strings.TrimLeft(line, " "))
+	columns := 0
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ' ':
+			columns++
+		case '\t':
+			columns += 4 - (columns % 4)
+		default:
+			return columns
+		}
+	}
+	return columns
 }
 
 func stripMarkdownIndent(line string, indent int) string {
-	trimmed := strings.TrimPrefix(line, strings.Repeat(" ", indent))
-	return strings.TrimRight(trimmed, "\r\n")
+	trimmed := strings.TrimRight(line, "\r\n")
+	if indent <= 0 {
+		return trimmed
+	}
+	columns := 0
+	i := 0
+	for i < len(trimmed) && columns < indent {
+		switch trimmed[i] {
+		case ' ':
+			columns++
+			i++
+		case '\t':
+			width := 4 - (columns % 4)
+			if columns+width > indent {
+				extra := columns + width - indent
+				return strings.Repeat(" ", extra) + trimmed[i+1:]
+			}
+			columns += width
+			i++
+		default:
+			return trimmed[i:]
+		}
+	}
+	return trimmed[i:]
 }
 
 func parseMarkdownHeading(line string) (level int, title string, ok bool) {
@@ -564,48 +659,99 @@ func mergeSchedule(header *Header, parsed Schedule) {
 	header.schedule = option.Some(parsed)
 }
 
-func parseMarkdownFenceOpen(trimmed string) (marker string, language string, ok bool) {
-	switch {
-	case strings.HasPrefix(trimmed, "```"):
-		marker = "```"
-	case strings.HasPrefix(trimmed, "~~~"):
-		marker = "~~~"
-	default:
-		return "", "", false
-	}
-	return marker, strings.TrimSpace(trimmed[len(marker):]), true
+type markdownFenceMarker struct {
+	character byte
+	length    int
 }
 
-func isMarkdownFenceClose(trimmed, marker string) bool {
-	return strings.HasPrefix(trimmed, marker)
+func parseMarkdownFenceOpen(trimmed string) (markdownFenceMarker, string, bool) {
+	if len(trimmed) < 3 {
+		return markdownFenceMarker{}, "", false
+	}
+	character := trimmed[0]
+	if character != '`' && character != '~' {
+		return markdownFenceMarker{}, "", false
+	}
+	length := 0
+	for length < len(trimmed) && trimmed[length] == character {
+		length++
+	}
+	if length < 3 {
+		return markdownFenceMarker{}, "", false
+	}
+	info := trimmed[length:]
+	// A backtick fence's info string cannot contain another backtick;
+	// otherwise this is inline triple-backtick prose, not a fence.
+	if character == '`' && strings.ContainsRune(info, '`') {
+		return markdownFenceMarker{}, "", false
+	}
+	return markdownFenceMarker{character: character, length: length}, strings.TrimSpace(info), true
+}
+
+func isMarkdownFenceClose(trimmed string, marker markdownFenceMarker) bool {
+	length := 0
+	for length < len(trimmed) && trimmed[length] == marker.character {
+		length++
+	}
+	if length < marker.length {
+		return false
+	}
+	return strings.TrimSpace(trimmed[length:]) == ""
+}
+
+func parseMarkdownListMarker(trimmed string) (bulletPrefix, int, bool) {
+	if trimmed == "" {
+		return "", 0, false
+	}
+	switch trimmed[0] {
+	case '-', '*', '+':
+		prefix := bulletPrefix(trimmed[:1])
+		if len(trimmed) == 1 {
+			return prefix, 1, true
+		}
+		if trimmed[1] != ' ' && trimmed[1] != '\t' {
+			return "", 0, false
+		}
+		return prefix, 2, true
+	}
+
+	if trimmed[0] < '0' || trimmed[0] > '9' {
+		return "", 0, false
+	}
+	digits := 0
+	for digits < len(trimmed) && trimmed[digits] >= '0' && trimmed[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 || digits > 9 || digits >= len(trimmed) {
+		return "", 0, false
+	}
+	delimiter := trimmed[digits]
+	if delimiter != '.' && delimiter != ')' {
+		return "", 0, false
+	}
+	markerEnd := digits + 1
+	if markerEnd == len(trimmed) {
+		return bulletPrefix(trimmed[:markerEnd]), markerEnd, true
+	}
+	if trimmed[markerEnd] != ' ' && trimmed[markerEnd] != '\t' {
+		return "", 0, false
+	}
+	return bulletPrefix(trimmed[:markerEnd]), markerEnd + 1, true
 }
 
 func parseMarkdownBulletLine(trimmed string) (*Bullet, bool) {
-	if len(trimmed) < 2 {
-		return nil, false
-	}
-	var prefix bulletPrefix
-	switch trimmed[0] {
-	case '-':
-		prefix = Dash
-	case '*':
-		prefix = Star
-	default:
-		return nil, false
-	}
-	if trimmed[1] != ' ' {
+	prefix, restStart, ok := parseMarkdownListMarker(trimmed)
+	if !ok {
 		return nil, false
 	}
 
-	rest := strings.TrimSpace(trimmed[2:])
+	rest := strings.TrimSpace(trimmed[restStart:])
 	checkbox := NoCheck
-	if len(rest) > 3 && rest[0] == '[' && rest[2] == ']' && rest[3] == ' ' {
-		checkbox = Unchecked
-		switch rest[1] {
-		case 'x', 'X':
-			checkbox = Checked
+	if len(rest) >= 3 && rest[0] == '[' && rest[2] == ']' && (len(rest) == 3 || rest[3] == ' ' || rest[3] == '\t') {
+		if status, valid := bulletCheckboxStatus(rest[1]); valid {
+			checkbox = status
+			rest = strings.TrimSpace(rest[3:])
 		}
-		rest = strings.TrimSpace(rest[4:])
 	}
 
 	return &Bullet{

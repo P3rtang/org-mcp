@@ -124,13 +124,10 @@ func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 	builder.WriteString(strings.Repeat(" ", b.BulletLevel()*2))
 
 	// Render checkbox status
-	switch b.checkbox {
-	case NoCheck:
+	if b.checkbox == NoCheck {
 		fmt.Fprintf(builder, "%s ", string(b.prefix))
-	case Unchecked:
-		fmt.Fprintf(builder, "%s [ ] ", string(b.prefix))
-	case Checked:
-		fmt.Fprintf(builder, "%s [x] ", string(b.prefix))
+	} else {
+		fmt.Fprintf(builder, "%s %s ", string(b.prefix), bulletCheckboxMarker(b.checkbox))
 	}
 
 	// Render content
