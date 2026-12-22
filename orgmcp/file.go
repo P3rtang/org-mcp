@@ -1,7 +1,6 @@
 package orgmcp
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,24 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"os"
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/p3rtang/org-mcp/embeddings"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
 	"github.com/p3rtang/org-mcp/utils/option"
-	"github.com/p3rtang/org-mcp/utils/reader"
 	"github.com/p3rtang/org-mcp/utils/result"
 	"github.com/p3rtang/org-mcp/utils/slice"
-
-	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
-	"github.com/p3rtang/org-mcp/orgmcp/table"
-	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
 const key = "orgfile"
@@ -75,179 +68,7 @@ func (of *OrgFile) OrgFileToContext(ctx context.Context) context.Context {
 }
 
 func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[*OrgFile] {
-	startTime := time.Now()
-
-	// The OrgFile is built and returned as a single pointer instance:
-	// items' parent chains reference this root, so returning a copy
-	// would let later mutations (SetName, AddChildren) diverge from
-	// the root the items actually point to.
-	org_file := &OrgFile{
-		items: map[Uid]Render{},
-	}
-
-	org_file.items[NewUid(0)] = org_file
-
-	peek_reader := reader.NewPeekReader(bufio.NewReader(r))
-
-	current_line := 1
-
-	var currentParent map[int]Render = map[int]Render{
-		0: org_file,
-	}
-	currentParentIdx := 1
-
-	var currentContent map[int]Render = map[int]Render{}
-	currentContentIndex := 0
-	currentContentIndent := 0
-
-	for val, err := peek_reader.PeekBytes('\n'); true; val, err = peek_reader.PeekBytes('\n') {
-		if err == io.EOF {
-			break
-		}
-
-		if err != nil {
-			return result.Err[*OrgFile](err)
-		}
-
-		if len(strings.TrimSpace(string(val))) == 0 {
-			peek_reader.Discard()
-			continue
-		}
-
-		switch val[0] {
-		case '*':
-			peek_reader.Discard()
-			NewHeaderFromString(string(val), peek_reader).Then(func(h Header) {
-				h.Parent = option.Some(currentParent[h.Level()-1])
-				h.location = current_line
-				currentParent[h.Level()-1].AddChildren(&h)
-				org_file.items[h.Uid()] = &h
-				current_line += 1
-				currentParent[h.Level()] = &h
-				currentParentIdx = h.Level()
-				currentContentIndex = 0
-				currentContentIndent = 0
-			})
-		case ' ', '-', '|':
-			// Indented content lines, plus flush-left bullet/table
-			// lines (indent 0): previously flush-left lines hit the
-			// default branch and were silently discarded (and lost
-			// on the next rewrite).
-			indent := len(val) - len(strings.TrimLeft(string(val), " "))
-			ParseIndentedLine(peek_reader, currentParent[currentParentIdx], option.None[string]()).Then(func(r Render) {
-				if currentContentIndent == 0 {
-				} else if currentContentIndent < indent {
-					currentContentIndent = indent
-					currentContentIndex += 1
-				} else if currentContentIndent > indent {
-					currentContentIndent = indent
-					currentContentIndex -= 1
-				}
-				currentContentIndent = indent
-
-				currentContent[currentContentIndex] = r
-				current_line += 1
-
-				if currentContentIndex >= 1 {
-					currentContent[currentContentIndex-1].AddChildren(r)
-				} else {
-					currentParent[currentParentIdx].AddChildren(r)
-				}
-
-				org_file.items[r.Uid()] = r
-			})
-		default:
-			peek_reader.Discard()
-			continue
-		}
-	}
-
-	org_file.BuildLocationTable()
-
-	peek_reader.Discard()
-
-	elapsed := time.Since(startTime)
-
-	if logger, ok := ctx.Value("logger").(*slog.Logger); ok {
-		logger.Info(fmt.Sprintf("Finished parsing org file with %d items in %d.%dms", len(org_file.items), elapsed.Milliseconds(), elapsed.Microseconds()))
-	}
-
-	ordered := slices.Collect(maps.Values(org_file.items))
-
-	slices.SortFunc(ordered, func(i Render, j Render) int {
-		return org_file.locationMap[i.Uid()] - org_file.locationMap[j.Uid()]
-	})
-
-	return result.Ok(org_file)
-}
-
-func ParseIndentedLine(r *reader.PeekReader, parent Render, name option.Option[string]) option.Option[Render] {
-	// errors have already been handled at this point
-	bytes, _ := r.PeekBytes('\n')
-	trimmed := strings.TrimSpace(string(bytes))
-	// fmt.Fprintf(os.Stderr, "Indented: %s\n", string(bytes))
-
-	// A #+NAME: captured by an enclosing call names the following block,
-	// table or codeblock alike. (Codeblocks apply it at their own return
-	// site below; tables need the same treatment or they fall back to a
-	// random uid.)
-	applyName := func(item Render) {
-		if name.IsSome() {
-			if tbl, ok := item.(*table.Table); ok {
-				tbl.SetName(name.Unwrap())
-			}
-		}
-	}
-
-	if len(trimmed) == 0 {
-		r.Discard()
-		return option.Some(&PlainText{content: "", indent: 0}).Cast[Render]()
-	}
-
-	switch trimmed[0] {
-	case '-':
-		fallthrough
-	case '*':
-		return NewBulletFromReader(r).Cast[Render]()
-	case '|':
-		t, err := table.NewTableFromReader(r)
-		if err == nil {
-			applyName(&t)
-			// fall through to plain text
-			return option.Some(&t).Cast[Render]()
-		}
-	case '#':
-		if len(trimmed) > 1 && trimmed[1] == '+' {
-			if strings.HasPrefix(trimmed[2:], "NAME: ") {
-				r.Discard()
-				name = option.Some(trimmed[8:])
-				return ParseIndentedLine(r, parent, name)
-			}
-
-			if strings.HasPrefix(trimmed[2:], "BEGIN_SRC") {
-				cb, err := codeblock.NewCodeBlockFromReader(r)
-				if err != nil {
-					// TODO: pass context with the ability to log
-					return option.None[Render]()
-				}
-
-				name.Then(func(s string) {
-					cb.SetName(s)
-				})
-
-				return option.Some(&cb).Cast[Render]()
-			}
-
-			t, err := table.NewTableFromReader(r)
-			if err == nil {
-				applyName(&t)
-				// fall through to plain text
-				return option.Some(&t).Cast[Render]()
-			}
-		}
-	}
-
-	return NewPlainTextFromReader(r).Cast[Render]()
+	return OrgFileFromParser(ctx, NewOrgParser(), r)
 }
 
 func (of *OrgFile) Name() string {

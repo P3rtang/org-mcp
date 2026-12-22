@@ -99,40 +99,6 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 	return option.Some(&bullet)
 }
 
-func NewBulletFromString(str string) o.Option[Bullet] {
-	bullet := Bullet{}
-
-	if str[1] != ' ' {
-		return o.None[Bullet]()
-	}
-
-	switch str[0] {
-	case '*':
-		bullet.prefix = Star
-	case '-':
-		bullet.prefix = Dash
-	default:
-		panic("unreachable")
-	}
-
-	if str[2] == '[' && str[4] == ']' {
-		bullet.checkbox = Unchecked
-
-		switch str[3] {
-		case 'X':
-			fallthrough
-		case 'x':
-			bullet.checkbox = Checked
-		}
-
-		bullet.content = strings.TrimSpace(str[5:])
-	} else {
-		bullet.content = strings.TrimSpace(str[2:])
-	}
-
-	return o.Some(bullet)
-}
-
 func NewBullet(parent Render, status BulletStatus) *Bullet {
 	prefix := Dash
 	if status == NoCheck {

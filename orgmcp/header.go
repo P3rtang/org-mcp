@@ -144,17 +144,21 @@ func NewHeader(status HeaderStatus, content string) Header {
 	return header
 }
 
-// TODO: remove str from arguments and parse from reader only (prob make a new constructor)
-func NewHeaderFromString(str string, reader *reader.PeekReader) option.Option[Header] {
-	// fmt.Fprintf(os.Stderr, "Parsing header %s\n", str)
-	if !strings.HasPrefix(str, "*") {
-		return option.None[Header]()
+// NewHeaderFromReader parses one Org header line and its optional trailing
+// schedule/properties drawer directly from the shared reader. No pre-read raw
+// string is threaded in by the caller.
+func NewHeaderFromReader(r *reader.PeekReader) option.Option[*Header] {
+	line, err := r.ReadBytes('\n')
+	if err != nil {
+		return option.None[*Header]()
 	}
 
-	// Trim the line to remove any trailing newline characters
-	str = strings.TrimSpace(str)
+	str := strings.TrimSpace(string(line))
+	if !strings.HasPrefix(str, "*") {
+		return option.None[*Header]()
+	}
 
-	header := Header{
+	header := &Header{
 		childrenUids: map[Uid]bool{},
 	}
 
@@ -191,17 +195,13 @@ func NewHeaderFromString(str string, reader *reader.PeekReader) option.Option[He
 
 	header.Content = strings.TrimSpace(header.Content)
 
-	if reader == nil {
-		return option.Some(header)
-	}
-
-	header.schedule = NewScheduleFromReader(reader).Map(func(s Schedule) Schedule {
-		s.parent = &header
+	header.schedule = NewScheduleFromReader(r).Map(func(s Schedule) Schedule {
+		s.parent = header
 		return s
 	})
 
-	header.properties = NewPropertiesFromReader(reader)
-	header.properties.parent = &header
+	header.properties = NewPropertiesFromReader(r)
+	header.properties.parent = header
 
 	return option.Some(header)
 }
@@ -228,7 +228,12 @@ func (h *Header) AddChildren(render ...Render) error {
 
 func (h *Header) SetParent(render Render) error {
 	h.Parent = option.Some(render)
-	h.level = render.Level() + 1
+	// Keep an explicitly parsed/assigned level (Org stars, Markdown heading
+	// depth, SetLevel, ...) and only derive one for newly created headers
+	// that do not have a level yet.
+	if h.level == 0 {
+		h.level = render.Level() + 1
+	}
 	h.location = len(render.Children())
 
 	return nil
