@@ -19,7 +19,11 @@ type SearchMemoryInput struct {
 	Status   string           `json:"status,omitempty" jsonschema:"description=Only return items with this status (e.g. TODO, DONE)."`
 	Contains string           `json:"contains,omitempty" jsonschema:"description=Only return items whose preview or content contains this text (case-insensitive substring)."`
 	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Maximum number of results to return. Defaults to 10."`
-	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. Defaults to [FILE | UID | PREVIEW | TAGS | STATUS | PATH]. FILE is always present so rows stay unambiguous across files."`
+	Scope    string           `json:"scope,omitempty" jsonschema:"description=How to limit which registered files are searched: all (every file in the index, the default), path (only the files given by path/paths), or project (only files registered under one project label — see project)."`
+	Path     string           `json:"path,omitempty" jsonschema:"description=Scope=path only: an org file or directory (searched recursively for *.org files) to restrict the search to."`
+	Paths    []string         `json:"paths,omitempty" jsonschema:"description=Scope=path only: org files and/or directories to restrict the search to. Takes precedence over path."`
+	Project  string           `json:"project,omitempty" jsonschema:"description=Scope=project only: the project label to restrict to (basename of the working directory of the server that registered the file, e.g. org-mcp). Defaults to this server's own project label."`
+	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. Defaults to [FILE | PROJECT | UID | PREVIEW | TAGS | STATUS | PATH]. FILE and PROJECT are always present so rows stay unambiguous across files."`
 }
 
 var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
@@ -62,12 +66,22 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 			topN = 10
 		}
 
+		// Scope: how to limit which registered files participate
+		// (see memory_search_scope.go for the dispatch).
+		scopePaths, scopeProjects, scopeWarnings, err := resolveScope(input)
+		if err != nil {
+			return nil, err
+		}
+		warnings = append(warnings, scopeWarnings...)
+
 		result, err := ix.Search(sqlite.Query{
 			Tags:     input.Tags,
 			Status:   input.Status,
 			Contains: input.Contains,
 			Query:    input.Query,
 			TopN:     topN,
+			Paths:    scopePaths,
+			Projects: scopeProjects,
 		})
 		if err != nil {
 			return nil, err
@@ -97,7 +111,7 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 			if !ok || item == nil {
 				continue
 			}
-			row := orgmcp.Row{Item: item, Score: option.None[float64]()}
+			row := orgmcp.Row{Item: item, Score: option.None[float64](), Project: hit.Project}
 			if hit.HasScore {
 				row.Score = option.Some(hit.Score)
 			}
@@ -107,11 +121,13 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		cols := input.Columns
 		if len(cols) == 0 {
 			cols = []*orgmcp.Column{
-				&orgmcp.ColFileValue, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue,
+				&orgmcp.ColFileValue, &orgmcp.ColProjectValue, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue,
 				&orgmcp.ColTagsValue, &orgmcp.ColStatusValue, &orgmcp.ColPathValue,
 			}
 		}
 		cols = ensureColumn(cols, &orgmcp.ColFileValue, true)
+		// PROJECT always present, directly after FILE.
+		cols = insertColumnAfter(cols, orgmcp.ColFile, &orgmcp.ColProjectValue)
 		if input.Query != "" {
 			cols = ensureColumn(cols, &orgmcp.ColScoreValue, false)
 		}

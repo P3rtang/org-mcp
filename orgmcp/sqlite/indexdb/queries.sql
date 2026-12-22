@@ -1,8 +1,9 @@
 -- name: UpsertFile :exec
-INSERT INTO files (path, name, mtime, size, missing, indexed_at)
+INSERT INTO files (path, name, project, mtime, size, missing, indexed_at)
 VALUES (
 	sqlc.arg(path),
 	sqlc.arg(name),
+	sqlc.arg(project),
 	sqlc.arg(mtime),
 	sqlc.arg(size),
 	0,
@@ -10,6 +11,7 @@ VALUES (
 )
 ON CONFLICT(path) DO UPDATE SET
 	name = excluded.name,
+	project = excluded.project,
 	mtime = excluded.mtime,
 	size = excluded.size,
 	missing = 0,
@@ -90,3 +92,37 @@ DELETE FROM files;
 
 -- name: SelectVectorsByModel :many
 SELECT file_path, uid, vector FROM embeddings WHERE model = sqlc.arg(model);
+
+-- Candidate selection for Search. One static query with plain
+-- positional parameters: has_* flags gate optional branches (an
+-- empty/absent filter is flag 0), variable-length lists travel as
+-- JSON arrays expanded by json_each, contains is a case-insensitive
+-- substring test via instr(lower()) avoiding LIKE escaping entirely,
+-- and tag filtering is all-tags-match via a distinct count over the
+-- item's tags restricted to the requested set.
+-- name: SearchCandidates :many
+SELECT items.file_path, items.uid, files.project
+FROM items
+JOIN files ON files.path = items.file_path
+WHERE files.missing = 0
+  AND (sqlc.arg('has_status') = 0 OR items.status = sqlc.arg('status'))
+  AND (
+    sqlc.arg('has_contains') = 0
+    OR instr(lower(items.preview), lower(sqlc.arg('contains_raw_a'))) > 0
+    OR instr(lower(items.content), lower(sqlc.arg('contains_raw_b'))) > 0
+  )
+  AND (
+    SELECT COUNT(DISTINCT tag) FROM item_tags
+    WHERE item_tags.file_path = items.file_path
+      AND item_tags.uid = items.uid
+      AND item_tags.tag IN (SELECT value FROM json_each(sqlc.arg('tags_json')))
+  ) = CAST(sqlc.arg('tag_count') AS INTEGER)
+  AND (
+    sqlc.arg('has_paths') = 0
+    OR files.path IN (SELECT value FROM json_each(sqlc.arg('paths_json')))
+  )
+  AND (
+    sqlc.arg('has_projects') = 0
+    OR files.project IN (SELECT value FROM json_each(sqlc.arg('projects_json')))
+  )
+ORDER BY items.file_path, items.location;

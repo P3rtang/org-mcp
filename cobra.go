@@ -28,6 +28,8 @@ func init() {
 
 	pruneIndexCmd.Flags().Bool("all", false, "Clear the entire index (every registered file), not just files missing from disk")
 	rootCmd.AddCommand(&pruneIndexCmd)
+
+	rootCmd.AddCommand(&migrateIndexCmd)
 }
 
 var rootCmd = cobra.Command{
@@ -198,6 +200,68 @@ Switching models requires regenerating embeddings: vectors from different models
 			ix.Close()
 		}
 		logger.Info(fmt.Sprintf("Embeddings for %d items in %s (%d generated, %d reused)", stats.Total, file, stats.Generated, stats.Reused))
+	},
+}
+
+var migrateIndexCmd = cobra.Command{
+	Use:   "migrate-index [up|down]",
+	Short: "Apply or roll back SQLite index migrations",
+	Long: `
+Opens the central SQLite index and applies any pending schema
+migrations (numbered up/down .sql pairs in
+orgmcp/sqlite/indexdb/migrations/, tracked in the schema_migrations
+table), then reports how many are applied. With the "down" argument,
+rolls back the most recently applied migration instead. Opening the
+index through the server applies pending migrations automatically too;
+this command is for running them explicitly — e.g. after upgrading the
+binary — without starting the server. Up is the default.
+`,
+	Run: func(cmd *cobra.Command, args []string) {
+		ctx := cmd.Context()
+		logger := ctx.Value("logger").(*slog.Logger)
+
+		ix, err := sqlite.OpenIndex()
+		if err != nil {
+			logger.Error(fmt.Sprintf("Failed to open index: %v", err))
+			os.Exit(1)
+		}
+		if ix == nil {
+			logger.Error("Index is disabled (ORG_MCP_INDEX_DB=off); nothing to migrate")
+			os.Exit(1)
+		}
+		defer ix.Close()
+
+		direction := "up"
+		if len(args) > 0 {
+			direction = args[0]
+		}
+		var newly int
+		switch direction {
+		case "up":
+			newly, err = ix.Migrate()
+			if err != nil {
+				logger.Error(fmt.Sprintf("Failed to migrate index: %v", err))
+				os.Exit(1)
+			}
+		case "down":
+			rolledBack, rbErr := ix.MigrateDown()
+			if rbErr != nil {
+				logger.Error(fmt.Sprintf("Failed to roll back migration: %v", rbErr))
+				os.Exit(1)
+			}
+			fmt.Printf("Rolled back migration %s\n", rolledBack)
+		default:
+			logger.Error(fmt.Sprintf("Invalid direction %q; expected up or down", direction))
+			os.Exit(1)
+		}
+		applied, total, err := ix.MigrationStatus()
+		if err != nil {
+			logger.Error(fmt.Sprintf("Failed to read migration status: %v", err))
+			os.Exit(1)
+		}
+		msg := fmt.Sprintf("Index migrations: %d applied (%d newly) of %d at %s", applied, newly, total, sqlite.IndexPath())
+		logger.Info(msg)
+		fmt.Println(msg)
 	},
 }
 

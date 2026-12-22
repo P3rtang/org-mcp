@@ -1,6 +1,9 @@
 CREATE TABLE IF NOT EXISTS files (
 	path TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
+	-- Basename of the working directory of the server process that
+	-- (re)indexed this file (e.g. "org-mcp"); the PROJECT column.
+	project TEXT NOT NULL DEFAULT '',
 	mtime INTEGER NOT NULL,
 	size INTEGER NOT NULL,
 	missing INTEGER NOT NULL DEFAULT 0,
