@@ -8,12 +8,19 @@ import (
 type TagList []string
 
 func TagListFromString(str string) option.Option[TagList] {
-	if !(strings.HasPrefix(str, ":") && strings.HasSuffix(str, ":")) {
+	if len(str) < 3 || !strings.HasPrefix(str, ":") || !strings.HasSuffix(str, ":") {
 		return option.None[TagList]()
 	}
 
-	var list TagList = strings.Split(str, ":")
-	return option.Some(list[1 : len(list)-1])
+	raw := strings.Split(str[1:len(str)-1], ":")
+	list := make(TagList, 0, len(raw))
+	for _, tag := range raw {
+		if tag == "" || strings.ContainsAny(tag, " \t\r\n,") {
+			return option.None[TagList]()
+		}
+		list = append(list, tag)
+	}
+	return option.Some(list)
 }
 
 func (tl TagList) Render(builder *strings.Builder) {

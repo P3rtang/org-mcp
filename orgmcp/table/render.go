@@ -55,12 +55,29 @@ func (t *Table) markdownRows() [][]string {
 	return rows
 }
 
+func escapeMarkdownTableMetadata(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `;`, `\;`)
+	value = strings.ReplaceAll(value, `-->`, `--\>`)
+	return value
+}
+
 func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
 	rows := t.markdownRows()
 	if len(rows) == 0 {
 		return
 	}
 	indent := strings.Repeat(" ", t.IndentLevel())
+	metadata := []string{}
+	if name := t.uid.String(); name != "" {
+		metadata = append(metadata, "#+NAME: "+escapeMarkdownTableMetadata(name))
+	}
+	if t.types != "" {
+		metadata = append(metadata, "#+TYPE: "+escapeMarkdownTableMetadata(t.types))
+	}
+	if len(metadata) > 0 {
+		fmt.Fprintf(builder, "%s<!-- %s -->\n", indent, strings.Join(metadata, "; "))
+	}
 	for i, cells := range rows {
 		builder.WriteString(indent)
 		builder.WriteRune('|')

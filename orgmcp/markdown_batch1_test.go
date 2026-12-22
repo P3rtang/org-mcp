@@ -75,7 +75,7 @@ func TestMarkdownTableWriteBack(t *testing.T) {
 	if !strings.Contains(rendered, `| a \| b | c |`) {
 		t.Errorf("escaped pipe cell not rendered correctly:\n%s", rendered)
 	}
-	if !strings.Contains(rendered, "| 1 | 2 |\n\n  | E | F |") {
+	if !strings.Contains(rendered, "| 1 | 2 |\n\n") {
 		t.Errorf("adjacent tables missing separator blank line:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, "|  |  |") {

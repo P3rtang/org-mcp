@@ -177,14 +177,22 @@ func NewHeaderFromReader(r *reader.PeekReader) option.Option[*Header] {
 	}
 
 	for end {
+		handled := false
 		if slice.Any(SPECIAL_TOKENS, func(char string) bool { return strings.HasPrefix(part, char) }) {
 			switch part[0] {
 			case '[':
-				header.Progress = ProgressFromString(part)
+				if parsed, ok := ProgressFromString(part).Split(); ok {
+					header.Progress = option.Some(parsed)
+					handled = true
+				}
 			case ':':
-				header.Tags = TagListFromString(part)
+				if parsed, ok := TagListFromString(part).Split(); ok {
+					header.Tags = option.Some(parsed)
+					handled = true
+				}
 			}
-		} else {
+		}
+		if !handled {
 			header.Content += part
 			header.Content += " "
 		}

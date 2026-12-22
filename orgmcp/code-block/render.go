@@ -26,9 +26,19 @@ func (c *CodeBlock) Render(builder *strings.Builder, depth int) {
 	fmt.Fprintf(builder, "%s#+END_SRC\n", indent)
 }
 
+func escapeMarkdownBlockMetadata(value string) string {
+	value = strings.ReplaceAll(value, `\`, `\\`)
+	value = strings.ReplaceAll(value, `;`, `\;`)
+	value = strings.ReplaceAll(value, `-->`, `--\>`)
+	return value
+}
+
 func (c *CodeBlock) RenderMarkdown(builder *strings.Builder, depth int) {
 	indent := strings.Repeat(" ", c.IndentLevel())
 
+	c.name.Then(func(s string) {
+		fmt.Fprintf(builder, "%s<!-- #+NAME: %s -->\n", indent, escapeMarkdownBlockMetadata(s))
+	})
 	fmt.Fprintf(builder, "%s```%s\n", indent, c.lang.UnwrapOrDefault())
 	if content := strings.TrimRight(c.content, "\n"); content != "" {
 		for _, line := range strings.Split(content, "\n") {

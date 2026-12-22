@@ -236,7 +236,7 @@ func unescapeMarkdownPropertyValue(value string) string {
 	return builder.String()
 }
 
-func splitEscapedSemicolons(value string) []string {
+func splitMarkdownMetadataEntries(value string) []string {
 	parts := []string{}
 	start := 0
 	for i := 0; i < len(value); i++ {
@@ -244,7 +244,7 @@ func splitEscapedSemicolons(value string) []string {
 			i++
 			continue
 		}
-		if value[i] == ';' {
+		if value[i] == ';' || value[i] == '\n' || value[i] == '\r' {
 			parts = append(parts, strings.TrimSpace(value[start:i]))
 			start = i + 1
 		}
