@@ -49,8 +49,8 @@ func TestManageTableRowRangeSemantics(t *testing.T) {
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.AddTableRow{Method: "add", Uid: NewUid("55555555.table_manage_test"), Row: -1, Cells: []string{"X", "Y", "Z"}})},
 			},
-			expectedResp:  []string{"X,Y,Z"},
-			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30\nX,Y,Z",
+			expectedResp:  []string{fmt.Sprintf(ROW_NEGATIVE, -1)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
 		},
 		{
 			name: "AddRowToEmptyTableAtRowZero",
@@ -73,8 +73,8 @@ func TestManageTableRowRangeSemantics(t *testing.T) {
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.UpdateTableRow{Method: "update", Uid: NewUid("55555555.table_manage_test"), Row: -1, Cells: []string{"X", "Y", "Z"}})},
 			},
-			expectedResp:  []string{"X,Y,Z"},
-			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nX,Y,Z",
+			expectedResp:  []string{fmt.Sprintf(ROW_NEGATIVE, -1)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
 		},
 		{
 			name: "RemoveRowPastEndErrors",
@@ -89,7 +89,8 @@ func TestManageTableRowRangeSemantics(t *testing.T) {
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.RemoveTableRow{Method: "remove", Uid: NewUid("55555555.table_manage_test"), Row: -2})},
 			},
-			expectedTable: "Name,Status,Value\nAlice,TODO,10\nCarol,TODO,30",
+			expectedResp:  []string{fmt.Sprintf(ROW_NEGATIVE, -2)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
 		},
 	}
 

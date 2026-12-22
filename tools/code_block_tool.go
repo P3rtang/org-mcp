@@ -116,6 +116,9 @@ func (a AddCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 
 	var parent Render
 	parent, res.err = of.GetUid(a.Parent).OkOr(fmt.Errorf(ITEM_NOT_FOUND, a.Parent)).Split()
+	if res.err != nil {
+		return
+	}
 
 	var name option.Option[string]
 	if strings.TrimSpace(a.Name) == "" {
@@ -133,7 +136,13 @@ func (a AddCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 
 	code_block := codeblock.NewCodeBlock(a.Content, name, lang)
 
-	parent.AddChildren(&code_block)
+	// Propagate: ignoring this reported a phantom success when the
+	// parent cannot hold codeblocks (table/plain text) or the name
+	// collided with an existing sibling.
+	res.err = parent.AddChildren(&code_block)
+	if res.err != nil {
+		return
+	}
 
 	res.affected = append(res.affected, parent, &code_block)
 
@@ -238,7 +247,9 @@ var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 			res := item.GetValue().Apply(ctx)
 
 			if res.err != nil {
-				resp = append(resp, res.err)
+				// Append the message, not the error value: a raw error
+				// marshals to {} over JSON (unexported fields only).
+				resp = append(resp, res.err.Error())
 				continue
 			}
 
