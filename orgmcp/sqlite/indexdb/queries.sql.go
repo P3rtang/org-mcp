@@ -11,6 +11,17 @@ import (
 	"github.com/p3rtang/org-mcp/utils/option"
 )
 
+const countFiles = `-- name: CountFiles :one
+SELECT COUNT(*) FROM files
+`
+
+func (q *Queries) CountFiles(ctx context.Context) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFiles)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteAllEmbeddings = `-- name: DeleteAllEmbeddings :exec
 DELETE FROM embeddings
 `
