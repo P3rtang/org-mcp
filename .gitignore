@@ -4,6 +4,7 @@
 
 # Generated embeddings
 **/*embeddings.json
+**/*embeddings.hashes.json
 
 # Logging files
 **/*.log
