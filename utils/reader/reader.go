@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"strings"
 )
 
 type PeekReader struct {
@@ -14,6 +15,13 @@ type PeekReader struct {
 
 func NewPeekReader(r *bufio.Reader) *PeekReader {
 	return &PeekReader{reader: r}
+}
+
+// NewFromString creates a PeekReader over an in-memory string. It is the
+// standard convenience constructor for callers that already have source text
+// (CLI tests, parser helpers, embedding snippets, ...).
+func NewFromString(input string) *PeekReader {
+	return NewPeekReader(bufio.NewReader(strings.NewReader(input)))
 }
 
 /*

@@ -1,7 +1,6 @@
 package reader
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -9,10 +8,50 @@ import (
 	"testing"
 )
 
-// newTestReader wraps a string in a bufio.Reader and a PeekReader.
-// Returns the PeekReader so tests can drive it directly.
+// newTestReader wraps a string in a PeekReader so tests can drive it directly.
 func newTestReader(input string) *PeekReader {
-	return NewPeekReader(bufio.NewReader(strings.NewReader(input)))
+	return NewFromString(input)
+}
+
+func TestNewFromString(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{name: "single line", input: "hello\n"},
+		{name: "multiple lines", input: "one\ntwo\nthree\n"},
+		{name: "no trailing newline", input: "partial"},
+		{name: "empty", input: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewFromString(tc.input)
+			if got := string(r.peekBuffer); got != "" {
+				t.Fatalf("new reader peekBuffer = %q, want empty", got)
+			}
+			if tc.input == "" {
+				return
+			}
+			if tc.input[len(tc.input)-1] == '\n' {
+				got, err := r.PeekBytes('\n')
+				if err != nil {
+					t.Fatalf("PeekBytes: %v", err)
+				}
+				firstLine := tc.input[:strings.IndexByte(tc.input, '\n')+1]
+				if string(got) != firstLine {
+					t.Errorf("PeekBytes = %q, want %q", got, firstLine)
+				}
+			} else {
+				got, err := r.ReadBytes('\n')
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("ReadBytes error = %v, want io.EOF", err)
+				}
+				if string(got) != tc.input {
+					t.Errorf("ReadBytes = %q, want %q", got, tc.input)
+				}
+			}
+		})
+	}
 }
 
 // bytesEqual compares two byte slices for exact equality.

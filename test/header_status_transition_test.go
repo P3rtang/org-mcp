@@ -6,6 +6,7 @@ import (
 
 	. "github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/reader"
 )
 
 // TestHeaderCheckProgressWithStatus tests CheckProgress with headers that have status but no children
@@ -46,7 +47,7 @@ func TestHeaderCheckProgressWithStatus(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewHeaderFromString(tc.orgContent, nil).Unwrap()
+			h := NewHeaderFromReader(reader.NewFromString(tc.orgContent + "\n")).Unwrap()
 			progress := h.CheckProgress()
 
 			if progress.IsNone() {
@@ -85,7 +86,7 @@ func TestHeaderCheckProgressWithNoStatus(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewHeaderFromString(tc.orgContent, nil).Unwrap()
+			h := NewHeaderFromReader(reader.NewFromString(tc.orgContent + "\n")).Unwrap()
 			progress := h.CheckProgress()
 
 			if progress.IsSome() {
@@ -115,7 +116,7 @@ func TestHeaderCheckProgressDoneStatus(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewHeaderFromString(tc.orgContent, nil).Unwrap()
+			h := NewHeaderFromReader(reader.NewFromString(tc.orgContent + "\n")).Unwrap()
 			originalStatus := h.Status()
 			h.CheckProgress()
 
@@ -134,7 +135,7 @@ func TestHeaderCheckProgressDoneStatus(t *testing.T) {
 func TestHeaderCheckProgressBasic(t *testing.T) {
 	os.Stderr, _ = os.OpenFile("/dev/null", os.O_WRONLY, 0644)
 
-	h := NewHeaderFromString("* TODO Test", nil).Unwrap()
+	h := NewHeaderFromReader(reader.NewFromString("* TODO Test" + "\n")).Unwrap()
 
 	// Initial state: TODO
 	if h.Status() != RenderStatus(Todo) {
@@ -181,7 +182,7 @@ func TestHeaderCheckProgressReturnValues(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			h := NewHeaderFromString(tc.orgContent, nil).Unwrap()
+			h := NewHeaderFromReader(reader.NewFromString(tc.orgContent + "\n")).Unwrap()
 			progress := h.CheckProgress()
 
 			if progress.IsNone() {
