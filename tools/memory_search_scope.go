@@ -15,18 +15,18 @@ import (
 // labels to restrict the index query to (both empty = whole index),
 // plus non-fatal warnings.
 type searchScope interface {
-	resolve(input SearchMemoryInput) (paths []string, projects []string, warnings []string, err error)
+	resolve(input SearchMemoryInput, workspace string) (paths []string, projects []string, warnings []string, err error)
 }
 
 type allScope struct{}
 
-func (allScope) resolve(SearchMemoryInput) ([]string, []string, []string, error) {
+func (allScope) resolve(SearchMemoryInput, string) ([]string, []string, []string, error) {
 	return nil, nil, nil, nil
 }
 
 type pathScope struct{}
 
-func (pathScope) resolve(input SearchMemoryInput) ([]string, []string, []string, error) {
+func (pathScope) resolve(input SearchMemoryInput, workspace string) ([]string, []string, []string, error) {
 	entries := input.Paths
 	if len(entries) == 0 && input.Path != "" {
 		entries = []string{input.Path}
@@ -34,13 +34,21 @@ func (pathScope) resolve(input SearchMemoryInput) ([]string, []string, []string,
 	if len(entries) == 0 {
 		return nil, nil, nil, fmt.Errorf("scope=path requires path or paths to restrict the search to")
 	}
-	resolved, skipped := resolveOrgFiles(entries)
+	resolvedEntries := make([]string, len(entries))
+	for i, entry := range entries {
+		if entry == "" || workspace == "" || filepath.IsAbs(entry) {
+			resolvedEntries[i] = entry
+			continue
+		}
+		resolvedEntries[i] = filepath.Join(workspace, entry)
+	}
+	resolved, skipped := resolveOrgFiles(resolvedEntries)
 	var warnings []string
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("Warning: skipped %s", s))
 	}
 	if len(resolved) == 0 {
-		return nil, nil, warnings, fmt.Errorf("no org files found for scope=path (skipped: %s)", strings.Join(skipped, "; "))
+		return nil, nil, warnings, fmt.Errorf("no org or markdown files found for scope=path (skipped: %s)", strings.Join(skipped, "; "))
 	}
 	paths := make([]string, 0, len(resolved))
 	for _, f := range resolved {
@@ -55,7 +63,7 @@ func (pathScope) resolve(input SearchMemoryInput) ([]string, []string, []string,
 
 type projectScope struct{}
 
-func (projectScope) resolve(input SearchMemoryInput) ([]string, []string, []string, error) {
+func (projectScope) resolve(input SearchMemoryInput, _ string) ([]string, []string, []string, error) {
 	project := input.Project
 	if project == "" {
 		project = sqlite.ProjectName()
@@ -75,7 +83,7 @@ var searchScopes = map[string]searchScope{
 // resolveScope picks the scope by name (inferring from the inputs
 // when omitted: paths given -> path, project given -> project,
 // otherwise all) and dispatches to its implementation.
-func resolveScope(input SearchMemoryInput) (paths []string, projects []string, warnings []string, err error) {
+func resolveScope(input SearchMemoryInput, workspace string) (paths []string, projects []string, warnings []string, err error) {
 	kind := strings.ToLower(strings.TrimSpace(input.Scope))
 	if kind == "" {
 		switch {
@@ -91,5 +99,5 @@ func resolveScope(input SearchMemoryInput) (paths []string, projects []string, w
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("invalid scope %q; expected all, path or project", input.Scope)
 	}
-	return scope.resolve(input)
+	return scope.resolve(input, workspace)
 }

@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/p3rtang/org-mcp/embeddings"
 	"github.com/p3rtang/org-mcp/mcp"
@@ -16,12 +15,9 @@ type RegenerateEmbeddingsInput struct {
 
 var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 	Name:        "regenerate_embeddings",
-	Description: "Regenerate an org file's embeddings (Ollama via ORG_MCP_EMBED_MODEL / ORG_MCP_OLLAMA_URL) into the sibling <name>_embeddings.json vector_search reads, mirrored into the central index search_memory reads; CLI equivalent: org-mcp embed. Run after edits so searches see new/changed items; takes effect immediately. Unchanged items reuse vectors (only new/changed embedded); first generation or a model switch embeds everything. WARNING: that full pass can exceed harness tool-call timeouts on large files — prefer the CLI for large first generations; a timed-out call may still finish server-side, so check the embeddings file timestamp before retrying.",
+	Description: "Regenerate an org or markdown file's embeddings (Ollama via ORG_MCP_EMBED_MODEL / ORG_MCP_OLLAMA_URL) into the sibling <source>_embeddings.json vector_search reads (e.g. tasks.org_embeddings.json / tasks.md_embeddings.json; legacy tasks_embeddings.json is still read for Org), mirrored into the central index search_memory reads; CLI equivalent: org-mcp embed. Run after edits so searches see new/changed items; takes effect immediately. Unchanged items reuse vectors (only new/changed embedded); first generation or a model switch embeds everything. WARNING: that full pass can exceed harness tool-call timeouts on large files — prefer the CLI for large first generations; a timed-out call may still finish server-side, so check the embeddings file timestamp before retrying.",
 	Callback: func(ctx context.Context, input RegenerateEmbeddingsInput, options mcp.FuncOptions) (resp []any, err error) {
-		filePath := options.DefaultPath
-		if input.Path != "" {
-			filePath = input.Path
-		}
+		filePath := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, filePath)
 		if err != nil {
@@ -49,13 +45,8 @@ var RegenerateEmbeddings = mcp.GenericTool[RegenerateEmbeddingsInput]{
 			ix.Close()
 		}
 
-		embeddingsFile := strings.TrimSuffix(orgFile.Name(), ".org") + "_embeddings.json"
-		if orgFile.Name() == "" {
-			embeddingsFile = "embeddings.json"
-		}
-
 		resp = []any{map[string]any{
-			"embeddings_file": embeddingsFile,
+			"embeddings_file": orgFile.EmbeddingsFileName(),
 			"items":           stats.Total,
 			"generated":       stats.Generated,
 			"reused":          stats.Reused,

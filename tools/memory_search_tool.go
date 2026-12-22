@@ -20,7 +20,7 @@ type SearchMemoryInput struct {
 	Contains string           `json:"contains,omitempty" jsonschema:"description=Case-insensitive substring in preview/content."`
 	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 10)."`
 	Scope    string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
-	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org)."`
+	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace."`
 	Paths    []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
 	Project  string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
 	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE; PROJECT; UID; PREVIEW; TAGS; STATUS; PATH]. FILE and PROJECT always present."`
@@ -63,7 +63,7 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 
 		// Scope: how to limit which registered files participate
 		// (see memory_search_scope.go for the dispatch).
-		scopePaths, scopeProjects, scopeWarnings, err := resolveScope(input)
+		scopePaths, scopeProjects, scopeWarnings, err := resolveScope(input, options.Workspace)
 		if err != nil {
 			return nil, err
 		}
@@ -106,6 +106,7 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 					warnings = append(warnings, fmt.Sprintf("Warning: could not load %s for results: %v", hit.File, err))
 					continue
 				}
+				of.SetProject(hit.Project)
 				loaded[hit.File] = of
 			}
 			if of == nil {
@@ -115,7 +116,7 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 			if !ok || item == nil {
 				continue
 			}
-			row := orgmcp.Row{Item: item, Score: option.None[float64](), Project: hit.Project}
+			row := orgmcp.Row{Item: item, Score: option.None[float64]()}
 			if hit.HasScore {
 				row.Score = option.Some(hit.Score)
 			}

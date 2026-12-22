@@ -15,12 +15,7 @@ var StatusTool = mcp.GenericTool[StatusInputSchema]{
 	Description: "Overview of an org file: header counts+uids per status (TODO/NEXT/PROG/REVW/DONE/DELG) and tag counts. Tags are inherited, so children count toward ancestor tags.",
 
 	Callback: func(ctx context.Context, input StatusInputSchema, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		if err != nil {

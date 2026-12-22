@@ -10,6 +10,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -47,6 +48,7 @@ func (s SearchScore) Score() float64 {
 type OrgFile struct {
 	name     string
 	fileType FileType
+	project  string
 	children []Render
 
 	items       map[Uid]Render
@@ -88,6 +90,14 @@ func (of *OrgFile) SetFileType(fileType FileType) {
 	of.fileType = fileType
 }
 
+func (of *OrgFile) Project() string {
+	return of.project
+}
+
+func (of *OrgFile) SetProject(project string) {
+	of.project = project
+}
+
 // EmbeddingStats reports what a GenerateEmbeddings run did: how many items
 // there are in total, how many reused their previously computed vector, and
 // how many were freshly embedded.
@@ -113,20 +123,25 @@ func hashContent(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ItemContentHash hashes an item's rendered content. Persistence
-// layers outside this package (e.g. the SQLite index) use it to
-// detect content changes without rendering items themselves.
+// ItemContentHash hashes an item's own content rendered in the source
+// format of its owning file (found through the parent chain). Persistence
+// layers outside this package (e.g. the SQLite index) use it to detect
+// content changes without rendering items themselves.
 func ItemContentHash(r Render) string {
-	builder := strings.Builder{}
-	r.Render(&builder, 0)
-	return hashContent(builder.String())
+	return hashContent(RenderedContent(r))
 }
 
-// RenderedContent renders an item exactly as embedding generation
-// and hashing see it.
+// RenderedContent renders an item's own content in its owning file's
+// source format: Org syntax for Org files and Markdown syntax for
+// Markdown files. Persistence and printing paths use this so Markdown
+// items are never stored or printed as Org syntax.
 func RenderedContent(r Render) string {
 	builder := strings.Builder{}
-	r.Render(&builder, 0)
+	if r.FileType() == MarkdownFileType {
+		r.RenderMarkdown(&builder, 0)
+	} else {
+		r.Render(&builder, 0)
+	}
 	return builder.String()
 }
 
@@ -162,14 +177,8 @@ func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
 func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 	stats := EmbeddingStats{}
 
-	var fileName, hashesFileName string
-	if of.name == "" {
-		fileName = "embeddings.json"
-		hashesFileName = "embeddings.hashes.json"
-	} else {
-		fileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
-		hashesFileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.hashes.json"
-	}
+	fileName := EmbeddingsFileNameFor(of.name)
+	hashesFileName := EmbeddingsHashesFileNameFor(of.name)
 
 	currentHashes := make(map[string]string)
 	contents := make(map[string]string)
@@ -180,24 +189,37 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 			// pollutes results with an empty row ranked by noise.
 			continue
 		}
-		builder := strings.Builder{}
-		r.Render(&builder, 0)
-		content := builder.String()
+		content := RenderedContent(r)
 		contents[uid] = content
 		currentHashes[uid] = hashContent(content)
 	}
 	stats.Total = len(contents)
 
 	// Load the previous generation, if any, and trust it only when the
-	// sidecar matches the current model/endpoint.
+	// sidecar matches the current model/endpoint. Org files written by
+	// older versions stored <base>_embeddings.json without the .org
+	// extension; read that legacy pair as a cache, then migrate by writing
+	// the new extension-qualified filenames.
+	cacheHashesFile, cacheVectorsFile := hashesFileName, fileName
+	if _, err := os.Stat(cacheHashesFile); err != nil {
+		if legacyHashes := legacyEmbeddingsHashesFileNameFor(of.name); legacyHashes != "" {
+			if legacyVectors := legacyEmbeddingsFileNameFor(of.name); legacyVectors != "" {
+				if _, hashErr := os.Stat(legacyHashes); hashErr == nil {
+					if _, vecErr := os.Stat(legacyVectors); vecErr == nil {
+						cacheHashesFile, cacheVectorsFile = legacyHashes, legacyVectors
+					}
+				}
+			}
+		}
+	}
 	cachedVectors := make(map[string]embeddings.Embedding)
 	cachedHashes := make(map[string]string)
-	if raw, err := os.ReadFile(hashesFileName); err == nil {
+	if raw, err := os.ReadFile(cacheHashesFile); err == nil {
 		var sidecar embeddingHashes
 		if json.Unmarshal(raw, &sidecar) == nil &&
 			sidecar.Model == embeddings.Model() &&
 			sidecar.OllamaURL == embeddings.BaseURL() {
-			if rawVectors, err := os.ReadFile(fileName); err == nil {
+			if rawVectors, err := os.ReadFile(cacheVectorsFile); err == nil {
 				if json.Unmarshal(rawVectors, &cachedVectors) == nil {
 					cachedHashes = sidecar.Hashes
 				}
@@ -265,20 +287,101 @@ func writeJSONFile(fileName string, value any) error {
 	return nil
 }
 
-// EmbeddingsFileName is the sibling embeddings file VectorSearch reads.
-func (of *OrgFile) EmbeddingsFileName() string {
-	if of.name == "" {
+// EmbeddingsFileNameFor returns the extension-qualified embeddings
+// filename for a source file: tasks.org -> tasks.org_embeddings.json and
+// tasks.md -> tasks.md_embeddings.json, so sibling .org and .md files never
+// overwrite each other's embeddings.
+func EmbeddingsFileNameFor(source string) string {
+	if source == "" {
 		return "embeddings.json"
 	}
-	return strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
+	return source + "_embeddings.json"
 }
 
-// LoadEmbeddings reads this file's sibling embeddings JSON.
+// EmbeddingsHashesFileNameFor returns the matching hashes sidecar filename.
+func EmbeddingsHashesFileNameFor(source string) string {
+	if source == "" {
+		return "embeddings.hashes.json"
+	}
+	return source + "_embeddings.hashes.json"
+}
+
+func legacyEmbeddingsFileNameFor(source string) string {
+	if source == "" {
+		return ""
+	}
+	ext := filepath.Ext(source)
+	if !strings.EqualFold(ext, ".org") {
+		return ""
+	}
+	return strings.TrimSuffix(source, ext) + "_embeddings.json"
+}
+
+func legacyEmbeddingsHashesFileNameFor(source string) string {
+	if source == "" {
+		return ""
+	}
+	ext := filepath.Ext(source)
+	if !strings.EqualFold(ext, ".org") {
+		return ""
+	}
+	return strings.TrimSuffix(source, ext) + "_embeddings.hashes.json"
+}
+
+// ExistingEmbeddingsFileName prefers the new extension-qualified file and
+// falls back to the legacy extensionless Org filename (<base>_embeddings.json)
+// when the new one has not been generated yet.
+func ExistingEmbeddingsFileName(source string) string {
+	primary := EmbeddingsFileNameFor(source)
+	if source == "" {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if legacy := legacyEmbeddingsFileNameFor(source); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
+// ExistingEmbeddingsHashesFileName prefers the new extension-qualified
+// hashes sidecar and falls back to the legacy Org filename.
+func ExistingEmbeddingsHashesFileName(source string) string {
+	primary := EmbeddingsHashesFileNameFor(source)
+	if source == "" {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if legacy := legacyEmbeddingsHashesFileNameFor(source); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
+// EmbeddingsFileName is the sibling embeddings file VectorSearch reads.
+func (of *OrgFile) EmbeddingsFileName() string {
+	return EmbeddingsFileNameFor(of.name)
+}
+
+// EmbeddingsHashesFileName is the sibling hashes sidecar filename.
+func (of *OrgFile) EmbeddingsHashesFileName() string {
+	return EmbeddingsHashesFileNameFor(of.name)
+}
+
+// LoadEmbeddings reads this file's sibling embeddings JSON, accepting the
+// legacy extensionless Org filename when present.
 func (of *OrgFile) LoadEmbeddings() (map[string]embeddings.Embedding, error) {
-	fileName := of.EmbeddingsFileName()
+	fileName := ExistingEmbeddingsFileName(of.name)
 	embedFile, err := os.Open(fileName)
 	if err != nil {
-		return nil, fmt.Errorf("embeddings file %s not found; call regenerate_embeddings (or run `org-mcp embed`) to create it: %w", fileName, err)
+		return nil, fmt.Errorf("embeddings file %s not found; call regenerate_embeddings (or run `org-mcp embed`) to create it: %w", EmbeddingsFileNameFor(of.name), err)
 	}
 	defer embedFile.Close()
 

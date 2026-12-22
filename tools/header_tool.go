@@ -266,12 +266,7 @@ var HeaderTool = mcp.GenericTool[HeaderInput]{
 	Name:        "manage_header",
 	Description: "Add, remove or update headers (method: add under parent — '0' = file root, requires content; remove by uid; update content/status/tags). Use columns/show_affected to control the response. IMPORTANT: add's content must NOT include the status prefix — pass status separately (content 'TODO X' + status TODO yields 'TODO TODO X'). Headers get a persisted :ID: uid on first appearance; address them by that uid (pass uids as strings).",
 	Callback: func(ctx context.Context, input HeaderInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		if err != nil {

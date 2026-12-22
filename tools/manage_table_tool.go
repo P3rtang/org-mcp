@@ -428,12 +428,7 @@ var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 	Name:        "manage_table",
 	Description: "Add/update/remove table rows (add/update/remove), columns (add_col/update_col/remove_col), or create a table (create). uid is the TABLE uid except for create, which takes the HEADER uid plus name (#+NAME: line; table uid = parent_uid.name; duplicate name under that header errors) and cells (new header row). Row 0 is the first content row below the header; negative rows error. add/add_col out-of-range appends (actual index reported); update/remove/update_col out-of-range errors. Ops run sequentially in one call, one result chunk each — check per-op errors, don't assume all succeeded.",
 	Callback: func(ctx context.Context, input ManageTableInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		ctx = orgFile.OrgFileToContext(ctx)

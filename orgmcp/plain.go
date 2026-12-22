@@ -130,6 +130,20 @@ func (p *PlainText) ParentUid() Uid {
 	return p.parent.Unwrap().Uid()
 }
 
+func (p *PlainText) FileType() FileType {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.FileType()
+	}
+	return OrgFileType
+}
+
+func (p *PlainText) Project() string {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.Project()
+	}
+	return ""
+}
+
 func (p *PlainText) Status() RenderStatus {
 	return ""
 }

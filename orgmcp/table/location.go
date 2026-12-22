@@ -64,3 +64,17 @@ func (t *Table) File() string {
 	}
 	return t.parent.File()
 }
+
+func (t *Table) FileType() SourceFormat {
+	if t.parent == nil {
+		return OrgSourceFormat
+	}
+	return t.parent.FileType()
+}
+
+func (t *Table) Project() string {
+	if t.parent == nil {
+		return ""
+	}
+	return t.parent.Project()
+}

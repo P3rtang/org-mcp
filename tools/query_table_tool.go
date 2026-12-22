@@ -153,12 +153,7 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 	Name:        "query_table",
 	Description: "Query a table by uid, as CSV rows (one per element). method simple (column/range selection) for most reads; method sql (SQLite dialect; the table is available as a SQL table) when calculations are needed. A file's #+TYPE: line appears as a leading hint row unless hide_types; columns limits returned columns.",
 	Callback: func(ctx context.Context, input QueryTableInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		if err != nil {

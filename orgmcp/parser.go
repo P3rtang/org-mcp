@@ -41,14 +41,6 @@ type Parser interface {
 	Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error]
 }
 
-// FileType identifies the source format an OrgFile was parsed from.
-type FileType int
-
-const (
-	OrgFileType FileType = iota
-	MarkdownFileType
-)
-
 // FileTyper is optionally implemented by parser front-ends so the parsed
 // OrgFile carries its source format and can pick the matching renderer.
 type FileTyper interface {
