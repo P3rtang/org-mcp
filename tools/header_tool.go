@@ -198,7 +198,7 @@ func (h HeaderInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 
 var HeaderTool = mcp.GenericTool[HeaderInput]{
 	Name: "manage_header",
-		Description: "Add; remove or update headers in an Org file.\n" +
+	Description: "Add; remove or update headers in an Org file.\n" +
 		"The method parameter defines the action to take: 'add'; 'remove'; 'update'.\n" +
 		"For any method you can use a depth parameter to specify how many levels of children to return.\n" +
 		"- 'add': Adds a new header under the given parent (pass this in the parent field of the function; use '0' for the file root). Requires 'content' parameter.\n" +
@@ -234,11 +234,11 @@ var HeaderTool = mcp.GenericTool[HeaderInput]{
 
 			switch mt.Value.Tag() {
 			case "add":
-				res = mt.Value.Add.Apply(ctx, &orgFile)
+				res = mt.Value.Add.Apply(ctx, orgFile)
 			case "update":
-				res = mt.Value.Update.Apply(ctx, &orgFile)
+				res = mt.Value.Update.Apply(ctx, orgFile)
 			case "remove":
-				res = mt.Value.Remove.Apply(ctx, &orgFile)
+				res = mt.Value.Remove.Apply(ctx, orgFile)
 			}
 
 			if res.err != nil {
@@ -263,7 +263,7 @@ var HeaderTool = mcp.GenericTool[HeaderInput]{
 				input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
 			}
 
-			resp = append(resp, orgmcp.PrintCsv(ordered, input.Columns))
+			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
 			resp = append(resp, map[string]any{
 				"affected_count": affectedCount,
 			})

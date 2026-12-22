@@ -21,7 +21,7 @@ type ParseCodeBlockTest struct {
 	wantLanguage string
 }
 
-func loadParseOrgFile(t *testing.T) orgmcp.OrgFile {
+func loadParseOrgFile(t *testing.T) *orgmcp.OrgFile {
 	t.Helper()
 
 	of, err := mcp.LoadOrgFile(context.TODO(), CODE_BLOCK_PARSE_TEST_PATH)
@@ -141,7 +141,7 @@ func TestParseCodeBlock(t *testing.T) {
 			}
 
 			if tt.wantLanguage != "" {
-				cb := fetchCodeBlock(t, &of, tt.uid)
+				cb := fetchCodeBlock(t, of, tt.uid)
 				if cb == nil {
 					t.Errorf("expected %q to be a CodeBlock, got %T", tt.uid, render)
 					return

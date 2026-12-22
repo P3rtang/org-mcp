@@ -11,10 +11,16 @@ func (c *CodeBlock) Uid() Uid {
 	return NewUid(c.parent.Uid().String() + "." + c.name.UnwrapOr(fmt.Sprintf("c%d", c.index)))
 }
 
-func (c *CodeBlock) ParentUid() Uid       { return c.parent.Uid() }
-func (c *CodeBlock) Level() int           { return c.parent.Level() + 1 }
-func (c *CodeBlock) IndentLevel() int     { return c.parent.ChildIndentLevel() }
-func (c *CodeBlock) Path() string         { return c.parent.Path() + "/" + c.Uid().String() }
+func (c *CodeBlock) ParentUid() Uid   { return c.parent.Uid() }
+func (c *CodeBlock) Level() int       { return c.parent.Level() + 1 }
+func (c *CodeBlock) IndentLevel() int { return c.parent.ChildIndentLevel() }
+func (c *CodeBlock) Path() string     { return c.parent.Path() + "/" + c.Uid().String() }
+func (c *CodeBlock) File() string {
+	if c.parent == nil {
+		return ""
+	}
+	return c.parent.File()
+}
 func (c *CodeBlock) Status() RenderStatus { return "" }
 func (c *CodeBlock) TagList() TagList     { return c.parent.TagList() }
 

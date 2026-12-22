@@ -157,3 +157,11 @@ func (p *PlainText) Path() string {
 
 	return p.Uid().String()
 }
+
+func (p *PlainText) File() string {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.File()
+	}
+
+	return ""
+}

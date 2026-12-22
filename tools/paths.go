@@ -1,0 +1,143 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp"
+)
+
+// searchEntries picks the raw entries a search tool should look at:
+// the explicit paths list wins over the single path, which wins over
+// the configured default file.
+func searchEntries(paths []string, path, def string) []string {
+	if len(paths) > 0 {
+		return paths
+	}
+	if path != "" {
+		return []string{path}
+	}
+	return []string{def}
+}
+
+// resolveOrgFiles expands search entries into concrete org files.
+// An entry may be a file (any extension, searched as given) or a
+// directory, which is walked recursively for *.org files; hidden
+// directories and node_modules are skipped. Results keep the path
+// as given (walked paths join onto the given directory entry) so
+// FILE values read exactly as the caller specified them, while
+// deduplication keys on the absolute path. Order is first-seen
+// (directories walk in lexical order). Entries that cannot be used
+// are reported in skipped as "entry: reason" so callers can warn
+// per entry instead of failing the whole multi-file search.
+func resolveOrgFiles(entries []string) (files []string, skipped []string) {
+	seen := map[string]bool{}
+	add := func(display string) {
+		abs, err := filepath.Abs(display)
+		if err != nil {
+			abs = display
+		}
+		if !seen[abs] {
+			seen[abs] = true
+			files = append(files, display)
+		}
+	}
+
+	for _, entry := range entries {
+		info, err := os.Stat(entry)
+		if err != nil {
+			skipped = append(skipped, fmt.Sprintf("%s: %v", entry, err))
+			continue
+		}
+
+		if !info.IsDir() {
+			add(entry)
+			continue
+		}
+
+		walkErr := filepath.WalkDir(entry, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				if p == entry {
+					return err
+				}
+				return fs.SkipDir
+			}
+			if d.IsDir() {
+				name := d.Name()
+				if p != entry && (strings.HasPrefix(name, ".") || name == "node_modules") {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if strings.EqualFold(filepath.Ext(p), ".org") {
+				add(p)
+			}
+			return nil
+		})
+		if walkErr != nil {
+			skipped = append(skipped, fmt.Sprintf("%s: %v", entry, walkErr))
+		}
+	}
+
+	return files, skipped
+}
+
+// eachOrgFile resolves entries to org files, loads each one, and calls
+// fn with it — the common delegation point that makes callers agnostic
+// to whether the input was a single path, a paths list, or directories.
+// Failure policy lives here only: with a sole resolved file (and no
+// skipped entries) load and fn errors are hard errors; in multi-file
+// searches a failing file is skipped with a named warning, and if every
+// file fails the joined warnings come back as an error. It returns the
+// resolved files (for column decisions and per-file follow-ups) and the
+// warnings collected along the way.
+func eachOrgFile(ctx context.Context, entries []string, fn func(of *orgmcp.OrgFile, file string) error) (files []string, warnings []string, err error) {
+	files, skipped := resolveOrgFiles(entries)
+	for _, skippedEntry := range skipped {
+		warnings = append(warnings, fmt.Sprintf("Warning: skipped %s", skippedEntry))
+	}
+	if len(files) == 0 {
+		return files, warnings, fmt.Errorf("no org files found (skipped: %s)", strings.Join(skipped, "; "))
+	}
+
+	single := len(files) == 1 && len(skipped) == 0
+	failures := 0
+	for _, file := range files {
+		of, loadErr := mcp.LoadOrgFile(ctx, file)
+		if loadErr == nil {
+			loadErr = fn(of, file)
+		}
+		if loadErr != nil {
+			if single {
+				return files, warnings, loadErr
+			}
+			warnings = append(warnings, fmt.Sprintf("Warning: skipped %s: %v", file, loadErr))
+			failures++
+		}
+	}
+	if failures == len(files) {
+		return files, warnings, fmt.Errorf("no org files could be processed: %s", strings.Join(warnings, "; "))
+	}
+
+	return files, warnings, nil
+}
+
+// ensureColumn returns cols with col present: prepended or appended,
+// or unchanged (a clone) when already there.
+func ensureColumn(cols []*orgmcp.Column, col *orgmcp.Column, prepend bool) []*orgmcp.Column {
+	for _, c := range cols {
+		if *c == *col {
+			return slices.Clone(cols)
+		}
+	}
+	if prepend {
+		return append([]*orgmcp.Column{col}, slices.Clone(cols)...)
+	}
+	return append(slices.Clone(cols), col)
+}

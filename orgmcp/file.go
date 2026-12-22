@@ -31,68 +31,24 @@ import (
 
 const key = "orgfile"
 
-// SearchScore is a search result: a Render item plus its relevance score.
-// It implements Printable (the subset of Render that printing reads) by
-// delegating to the wrapped item, so scored results can go through the
-// ordinary printing path (see the SCORE column in print.go, which reads
-// Score()).
+// SearchScore is a scored search hit: the real item (concrete type intact,
+// e.g. *Header) plus its relevance score. The score is an annotation about
+// the hit, not a property of the item, so it travels next to the item
+// (see Row in print.go) rather than wrapping it — printing a wrapper would
+// make type-based columns (TYPE, SCHEDULED, LANGUAGE) see the wrapper
+// instead of the item.
 type SearchScore struct {
 	item  Render
 	score float64
 }
 
-var _ Printable = SearchScore{}
+// Item returns the scored item itself, with its concrete type unchanged.
+func (s SearchScore) Item() Render {
+	return s.item
+}
 
 func (s SearchScore) Score() float64 {
 	return s.score
-}
-
-func (s SearchScore) Uid() Uid {
-	return s.item.Uid()
-}
-
-func (s SearchScore) ParentUid() Uid {
-	return s.item.ParentUid()
-}
-
-func (s SearchScore) Level() int {
-	return s.item.Level()
-}
-
-func (s SearchScore) IndentLevel() int {
-	return s.item.IndentLevel()
-}
-
-func (s SearchScore) Location(table map[Uid]int) int {
-	return s.item.Location(table)
-}
-
-func (s SearchScore) Path() string {
-	return s.item.Path()
-}
-
-func (s SearchScore) Status() RenderStatus {
-	return s.item.Status()
-}
-
-func (s SearchScore) CheckProgress() option.Option[Progress] {
-	return s.item.CheckProgress()
-}
-
-func (s SearchScore) TagList() TagList {
-	return s.item.TagList()
-}
-
-func (s SearchScore) Render(builder *strings.Builder, depth int) {
-	s.item.Render(builder, depth)
-}
-
-func (s SearchScore) Preview(length int) string {
-	return s.item.Preview(length)
-}
-
-func (s SearchScore) Children() []Render {
-	return s.item.Children()
 }
 
 type OrgFile struct {
@@ -118,21 +74,25 @@ func (of *OrgFile) OrgFileToContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, key, of)
 }
 
-func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[OrgFile] {
+func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[*OrgFile] {
 	startTime := time.Now()
 
-	org_file := OrgFile{
+	// The OrgFile is built and returned as a single pointer instance:
+	// items' parent chains reference this root, so returning a copy
+	// would let later mutations (SetName, AddChildren) diverge from
+	// the root the items actually point to.
+	org_file := &OrgFile{
 		items: map[Uid]Render{},
 	}
 
-	org_file.items[NewUid(0)] = &org_file
+	org_file.items[NewUid(0)] = org_file
 
 	peek_reader := reader.NewPeekReader(bufio.NewReader(r))
 
 	current_line := 1
 
 	var currentParent map[int]Render = map[int]Render{
-		0: &org_file,
+		0: org_file,
 	}
 	currentParentIdx := 1
 
@@ -146,7 +106,7 @@ func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[OrgFile] 
 		}
 
 		if err != nil {
-			return result.Err[OrgFile](err)
+			return result.Err[*OrgFile](err)
 		}
 
 		if len(strings.TrimSpace(string(val))) == 0 {
@@ -420,47 +380,75 @@ func writeJSONFile(fileName string, value any) error {
 	return nil
 }
 
-// VectorSearch returns the top_n best-matching items for query, highest
-// score first, as SearchScore Printables.
-func (of *OrgFile) VectorSearch(query string, top_n int) (h []Printable, err error) {
-	loadedEmbeddings := make(map[string]embeddings.Embedding)
-
-	var fileName string
+// EmbeddingsFileName is the sibling embeddings file VectorSearch reads.
+func (of *OrgFile) EmbeddingsFileName() string {
 	if of.name == "" {
-		fileName = "embeddings.json"
-	} else {
-		fileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
+		return "embeddings.json"
 	}
+	return strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
+}
 
+// LoadEmbeddings reads this file's sibling embeddings JSON.
+func (of *OrgFile) LoadEmbeddings() (map[string]embeddings.Embedding, error) {
+	fileName := of.EmbeddingsFileName()
 	embedFile, err := os.Open(fileName)
 	if err != nil {
 		return nil, fmt.Errorf("embeddings file %s not found; call regenerate_embeddings (or run `org-mcp embed`) to create it: %w", fileName, err)
 	}
-
 	defer embedFile.Close()
 
+	loadedEmbeddings := make(map[string]embeddings.Embedding)
 	decoder := json.NewDecoder(embedFile)
-	if err = decoder.Decode(&loadedEmbeddings); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to decode embeddings: %v\n", err)
-		return
+	if err := decoder.Decode(&loadedEmbeddings); err != nil {
+		return nil, fmt.Errorf("failed to decode embeddings file %s: %w", fileName, err)
+	}
+
+	return loadedEmbeddings, nil
+}
+
+// ScoreEmbeddings scores every embedding whose uid still exists in this
+// file against queryEmbed. Embeddings left over from deleted items and
+// vectors from a different model (dimension mismatch) are skipped rather
+// than scored against a nil or truncated item.
+func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[string]embeddings.Embedding) []SearchScore {
+	scores := []SearchScore{}
+	for uid, embed := range loaded {
+		item, ok := of.items[NewUid(uid)]
+		if !ok || item == nil || len(embed) != len(queryEmbed) {
+			continue
+		}
+		scores = append(scores, SearchScore{
+			item:  item,
+			score: embeddings.Similarity(queryEmbed, embed),
+		})
+	}
+
+	return scores
+}
+
+// SortSearchScores orders hits by relevance, highest score first.
+func SortSearchScores(scores []SearchScore) {
+	sort.SliceStable(scores, func(i, j int) bool {
+		return scores[i].score > scores[j].score
+	})
+}
+
+// VectorSearch returns the top_n best-matching items for query, highest
+// score first. The embeddings file is loaded before the query is embedded,
+// so a missing embeddings file errors without an embedding request.
+func (of *OrgFile) VectorSearch(query string, top_n int) ([]SearchScore, error) {
+	loadedEmbeddings, err := of.LoadEmbeddings()
+	if err != nil {
+		return nil, err
 	}
 
 	query_embed, err := embeddings.Generate([]string{query})
 	if err != nil {
-		return
+		return nil, err
 	}
 
-	scores := []SearchScore{}
-	for uid, embed := range loadedEmbeddings {
-		scores = append(scores, SearchScore{
-			item:  of.items[NewUid(uid)],
-			score: embeddings.Similarity(query_embed[0][:], embed[:]),
-		})
-	}
-
-	sort.Slice(scores, func(i, j int) bool {
-		return scores[i].score > scores[j].score
-	})
+	scores := of.ScoreEmbeddings(query_embed[0], loadedEmbeddings)
+	SortSearchScores(scores)
 
 	if top_n > len(scores) {
 		top_n = len(scores)
@@ -469,11 +457,7 @@ func (of *OrgFile) VectorSearch(query string, top_n int) (h []Printable, err err
 		top_n = 0
 	}
 
-	h = slice.Map(scores[:top_n], func(s SearchScore) Printable {
-		return s
-	})
-
-	return
+	return scores[:top_n], nil
 }
 
 func (of *OrgFile) Render(builder *strings.Builder, depth int) {
@@ -705,4 +689,10 @@ func (of *OrgFile) Preview(_ int) string {
 
 func (of *OrgFile) Path() string {
 	return ""
+}
+
+// File is the OrgFile root's own load path; every other item's File()
+// walks its parent chain up to here.
+func (of *OrgFile) File() string {
+	return of.name
 }

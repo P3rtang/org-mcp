@@ -18,7 +18,7 @@ const (
 
 // GetDiffOnly renders the OrgFile and returns a diff against the current disk content
 // without modifying the file on disk.
-func GetDiffOnly(of orgmcp.OrgFile, filePath string) (res string, err error) {
+func GetDiffOnly(of *orgmcp.OrgFile, filePath string) (res string, err error) {
 	oldContent, err := os.ReadFile(filePath)
 	if err != nil && !os.IsNotExist(err) {
 		return
