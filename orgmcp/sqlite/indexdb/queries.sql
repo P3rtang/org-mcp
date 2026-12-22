@@ -67,5 +67,23 @@ SELECT path, mtime, size, missing FROM files;
 -- name: MarkFileMissing :exec
 UPDATE files SET missing = 1 WHERE path = sqlc.arg(path);
 
+-- name: DeleteEmbeddingsByFile :exec
+DELETE FROM embeddings WHERE file_path = sqlc.arg(file_path);
+
+-- name: DeleteFile :exec
+DELETE FROM files WHERE path = sqlc.arg(path);
+
+-- name: DeleteAllTags :exec
+DELETE FROM item_tags;
+
+-- name: DeleteAllItems :exec
+DELETE FROM items;
+
+-- name: DeleteAllEmbeddings :exec
+DELETE FROM embeddings;
+
+-- name: DeleteAllFiles :exec
+DELETE FROM files;
+
 -- name: SelectVectorsByModel :many
 SELECT file_path, uid, vector FROM embeddings WHERE model = sqlc.arg(model);

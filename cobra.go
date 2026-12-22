@@ -25,6 +25,9 @@ func init() {
 
 	embedCommand.Flags().StringP("input", "i", ".tasks.org", "Input Org file")
 	rootCmd.AddCommand(&embedCommand)
+
+	pruneIndexCmd.Flags().Bool("all", false, "Clear the entire index (every registered file), not just files missing from disk")
+	rootCmd.AddCommand(&pruneIndexCmd)
 }
 
 var rootCmd = cobra.Command{
@@ -194,5 +197,58 @@ Switching models requires regenerating embeddings: vectors from different models
 			logger.Error(fmt.Sprintf("Failed to write updated org file to disk: %v", err))
 			os.Exit(1)
 		}
+	},
+}
+
+var pruneIndexCmd = cobra.Command{
+	Use:   "prune-index",
+	Short: "Prune the central org index",
+	Long: `
+Removes registered files that no longer exist on disk from the central
+SQLite index (along with their items, tags and embeddings). Files that
+reappeared since being marked missing are reindexed instead. Run this to
+forget dead entries — e.g. temp files registered by older test runs —
+that search_memory would otherwise keep excluding (and warning about).
+
+With --all, clears the entire index instead: every registered file is
+removed and search_memory starts from an empty registry, repopulating as
+files are loaded again. The org files themselves are never touched, and
+no embeddings are lost from their sibling *_embeddings.json files —
+regenerate_embeddings or the embed CLI re-mirrors them on demand.
+`,
+	Run: func(cmd *cobra.Command, args []string) {
+		ctx := cmd.Context()
+		logger := ctx.Value("logger").(*slog.Logger)
+
+		ix, err := sqlite.OpenIndex()
+		if err != nil {
+			logger.Error(fmt.Sprintf("Failed to open index: %v", err))
+			os.Exit(1)
+		}
+		if ix == nil {
+			logger.Error("Index is disabled (ORG_MCP_INDEX_DB=off); nothing to prune")
+			os.Exit(1)
+		}
+		defer ix.Close()
+
+		all, _ := cmd.Flags().GetBool("all")
+		if all {
+			n, err := ix.Clear()
+			if err != nil {
+				logger.Error(fmt.Sprintf("Failed to clear index: %v", err))
+				os.Exit(1)
+			}
+			logger.Info(fmt.Sprintf("Cleared index %s (%d registered file(s) removed)", sqlite.IndexPath(), n))
+			fmt.Printf("Cleared index %s (%d registered file(s) removed)\n", sqlite.IndexPath(), n)
+			return
+		}
+
+		n, err := ix.PruneMissing()
+		if err != nil {
+			logger.Error(fmt.Sprintf("Failed to prune index: %v", err))
+			os.Exit(1)
+		}
+		logger.Info(fmt.Sprintf("Pruned %d missing file(s) from index %s", n, sqlite.IndexPath()))
+		fmt.Printf("Pruned %d missing file(s) from index %s\n", n, sqlite.IndexPath())
 	},
 }

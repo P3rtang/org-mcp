@@ -26,6 +26,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite/indexdb"
 	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/result"
 )
 
 // itemCategory maps a concrete item type to its index category. The
@@ -333,6 +334,106 @@ func (ix *Index) Refresh() ([]string, error) {
 	}
 
 	return warnings, nil
+}
+
+// PruneMissing deletes every registered file that no longer exists on
+// disk (its items, tags and embeddings go with it) and returns how many
+// files were removed. Files that reappeared since being marked missing
+// are reindexed. This is the manual counterpart to Refresh's soft
+// missing=1 marking: Refresh only excludes, PruneMissing forgets.
+func (ix *Index) PruneMissing() (int, error) {
+	if ix == nil {
+		return 0, fmt.Errorf("index is disabled")
+	}
+	ctx := context.Background()
+
+	registered, err := ix.q.SelectFiles(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	var stale []string
+	for _, r := range registered {
+		if _, statErr := os.Stat(r.Path); statErr != nil {
+			stale = append(stale, r.Path)
+			continue
+		}
+		if r.Missing.IsSomeAnd(func(v int64) bool { return v != 0 }) {
+			of, parseErr := parseOrgFile(r.Path)
+			if parseErr != nil {
+				return 0, fmt.Errorf("could not reindex revived file %s: %w", r.Path, parseErr)
+			}
+			if err := ix.IndexFile(of); err != nil {
+				return 0, fmt.Errorf("could not reindex revived file %s: %w", r.Path, err)
+			}
+		}
+	}
+	if len(stale) == 0 {
+		return 0, nil
+	}
+
+	tx, err := ix.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	q := ix.q.WithTx(tx)
+	for _, path := range stale {
+		// FK order: tags reference items; items and embeddings
+		// reference files. No ON DELETE CASCADE in the schema.
+		// The sqlc deletes return only an error, so each is wrapped
+		// with result.From (keeping the path as the Ok value) and
+		// chained with Try: the first failure short-circuits the
+		// rest of the chain for this file.
+		_, err := result.Ok(path).
+			Try(func(p string) result.Result[string] { return result.From(p, q.DeleteTagsByFile(ctx, p)) }).
+			Try(func(p string) result.Result[string] { return result.From(p, q.DeleteItemsByFile(ctx, p)) }).
+			Try(func(p string) result.Result[string] { return result.From(p, q.DeleteEmbeddingsByFile(ctx, p)) }).
+			Try(func(p string) result.Result[string] { return result.From(p, q.DeleteFile(ctx, p)) }).
+			Split()
+		if err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(stale), nil
+}
+
+// Clear empties the whole index (all files, items, tags and embeddings;
+// the schema itself stays) and returns how many files were registered.
+func (ix *Index) Clear() (int, error) {
+	if ix == nil {
+		return 0, fmt.Errorf("index is disabled")
+	}
+	ctx := context.Background()
+
+	registered, err := ix.q.SelectFiles(ctx)
+	if err != nil {
+		return 0, err
+	}
+
+	tx, err := ix.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	q := ix.q.WithTx(tx)
+	for _, del := range []func() error{
+		func() error { return q.DeleteAllTags(ctx) },
+		func() error { return q.DeleteAllItems(ctx) },
+		func() error { return q.DeleteAllEmbeddings(ctx) },
+		func() error { return q.DeleteAllFiles(ctx) },
+	} {
+		if err := del(); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return len(registered), nil
 }
 
 func parseOrgFile(path string) (*orgmcp.OrgFile, error) {
