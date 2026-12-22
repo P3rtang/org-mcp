@@ -30,7 +30,11 @@ func (c *CodeBlock) RenderMarkdown(builder *strings.Builder, depth int) {
 	indent := strings.Repeat(" ", c.IndentLevel())
 
 	fmt.Fprintf(builder, "%s```%s\n", indent, c.lang.UnwrapOrDefault())
-	fmt.Fprintf(builder, "%s%s", indent, c.content)
+	if content := strings.TrimRight(c.content, "\n"); content != "" {
+		for _, line := range strings.Split(content, "\n") {
+			fmt.Fprintf(builder, "%s%s\n", indent, line)
+		}
+	}
 	fmt.Fprintf(builder, "%s```\n", indent)
 }
 
