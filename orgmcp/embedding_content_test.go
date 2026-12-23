@@ -9,17 +9,22 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
-// embeddingContentSubject is the interface under test: the
-// depth1-method content for items with children (own content +
-// direct children's own content); grandchildren are excluded.
+// embeddingContentSubject is the interface under test: embedding
+// content for items, including ancestor header breadcrumbs and (for
+// depth1 items) direct children only; grandchildren are excluded.
 type embeddingContentSubject interface {
-	embeddingContent(item Render) string
+	depth1Content(item Render) string
+	itemContent(item Render) string
 }
 
 type embeddingContentRunner struct{}
 
-func (embeddingContentRunner) embeddingContent(item Render) string {
+func (embeddingContentRunner) depth1Content(item Render) string {
 	return orgmcp.Depth1Content(item)
+}
+
+func (embeddingContentRunner) itemContent(item Render) string {
+	return orgmcp.ItemEmbeddingContent(item)
 }
 
 type embeddingContentCase struct {
@@ -27,6 +32,7 @@ type embeddingContentCase struct {
 	input    string
 	markdown bool
 	uid      string
+	item     bool
 	contains []string
 	notIn    []string
 }
@@ -53,7 +59,11 @@ func (c embeddingContentCase) run(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	item := findItemByUID(t, of, c.uid)
-	rendered := embeddingContentSubject(embeddingContentRunner{}).embeddingContent(item)
+	subject := embeddingContentSubject(embeddingContentRunner{})
+	rendered := subject.depth1Content(item)
+	if c.item {
+		rendered = subject.itemContent(item)
+	}
 	for _, want := range c.contains {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("embedding content lost %q\nrendered:\n%s", want, rendered)
@@ -67,6 +77,8 @@ func (c embeddingContentCase) run(t *testing.T) {
 }
 
 const embeddingOrgFixture = "* TODO Head\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - direct bullet words\n    - nested sub-bullet words\n  - second direct bullet\n"
+
+const embeddingNestedFixture = "* Root\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n** Headers\n   :PROPERTIES:\n   :ID: 22222222\n   :END:\n*** Parsing\n    :PROPERTIES:\n    :ID: 33333333\n    :END:\n    - parse child words\n"
 
 func TestEmbeddingContentDepth1(t *testing.T) {
 	cases := []embeddingContentCase{
@@ -104,6 +116,19 @@ func TestEmbeddingContentDepth1(t *testing.T) {
 			markdown: true,
 			uid:      "22222222.b0",
 			contains: []string{"direct bullet words", "nested sub-bullet words"},
+		},
+		{
+			caseName: "nested header depth1 includes ancestor header path",
+			input:    embeddingNestedFixture,
+			uid:      "33333333",
+			contains: []string{"Path: Root / Headers", "Parsing", "parse child words"},
+		},
+		{
+			caseName: "leaf item includes full ancestor header path",
+			input:    embeddingNestedFixture,
+			uid:      "33333333.b0",
+			item:     true,
+			contains: []string{"Path: Root / Headers / Parsing", "parse child words"},
 		},
 	}
 	for _, tc := range cases {

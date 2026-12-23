@@ -122,6 +122,14 @@ func (b *BlankLine) ParentUid() Uid {
 	return b.parent.Unwrap().Uid()
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (b *BlankLine) ParentRender() Render {
+	if parent, ok := b.parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
 func (b *BlankLine) FileType() FileType {
 	if parent, ok := b.parent.Split(); ok {
 		return parent.FileType()
