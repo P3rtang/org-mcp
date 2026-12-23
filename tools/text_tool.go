@@ -215,7 +215,7 @@ func (t *TextInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 
 var TextTool = mcp.GenericTool[TextInputSchema]{
 	Name:        "manage_text",
-	Description: "Add, update or remove plain-text content (unstructured text directly under a header or bullet; prefer bullets for structured content). add takes a parent (header or bullet uid) and content (newlines split into multiple text elements); update/remove address an element by uid. Text uid = parent_uid + '.t' + index among ALL of the parent's children — positional like bullet uids, so it shifts when siblings are inserted/removed: re-query after structural changes. show_diff returns the file diff of the change.",
+	Description: "Add, update or remove plain-text content (unstructured text directly under a header or bullet; prefer bullets for structured content). add takes a parent (header or bullet uid) and content (newlines split into multiple text elements); update/remove address an element by uid. Text uid = parent_uid + '.t' + index among ALL of the parent's children — positional like bullet uids, so it shifts when siblings are inserted/removed: re-query after structural changes. show_diff returns the file diff of the change." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
 	Callback: func(ctx context.Context, input TextInputSchema, options mcp.FuncOptions) (resp []any, err error) {
 		path := options.ResolvePath(input.Path)
 

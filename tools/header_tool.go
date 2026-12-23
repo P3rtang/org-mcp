@@ -272,7 +272,7 @@ func (h HeaderInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 
 var HeaderTool = mcp.GenericTool[HeaderInput]{
 	Name:        "manage_header",
-	Description: "Add, remove or update headers (method: add under parent — '0' = file root, requires content; remove by uid; update content/status/tags). Use columns/show_affected to control the response. IMPORTANT: add's content must NOT include the status prefix — pass status separately (content 'TODO X' + status TODO yields 'TODO TODO X'). Headers get a persisted :ID: uid on first appearance; address them by that uid (pass uids as strings).",
+	Description: "Add, remove or update headers (method: add under parent — '0' = file root, requires content; remove by uid; update content/status/tags). Use columns/show_affected to control the response." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded. IMPORTANT: add's content must NOT include the status prefix — pass status separately (content 'TODO X' + status TODO yields 'TODO TODO X'). Headers get a persisted :ID: uid on first appearance; address them by that uid (pass uids as strings).",
 	Callback: func(ctx context.Context, input HeaderInput, options mcp.FuncOptions) (resp []any, err error) {
 		path := options.ResolvePath(input.Path)
 
