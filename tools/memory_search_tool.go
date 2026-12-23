@@ -22,6 +22,7 @@ type SearchMemoryInput struct {
 	Scope             string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
 	HeaderAggregation string           `json:"header_aggregation,omitempty" jsonschema:"description=Semantic trial option: none (default; plain per-item ranking), max (parent items ranked by best direct-child score), or topk (parents ranked by mean of header_topk best direct-child scores); aggregation modes return only items with children. Only affects queries with a semantic query."`
 	HeaderTopK        int              `json:"header_topk,omitempty" jsonschema:"description=Descendant count for header_aggregation=topk (default 3)."`
+	EmbeddingMethod   string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; parents also match via direct-child context) or node (item rows only; exact own-content matches)."`
 	Path              string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace."`
 	Paths             []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
 	Project           string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
@@ -45,6 +46,10 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		}
 		if input.HeaderTopK < 0 {
 			return nil, fmt.Errorf(HEADER_TOPK_NEGATIVE, input.HeaderTopK)
+		}
+		embeddingMethod, ok := embeddings.ParseSearchMethod(input.EmbeddingMethod)
+		if !ok {
+			return nil, fmt.Errorf(INVALID_EMBEDDING_METHOD, input.EmbeddingMethod)
 		}
 		if strings.TrimSpace(input.Query) == "" && input.Query != "" {
 			return nil, fmt.Errorf("query must not be blank; omit it entirely for an unranked search")
@@ -90,15 +95,16 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		}
 
 		result, err := ix.Search(sqlite.Query{
-			Tags:       input.Tags,
-			Status:     input.Status,
-			Contains:   input.Contains,
-			Query:      input.Query,
-			TopN:       topN,
-			Paths:      scopePaths,
-			Projects:   scopeProjects,
-			Aggregate:  headerAggregation,
-			AggregateK: input.HeaderTopK,
+			Tags:            input.Tags,
+			Status:          input.Status,
+			Contains:        input.Contains,
+			Query:           input.Query,
+			TopN:            topN,
+			Paths:           scopePaths,
+			Projects:        scopeProjects,
+			Aggregate:       headerAggregation,
+			AggregateK:      input.HeaderTopK,
+			EmbeddingMethod: embeddingMethod,
 		})
 		if err != nil {
 			return nil, err

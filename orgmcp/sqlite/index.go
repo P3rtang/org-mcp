@@ -540,6 +540,10 @@ type Query struct {
 	// "none" until trials pick a permanent setting.
 	Aggregate  string
 	AggregateK int
+
+	// EmbeddingMethod selects scoring rows: ""/"depth1" scores
+	// by max(item, depth1); "node" scores item rows only.
+	EmbeddingMethod string
 }
 
 type Hit struct {
@@ -662,11 +666,15 @@ func (ix *Index) Search(q Query) (Result, error) {
 		return result, err
 	}
 
-	// Score each candidate by the max over its embedding methods
-	// (item and, for items with children, depth1).
+	// Score each candidate by the max over its selected embedding
+	// methods (item only for "node"; item + depth1 otherwise).
+	methods := []string{embeddings.ItemMethod, embeddings.Depth1Method}
+	if q.EmbeddingMethod == embeddings.SearchMethodNode {
+		methods = methods[:1]
+	}
 	for i := range hits {
 		best, has := 0.0, false
-		for _, method := range []string{embeddings.ItemMethod, embeddings.Depth1Method} {
+		for _, method := range methods {
 			vec, ok := vectors[methodKey(hits[i], method)]
 			if !ok || len(vec) != len(queryEmbed[0]) {
 				continue
