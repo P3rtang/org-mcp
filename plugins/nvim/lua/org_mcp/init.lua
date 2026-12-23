@@ -574,25 +574,41 @@ function M.search(query, overrides)
     end
 
     local function make_finder(results)
+      local max_location_width = 0
+      local max_score_width = 0
+      for _, result in ipairs(results) do
+        local location = result.relative_path ~= "" and result.relative_path or result.file or ""
+        local location_text = string.format("%s:%d", location, tonumber(result.line) or 1)
+        max_location_width = math.max(max_location_width, vim.fn.strdisplaywidth(location_text))
+        if not current_reranked then
+          local score_text = string.format("%.4f", tonumber(result.score) or 0)
+          max_score_width = math.max(max_score_width, #score_text)
+        end
+      end
       return t.finders.new_table({
         results = results,
         entry_maker = function(result)
           local location = result.relative_path ~= "" and result.relative_path or result.file
+          local location_text = string.format("%s:%d", location or "", tonumber(result.line) or 1)
+          local location_pad = string.rep(" ", math.max(0, max_location_width - vim.fn.strdisplaywidth(location_text)))
           local display
           if current_reranked then
             display = string.format(
-              "%s:%d  [%s] %s",
-              location or "",
-              tonumber(result.line) or 1,
+              "%s%s  [%s] %s",
+              location_text,
+              location_pad,
               result.kind or "",
               result.preview or ""
             )
           else
+            local score_text = string.format("%.4f", tonumber(result.score) or 0)
+            local score_pad = string.rep(" ", math.max(0, max_score_width - #score_text))
             display = string.format(
-              "%.4f  %s:%d  [%s] %s",
-              tonumber(result.score) or 0,
-              location or "",
-              tonumber(result.line) or 1,
+              "%s%s  %s%s  [%s] %s",
+              score_text,
+              score_pad,
+              location_text,
+              location_pad,
               result.kind or "",
               result.preview or ""
             )
