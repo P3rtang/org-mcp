@@ -50,10 +50,15 @@ CREATE TABLE IF NOT EXISTS embeddings (
 	file_path TEXT NOT NULL,
 	uid TEXT NOT NULL,
 	model TEXT NOT NULL,
+	-- Embedding rendering method: 'item' (own content) or
+	-- 'depth1' (item + direct children, for items with
+	-- children). Such items carry both rows under distinct
+	-- methods.
+	method TEXT NOT NULL DEFAULT 'item',
 	dim INTEGER NOT NULL,
 	vector BLOB NOT NULL,
 	content_hash TEXT NOT NULL,
-	PRIMARY KEY (file_path, uid, model),
+	PRIMARY KEY (file_path, uid, model, method),
 	-- FK to files only, not items: reindexing deletes/reinserts items
 	-- within a transaction, and still-valid embeddings must survive
 	-- that; stale ones are pruned by content hash instead.

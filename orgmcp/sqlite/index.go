@@ -208,6 +208,9 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 		content := orgmcp.RenderedContent(item)
 		hash := orgmcp.ItemContentHash(item)
 		hashes[uid] = hash
+		if len(item.Children()) > 0 {
+			hashes[embeddings.MethodKey(uid, embeddings.Depth1Method)] = orgmcp.Depth1ContentHash(item)
+		}
 		preview := item.Preview(-1)
 		if len(preview) > 500 {
 			preview = preview[:500]
@@ -264,8 +267,8 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 		return err
 	}
 	for _, row := range existing {
-		if current, ok := hashes[row.Uid]; !ok || current != row.ContentHash {
-			if err := q.DeleteEmbedding(ctx, indexdb.DeleteEmbeddingParams{FilePath: key, Uid: row.Uid}); err != nil {
+		if current, ok := hashes[embeddings.MethodKey(row.Uid, row.Method)]; !ok || current != row.ContentHash {
+			if err := q.DeleteEmbedding(ctx, indexdb.DeleteEmbeddingParams{FilePath: key, Uid: row.Uid, Method: row.Method}); err != nil {
 				return err
 			}
 		}
@@ -301,14 +304,19 @@ func (ix *Index) IndexEmbeddings(of *orgmcp.OrgFile) error {
 	defer tx.Rollback()
 	q := ix.q.WithTx(tx)
 
-	for uid, vector := range loaded {
+	for methodKey, vector := range loaded {
+		uid, method := embeddings.SplitMethodKey(methodKey)
 		item, ok := of.GetUid(NewUid(uid)).Split()
 		if !ok || item == nil {
 			continue
 		}
+		contentHash := orgmcp.ItemContentHash(item)
+		if method == embeddings.Depth1Method {
+			contentHash = orgmcp.Depth1ContentHash(item)
+		}
 		if err := q.UpsertEmbedding(ctx, indexdb.UpsertEmbeddingParams{
-			FilePath: key, Uid: uid, Model: embeddings.Model(), Dim: int64(len(vector)),
-			Vector: encodeVector(vector), ContentHash: orgmcp.ItemContentHash(item),
+			FilePath: key, Uid: uid, Model: embeddings.Model(), Method: method, Dim: int64(len(vector)),
+			Vector: encodeVector(vector), ContentHash: contentHash,
 		}); err != nil {
 			return err
 		}
@@ -645,7 +653,6 @@ func (ix *Index) Search(q Query) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	result.WithEmbeddings = len(vectors)
 	if len(vectors) == 0 {
 		return result, nil
 	}
@@ -655,13 +662,25 @@ func (ix *Index) Search(q Query) (Result, error) {
 		return result, err
 	}
 
+	// Score each candidate by the max over its embedding methods
+	// (item and, for items with children, depth1).
 	for i := range hits {
-		vec, ok := vectors[hitKey(hits[i])]
-		if !ok || len(vec) != len(queryEmbed[0]) {
+		best, has := 0.0, false
+		for _, method := range []string{embeddings.ItemMethod, embeddings.Depth1Method} {
+			vec, ok := vectors[methodKey(hits[i], method)]
+			if !ok || len(vec) != len(queryEmbed[0]) {
+				continue
+			}
+			if sim := embeddings.Similarity(queryEmbed[0], vec); !has || sim > best {
+				best, has = sim, true
+			}
+		}
+		if !has {
 			continue
 		}
-		hits[i].Score = embeddings.Similarity(queryEmbed[0], vec)
+		hits[i].Score = best
 		hits[i].HasScore = true
+		result.WithEmbeddings++
 	}
 	scored := NewScoreAggregator(hits, q.Aggregate, q.AggregateK).Rank()
 	if q.TopN > 0 && q.TopN < len(scored) {
@@ -674,6 +693,10 @@ func (ix *Index) Search(q Query) (Result, error) {
 
 func hitKey(hit Hit) string {
 	return hit.File + "\x00" + hit.Uid
+}
+
+func methodKey(hit Hit, method string) string {
+	return hit.File + "\x00" + embeddings.MethodKey(hit.Uid, method)
 }
 
 func (ix *Index) vectorsFor(hits []Hit) (map[string]embeddings.Embedding, error) {
@@ -689,10 +712,11 @@ func (ix *Index) vectorsFor(hits []Hit) (map[string]embeddings.Embedding, error)
 
 	want := map[string]bool{}
 	for _, hit := range hits {
-		want[hitKey(hit)] = true
+		want[methodKey(hit, embeddings.ItemMethod)] = true
+		want[methodKey(hit, embeddings.Depth1Method)] = true
 	}
 	for _, row := range rows {
-		key := row.FilePath + "\x00" + row.Uid
+		key := row.FilePath + "\x00" + embeddings.MethodKey(row.Uid, row.Method)
 		if want[key] {
 			vectors[key] = decodeVector(row.Vector)
 		}

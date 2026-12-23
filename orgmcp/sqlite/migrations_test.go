@@ -8,6 +8,28 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
+func hasEmbeddingsMethodColumn(t *testing.T, db *sql.DB) bool {
+	t.Helper()
+	rows, err := db.Query(`PRAGMA table_info(embeddings)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		if name == "method" {
+			return true
+		}
+	}
+	return false
+}
+
 func hasProjectColumn(t *testing.T, db *sql.DB) bool {
 	t.Helper()
 	rows, err := db.Query(`PRAGMA table_info(files)`)
@@ -63,11 +85,25 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	if !hasProjectColumn(t, ix.db) {
 		t.Fatal("expected project column after open-time migration up")
 	}
-	if applied, total, err := ix.MigrationStatus(); err != nil || applied != 1 || total != 1 {
-		t.Fatalf("after up: applied=%d total=%d err=%v, want 1/1", applied, total, err)
+	if applied, total, err := ix.MigrationStatus(); err != nil || applied != 2 || total != 2 {
+		t.Fatalf("after up: applied=%d total=%d err=%v, want 2/2", applied, total, err)
+	}
+	if !hasEmbeddingsMethodColumn(t, ix.db) {
+		t.Fatal("expected embeddings.method column after migration up")
 	}
 
 	version, err := ix.MigrateDown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != "0002_embeddings_method" {
+		t.Errorf("rolled back %q, want 0002_embeddings_method", version)
+	}
+	if hasEmbeddingsMethodColumn(t, ix.db) {
+		t.Error("embeddings.method column still present after migration down")
+	}
+
+	version, err = ix.MigrateDown()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +118,11 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 1 {
-		t.Errorf("expected 1 migration re-applied, got %d", n)
+	if n != 2 {
+		t.Errorf("expected 2 migrations re-applied, got %d", n)
+	}
+	if !hasEmbeddingsMethodColumn(t, ix.db) {
+		t.Error("embeddings.method column missing after migration up again")
 	}
 	if !hasProjectColumn(t, ix.db) {
 		t.Error("project column missing after migration up again")
