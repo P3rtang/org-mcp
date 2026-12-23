@@ -25,7 +25,7 @@ type SearchMemoryInput struct {
 	HeaderAggregation string           `json:"header_aggregation,omitempty" jsonschema:"description=Semantic trial option: none (default; plain per-item ranking), max (parent items ranked by best direct-child score), or topk (parents ranked by mean of header_topk best direct-child scores); aggregation modes return only items with children. Only affects queries with a semantic query."`
 	HeaderTopK        int              `json:"header_topk,omitempty" jsonschema:"description=Descendant count for header_aggregation=topk (default 3)."`
 	EmbeddingMethod   string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; only items with children, max over own + direct-child context rows) or node (all items, item rows only; exact own-content matches)."`
-	Rerank            bool             `json:"rerank,omitempty" jsonschema:"description=Opt-in semantic rerank: retrieve a wider shortlist and rerank it with ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b); SCORE becomes rerank relevance. Also enabled by ORG_MCP_RERANK=on."`
+	Rerank            bool             `json:"rerank,omitempty" jsonschema:"description=Opt-in semantic rerank: retrieve a wider shortlist and rerank its order with ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b); SCORE stays embedding similarity. Also enabled by ORG_MCP_RERANK=on."`
 	RerankCandidates  int              `json:"rerank_candidates,omitempty" jsonschema:"description=Candidate shortlist size for reranking (default max(20, 3*top_n), capped at 50)."`
 	Path              string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace."`
 	Paths             []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
@@ -35,7 +35,7 @@ type SearchMemoryInput struct {
 
 var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 	Name:        "search_memory",
-	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). rerank=true retrieves a wider shortlist and reranks it with ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b), returning rerank relevance as SCORE; failure falls back to embedding order with a warning. header_aggregation (none default|max|topk with header_topk) optionally ranks parent items (any item with children) by aggregated direct-child scores and returns only parents, for semantic queries. Changed items are re-embedded incrementally at search time when a hashes sidecar for the current model exists (ORG_MCP_AUTO_EMBED=off disables this healing); otherwise items changed since regeneration have no current embedding and are excluded from ranking with a warning (parents can still surface via direct children when aggregation is on). A file never touched by org-mcp is unknown until e.g. query_items reads it.",
+	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). rerank=true retrieves a wider shortlist and reranks its order with ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b), while SCORE stays the embedding cosine similarity; failure falls back to embedding order with a warning. header_aggregation (none default|max|topk with header_topk) optionally ranks parent items (any item with children) by aggregated direct-child scores and returns only parents, for semantic queries. Changed items are re-embedded incrementally at search time when a hashes sidecar for the current model exists (ORG_MCP_AUTO_EMBED=off disables this healing); otherwise items changed since regeneration have no current embedding and are excluded from ranking with a warning (parents can still surface via direct children when aggregation is on). A file never touched by org-mcp is unknown until e.g. query_items reads it.",
 	Callback: func(ctx context.Context, input SearchMemoryInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching the index, so bad input is diagnosed
 		// as such even when the index is disabled/empty.
@@ -132,8 +132,9 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		loaded := map[string]*orgmcp.OrgFile{}
 		failed := map[string]bool{}
 		type materializedHit struct {
-			hit  sqlite.Hit
-			item Render
+			hit         sqlite.Hit
+			item        Render
+			rerankScore float64
 		}
 		materialized := make([]materializedHit, 0, len(result.Hits))
 		for _, hit := range result.Hits {
@@ -167,10 +168,12 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 				warnings = append(warnings, fmt.Sprintf("Warning: rerank failed; using embedding order: %v", rerankErr))
 			} else {
 				for i := range materialized {
-					materialized[i].hit.Score = rerankScores[i]
-					materialized[i].hit.HasScore = true
+					materialized[i].rerankScore = rerankScores[i]
 				}
 				sort.SliceStable(materialized, func(i, j int) bool {
+					if materialized[i].rerankScore != materialized[j].rerankScore {
+						return materialized[i].rerankScore > materialized[j].rerankScore
+					}
 					return materialized[i].hit.Score > materialized[j].hit.Score
 				})
 			}

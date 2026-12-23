@@ -164,9 +164,9 @@ func runSearchCLIWithOptions(ctx context.Context, query string, paths []string, 
 	}
 	switch format {
 	case searchFormatQuickfix:
-		writeSearchQuickfix(stdout, response.Results)
+		writeSearchQuickfix(stdout, response.Results, !response.Reranked)
 	default:
-		writeSearchTable(stdout, response.Results)
+		writeSearchTable(stdout, response.Results, !response.Reranked)
 	}
 	for _, warning := range response.Warnings {
 		fmt.Fprintf(stderr, "Warning: %s\n", warning)
@@ -177,18 +177,22 @@ func runSearchCLIWithOptions(ctx context.Context, query string, paths []string, 
 // writeSearchQuickfix emits one file:line:message item per result, matching
 // Neovim/Vim errorformat %f:%l:%m. Previews are single-line, and paths are
 // absolute so quickfix entries open regardless of the editor's cwd.
-func writeSearchQuickfix(w io.Writer, results []tools.SearchResult) {
+func writeSearchQuickfix(w io.Writer, results []tools.SearchResult, showScore bool) {
 	for _, result := range results {
 		line := result.Line
 		if line <= 0 {
 			line = 1
 		}
 		preview := strings.Join(strings.Fields(result.Preview), " ")
-		fmt.Fprintf(w, "%s:%d:%.4f [%s] %s\n", filepath.ToSlash(result.File), line, result.Score, result.Kind, preview)
+		if showScore {
+			fmt.Fprintf(w, "%s:%d:%.4f [%s] %s\n", filepath.ToSlash(result.File), line, result.Score, result.Kind, preview)
+		} else {
+			fmt.Fprintf(w, "%s:%d:[%s] %s\n", filepath.ToSlash(result.File), line, result.Kind, preview)
+		}
 	}
 }
 
-func writeSearchTable(w io.Writer, results []tools.SearchResult) {
+func writeSearchTable(w io.Writer, results []tools.SearchResult, showScore bool) {
 	type row struct {
 		score    string
 		location string
@@ -220,9 +224,16 @@ func writeSearchTable(w io.Writer, results []tools.SearchResult) {
 		}
 		rows = append(rows, r)
 	}
-	fmt.Fprintf(w, "%-8s  %-*s  %-*s  %s\n", "SCORE", locationWidth, "LOCATION", kindWidth, "TYPE", "PREVIEW")
+	if showScore {
+		fmt.Fprintf(w, "%-8s  %-*s  %-*s  %s\n", "SCORE", locationWidth, "LOCATION", kindWidth, "TYPE", "PREVIEW")
+		for _, r := range rows {
+			fmt.Fprintf(w, "%-8s  %-*s  %-*s  %s\n", r.score, locationWidth, r.location, kindWidth, r.kind, r.preview)
+		}
+		return
+	}
+	fmt.Fprintf(w, "%-*s  %-*s  %s\n", locationWidth, "LOCATION", kindWidth, "TYPE", "PREVIEW")
 	for _, r := range rows {
-		fmt.Fprintf(w, "%-8s  %-*s  %-*s  %s\n", r.score, locationWidth, r.location, kindWidth, r.kind, r.preview)
+		fmt.Fprintf(w, "%-*s  %-*s  %s\n", locationWidth, r.location, kindWidth, r.kind, r.preview)
 	}
 }
 

@@ -29,7 +29,6 @@ type SearchResult struct {
 	UID          string  `json:"uid"`
 	Kind         string  `json:"kind"`
 	Score        float64 `json:"score"`
-	VectorScore  float64 `json:"vector_score,omitempty"`
 	Preview      string  `json:"preview"`
 	Snippet      string  `json:"snippet"`
 }
@@ -46,6 +45,7 @@ type SearchResponse struct {
 	Query    string         `json:"query"`
 	Results  []SearchResult `json:"results"`
 	Warnings []string       `json:"warnings"`
+	Reranked bool           `json:"reranked,omitempty"`
 }
 
 // FormatSkippedFileWarning formats a per-file failure as a clear, non-fatal
@@ -342,13 +342,11 @@ func SearchPathsWithOptions(ctx context.Context, query string, entries []string,
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
+	response.Reranked = reranked
 	for _, hit := range hits {
-		result := hit.result
-		if reranked {
-			result.VectorScore = hit.score
-			result.Score = hit.rerankScore
-		}
-		response.Results = append(response.Results, result)
+		// Reranker scores are only used for ordering; the public score
+		// stays the calibrated embedding similarity.
+		response.Results = append(response.Results, hit.result)
 	}
 	return response, nil
 }

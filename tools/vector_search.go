@@ -23,13 +23,13 @@ type VectorSearchInput struct {
 	Paths            []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
 	Columns          []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
 	EmbeddingMethod  string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; only items with children, max over own + direct-child context rows) or node (all items, item rows only; exact own-content matches)."`
-	Rerank           bool             `json:"rerank,omitempty" jsonschema:"description=Opt-in: retrieve a wider shortlist and rerank it with ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b); SCORE becomes rerank relevance. Also enabled by ORG_MCP_RERANK=on."`
+	Rerank           bool             `json:"rerank,omitempty" jsonschema:"description=Opt-in: retrieve a wider shortlist and rerank its order with ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b); SCORE stays embedding similarity. Also enabled by ORG_MCP_RERANK=on."`
 	RerankCandidates int              `json:"rerank_candidates,omitempty" jsonschema:"description=Candidate shortlist size for reranking (default max(20, 3*top_n), capped at 50)."`
 }
 
 var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 	Name:        "vector_search",
-	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) returns only items with children (headers/bullets that have children), scored by the max of their own row and their depth1 row (own content plus direct children); embedding_method=node scores every item by its own item row only (including leaf items). rerank=true retrieves a wider shortlist and reranks it using ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b), returning rerank relevance as SCORE; failure falls back to embedding order with a warning. path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without stored embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings are healed in-call before scoring (changed items re-embedded incrementally when stored vectors exist for the current model; ORG_MCP_AUTO_EMBED=off disables healing, then legacy sidecar files warn instead). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) when rerank is off, and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
+	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) returns only items with children (headers/bullets that have children), scored by the max of their own row and their depth1 row (own content plus direct children); embedding_method=node scores every item by its own item row only (including leaf items). rerank=true retrieves a wider shortlist and reranks its order using ORG_MCP_RERANK_URL or ORG_MCP_RERANK_MODEL (default gemma3:4b), while SCORE stays the embedding cosine similarity; failure falls back to embedding order with a warning. path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without stored embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings are healed in-call before scoring (changed items re-embedded incrementally when stored vectors exist for the current model; ORG_MCP_AUTO_EMBED=off disables healing, then legacy sidecar files warn instead). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) when rerank is off, and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
 	Callback: func(ctx context.Context, input VectorSearchInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching files/embeddings, so a bad call is
 		// diagnosed as bad input rather than masked by e.g. a missing
@@ -110,7 +110,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 		type scoredCandidate struct {
 			item        Render
 			vectorScore float64
-			finalScore  float64
+			rerankScore float64
 		}
 		rerankEnabled := rerank.Enabled(input.Rerank)
 		candidateLimit := input.TopN
@@ -125,7 +125,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 			candidates[i] = scoredCandidate{
 				item:        score.Item(),
 				vectorScore: score.Score(),
-				finalScore:  score.Score(),
+				rerankScore: score.Score(),
 			}
 		}
 		if rerankEnabled && len(candidates) > 1 {
@@ -138,11 +138,11 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 				warnings = append(warnings, fmt.Sprintf("Warning: rerank failed; using embedding order: %v", rerankErr))
 			} else {
 				for i := range candidates {
-					candidates[i].finalScore = rerankScores[i]
+					candidates[i].rerankScore = rerankScores[i]
 				}
 				sort.SliceStable(candidates, func(i, j int) bool {
-					if candidates[i].finalScore != candidates[j].finalScore {
-						return candidates[i].finalScore > candidates[j].finalScore
+					if candidates[i].rerankScore != candidates[j].rerankScore {
+						return candidates[i].rerankScore > candidates[j].rerankScore
 					}
 					return candidates[i].vectorScore > candidates[j].vectorScore
 				})
@@ -154,7 +154,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 
 		rows := make([]orgmcp.Row, len(candidates))
 		for i, candidate := range candidates {
-			rows[i] = orgmcp.Row{Item: candidate.item, Score: option.Some(candidate.finalScore)}
+			rows[i] = orgmcp.Row{Item: candidate.item, Score: option.Some(candidate.vectorScore)}
 		}
 
 		cols := input.Columns
