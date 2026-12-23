@@ -94,10 +94,10 @@ func TestHeaderAggregation(t *testing.T) {
 			candidates: tree,
 			mode:       "topk",
 			k:          3,
-			// H1 descendants: 0.9, 0.8 (via H1.1), 0.5, 0.1 -> top3 mean 0.7333
-			// H1.1 descendants: 0.8 -> 0.8
+			// Direct children only: H1 gets 0.9/0.5/0.1 -> top3 mean 0.5;
+			// H1.1 gets 0.8. Nested scores do not bubble to grandparents.
 			wantUIDs:   []string{"H1.b0", "H1.1", "H1.1.b0", "H1", "H1.b1", "H2", "H2.b0", "H1.b2"},
-			wantScores: map[string]float64{"H1": (0.9 + 0.8 + 0.5) / 3, "H1.1": 0.8},
+			wantScores: map[string]float64{"H1": (0.9 + 0.5 + 0.1) / 3, "H1.1": 0.8},
 		},
 		{
 			caseName:   "topk k=1 equals max",
@@ -113,7 +113,7 @@ func TestHeaderAggregation(t *testing.T) {
 			mode:       "topk",
 			k:          0,
 			wantUIDs:   []string{"H1.b0", "H1.1", "H1.1.b0", "H1", "H1.b1", "H2", "H2.b0", "H1.b2"},
-			wantScores: map[string]float64{"H1": (0.9 + 0.8 + 0.5) / 3},
+			wantScores: map[string]float64{"H1": (0.9 + 0.5 + 0.1) / 3},
 		},
 		{
 			caseName: "parent cycle terminates",
@@ -123,8 +123,8 @@ func TestHeaderAggregation(t *testing.T) {
 				scoredHit("A.b0", "A", "bullet", 0.9),
 			},
 			mode:       "max",
-			wantUIDs:   []string{"A", "B", "A.b0"},
-			wantScores: map[string]float64{"A": 0.9, "B": 0.9},
+			wantUIDs:   []string{"A", "A.b0", "B"},
+			wantScores: map[string]float64{"A": 0.9, "B": 0.2},
 		},
 	}
 	for _, tc := range cases {
