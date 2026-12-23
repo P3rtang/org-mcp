@@ -786,13 +786,13 @@ function M.search(query, overrides)
               notify("top K must be a positive integer", vim.log.levels.WARN)
               return
             end
-            rerun_with(limit, options.embedding_method, options.rerank, "Org MCP: Searching...")
+            rerun_with(limit, options.embedding_method, options.rerank, "Org MCP: Searching (top " .. tostring(limit) .. ")...")
           end)
         end
 
         local function toggle_strategy()
           local method = options.embedding_method == "node" and "depth1" or "node"
-          rerun_with(options.limit, method, options.rerank, "Org MCP: Searching...")
+          rerun_with(options.limit, method, options.rerank, "Org MCP: Searching (" .. method .. ")...")
         end
 
         local function toggle_rerank()
