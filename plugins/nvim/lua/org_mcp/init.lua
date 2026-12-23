@@ -243,7 +243,7 @@ local function input_query(prompt, callback)
   end)
 end
 
-function M.open_basket_picker()
+function M.open_basket_picker(on_close)
   local t = telescope()
   if not t then
     return
@@ -330,11 +330,21 @@ function M.open_basket_picker()
     attach_mappings = function(prompt_bufnr, map)
       local function close()
         t.actions.close(prompt_bufnr)
+        local function finish()
+          if on_close then
+            local callback = on_close
+            on_close = nil
+            callback()
+          end
+        end
         if pending_index and config.auto_index ~= false then
           pending_index = false
           vim.defer_fn(function()
             M.index_basket()
+            finish()
           end, 10)
+        else
+          finish()
         end
       end
 
@@ -479,96 +489,128 @@ local function search_args(query, format, overrides)
   }
 end
 
-function M.search(query, overrides)
-  if not query or vim.trim(query) == "" then
-    input_query("Org MCP semantic search: ", function(input)
-      M.search(input, overrides)
-    end)
+local function with_nonempty_basket(continue_fn)
+  if #basket > 0 then
+    continue_fn()
     return
   end
-  query = vim.trim(query)
-  if #basket == 0 then
-    notify("basket is empty; use :OrgMcpBasket or :OrgMcpBasketAdd first", vim.log.levels.WARN)
-    return
-  end
-  local t = telescope()
-  if not t then
-    return
-  end
-  local options = resolve_search_options(overrides)
-  local ok, output = pcall(run_cli, search_args(query, "json", options), table.concat(basket, "\n") .. "\n")
-  if not ok then
-    notify(tostring(output), vim.log.levels.ERROR)
-    return
-  end
-  local decoded_ok, decoded = pcall(decode_json, output)
-  if not decoded_ok then
-    notify(tostring(decoded), vim.log.levels.ERROR)
-    return
-  end
-  local skipped_warnings, search_warnings = split_load_warnings(decoded.warnings)
-  if #skipped_warnings > 0 then
-    load_warnings = skipped_warnings
-  end
-  if #search_warnings > 0 then
-    notify(table.concat(search_warnings, "\n"), vim.log.levels.WARN)
-  end
-  local results = decoded.results or {}
-  if #results == 0 then
-    notify("no matching items")
-    return
-  end
+  notify("basket is empty; choose files to include for search")
+  M.open_basket_picker(function()
+    if #basket == 0 then
+      notify("basket is empty; search cancelled", vim.log.levels.WARN)
+      return
+    end
+    continue_fn()
+  end)
+end
 
-  t.pickers.new({}, {
-    prompt_title = string.format(
-      "Org MCP: %s [top %d, %s] (C-k topK, C-t strategy)",
-      query,
-      options.limit,
-      options.embedding_method
-    ),
-    finder = t.finders.new_table({
-      results = results,
-      entry_maker = function(result)
-        local location = result.relative_path ~= "" and result.relative_path or result.file
-        return {
-          value = result,
-          display = string.format(
-            "%.4f  %s:%d  [%s] %s",
-            tonumber(result.score) or 0,
-            location or "",
-            tonumber(result.line) or 1,
-            result.kind or "",
-            result.preview or ""
-          ),
-          ordinal = tostring(result.preview or "") .. " " .. tostring(location or ""),
-          filename = result.file,
-          lnum = tonumber(result.line) or 1,
-        }
-      end,
-    }),
-    sorter = t.conf.generic_sorter({}),
-    previewer = make_previewer("Result snippet", function(entry)
-      local result = entry.value or {}
-      local lines = {
-        string.format("score: %.4f  kind: %s", tonumber(result.score) or 0, result.kind or ""),
-        string.format("location: %s:%d", result.relative_path or result.file or "", tonumber(result.line) or 1),
-        "",
-      }
-      if result.preview and result.preview ~= "" then
-        lines[#lines + 1] = result.preview
-        lines[#lines + 1] = ""
-      end
-      local snippet = result.snippet or ""
-      if snippet == "" then
-        lines[#lines + 1] = "(no snippet)"
-      else
-        local normalized = snippet:gsub("\r\n", "\n")
-        for line in (normalized .. "\n"):gmatch("(.-)\n") do
-          lines[#lines + 1] = line
+function M.search(query, overrides)
+  with_nonempty_basket(function()
+    if not query or vim.trim(query) == "" then
+      input_query("Org MCP semantic search: ", function(input)
+        M.search(input, overrides)
+      end)
+      return
+    end
+    query = vim.trim(query)
+    local t = telescope()
+    if not t then
+      return
+    end
+    local options = resolve_search_options(overrides)
+    local ok, output = pcall(run_cli, search_args(query, "json", options), table.concat(basket, "\n") .. "\n")
+    if not ok then
+      notify(tostring(output), vim.log.levels.ERROR)
+      return
+    end
+    local decoded_ok, decoded = pcall(decode_json, output)
+    if not decoded_ok then
+      notify(tostring(decoded), vim.log.levels.ERROR)
+      return
+    end
+    local skipped_warnings, search_warnings = split_load_warnings(decoded.warnings)
+    if #skipped_warnings > 0 then
+      load_warnings = skipped_warnings
+    end
+    if #search_warnings > 0 then
+      notify(table.concat(search_warnings, "\n"), vim.log.levels.WARN)
+    end
+    local results = decoded.results or {}
+    if #results == 0 then
+      notify("no matching items")
+      return
+    end
+    local reranked = decoded.reranked == true
+
+    t.pickers.new({}, {
+      prompt_title = string.format(
+        "Org MCP: %s [top %d, %s%s] (C-k topK, C-t strategy)",
+        query,
+        options.limit,
+        options.embedding_method,
+        reranked and ", reranked" or ""
+      ),
+      finder = t.finders.new_table({
+        results = results,
+        entry_maker = function(result)
+          local location = result.relative_path ~= "" and result.relative_path or result.file
+          local display
+          if reranked then
+            display = string.format(
+              "%s:%d  [%s] %s",
+              location or "",
+              tonumber(result.line) or 1,
+              result.kind or "",
+              result.preview or ""
+            )
+          else
+            display = string.format(
+              "%.4f  %s:%d  [%s] %s",
+              tonumber(result.score) or 0,
+              location or "",
+              tonumber(result.line) or 1,
+              result.kind or "",
+              result.preview or ""
+            )
+          end
+          return {
+            value = result,
+            display = display,
+            ordinal = tostring(result.preview or "") .. " " .. tostring(location or ""),
+            filename = result.file,
+            lnum = tonumber(result.line) or 1,
+          }
+        end,
+      }),
+      sorter = t.conf.generic_sorter({}),
+      previewer = make_previewer("Result snippet", function(entry)
+        local result = entry.value or {}
+        local header
+        if reranked then
+          header = string.format("kind: %s", result.kind or "")
+        else
+          header = string.format("score: %.4f  kind: %s", tonumber(result.score) or 0, result.kind or "")
         end
-      end
-      return lines
-    end),
+        local lines = {
+          header,
+          string.format("location: %s:%d", result.relative_path or result.file or "", tonumber(result.line) or 1),
+          "",
+        }
+        if result.preview and result.preview ~= "" then
+          lines[#lines + 1] = result.preview
+          lines[#lines + 1] = ""
+        end
+        local snippet = result.snippet or ""
+        if snippet == "" then
+          lines[#lines + 1] = "(no snippet)"
+        else
+          local normalized = snippet:gsub("\r\n", "\n")
+          for line in (normalized .. "\n"):gmatch("(.-)\n") do
+            lines[#lines + 1] = line
+          end
+        end
+        return lines
+      end),
     layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
     attach_mappings = function(prompt_bufnr, map)
       local function rerun_with(new_limit, new_method)
@@ -619,48 +661,47 @@ function M.search(query, overrides)
       return true
     end,
   }):find()
+  end)
 end
 
 function M.quickfix(query)
-  if not query or vim.trim(query) == "" then
-    input_query("Org MCP quickfix search: ", function(input)
-      M.quickfix(input)
-    end)
-    return
-  end
-  query = vim.trim(query)
-  if #basket == 0 then
-    notify("basket is empty; use :OrgMcpBasket or :OrgMcpBasketAdd first", vim.log.levels.WARN)
-    return
-  end
-  local ok, output = pcall(run_cli, search_args(query, "quickfix"), table.concat(basket, "\n") .. "\n")
-  if not ok then
-    notify(tostring(output), vim.log.levels.ERROR)
-    return
-  end
-  local items = {}
-  local normalized = (output or ""):gsub("\r\n", "\n")
-  for line in (normalized .. "\n"):gmatch("(.-)\n") do
-    if line ~= "" then
-      local file, lnum, text = line:match("^(.-):(%d+):(.*)$")
-      if file then
-        items[#items + 1] = {
-          filename = file,
-          lnum = tonumber(lnum),
-          text = text,
-        }
+  with_nonempty_basket(function()
+    if not query or vim.trim(query) == "" then
+      input_query("Org MCP quickfix search: ", function(input)
+        M.quickfix(input)
+      end)
+      return
+    end
+    query = vim.trim(query)
+    local ok, output = pcall(run_cli, search_args(query, "quickfix"), table.concat(basket, "\n") .. "\n")
+    if not ok then
+      notify(tostring(output), vim.log.levels.ERROR)
+      return
+    end
+    local items = {}
+    local normalized = (output or ""):gsub("\r\n", "\n")
+    for line in (normalized .. "\n"):gmatch("(.-)\n") do
+      if line ~= "" then
+        local file, lnum, text = line:match("^(.-):(%d+):(.*)$")
+        if file then
+          items[#items + 1] = {
+            filename = file,
+            lnum = tonumber(lnum),
+            text = text,
+          }
+        end
       end
     end
-  end
-  if #items == 0 then
-    notify("no results")
-    return
-  end
-  vim.fn.setqflist({}, "r", {
-    title = "Org MCP: " .. query,
-    items = items,
-  })
-  vim.cmd("copen")
+    if #items == 0 then
+      notify("no results")
+      return
+    end
+    vim.fn.setqflist({}, "r", {
+      title = "Org MCP: " .. query,
+      items = items,
+    })
+    vim.cmd("copen")
+  end)
 end
 
 function M.setup(opts)
