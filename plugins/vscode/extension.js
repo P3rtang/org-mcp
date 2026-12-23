@@ -383,12 +383,11 @@ class BasketSearchProvider {
   .path { overflow-wrap: anywhere; }
   .remove { padding: 1px 6px; }
   .search-row { display: flex; gap: 6px; }
-  .search-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; font-size: 0.95em; }
-  .search-options label { display: flex; gap: 4px; align-items: center; }
+  .search-options { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; margin-top: 8px; font-size: 0.95em; }
+  .search-options label { text-align: left; white-space: nowrap; }
+  .search-options input, .search-options select { width: 100%; min-width: 0; box-sizing: border-box; }
   input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
   input[type="number"], select { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 3px 4px; }
-  input[type="number"] { width: 4.5em; }
-  select { min-width: 10em; }
   .status { color: var(--vscode-descriptionForeground); margin: 6px 0; }
   .error { color: var(--vscode-errorForeground); white-space: pre-wrap; margin: 6px 0; }
   .warnings { color: var(--vscode-editorWarningForeground); white-space: pre-wrap; margin: 6px 0; font-size: 0.95em; }
@@ -421,13 +420,13 @@ class BasketSearchProvider {
       <button id="search">Search</button>
     </div>
     <div class="search-options">
-      <label>Top K <input id="topK" type="number" min="1" step="1" value="10" /></label>
-      <label>Strategy
-        <select id="embeddingMethod">
-          <option value="depth1">depth1 (context)</option>
-          <option value="node">node (own content)</option>
-        </select>
-      </label>
+      <label for="topK">Top K</label>
+      <input id="topK" type="number" min="1" step="1" value="10" />
+      <label for="embeddingMethod">Strategy</label>
+      <select id="embeddingMethod">
+        <option value="depth1">depth1 (context)</option>
+        <option value="node">node (own content)</option>
+      </select>
     </div>
     <div id="status" class="status"></div>
     <div id="error" class="error"></div>
