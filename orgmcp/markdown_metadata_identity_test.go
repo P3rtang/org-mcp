@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/p3rtang/org-mcp/orgmcp"
-	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
-	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
@@ -120,17 +118,11 @@ func TestMarkdownBlockIdentityRoundTrip(t *testing.T) {
 
 	reparsed := mustParseMarkdownString(t, markdown)
 	header := findHeaderByUID(t, reparsed, "99999999")
-	code, ok := header.Children()[0].(*codeblock.CodeBlock)
-	if !ok {
-		t.Fatalf("first child is %T, want codeblock", header.Children()[0])
-	}
+	code := findCodeBlock(t, header.Children())
 	assertEqual(t, "codeblock name", code.Name().UnwrapOrDefault(), "sample-code")
 	assertEqual(t, "codeblock uid", code.Uid().String(), "99999999.sample-code")
 
-	tbl, ok := header.Children()[1].(*table.Table)
-	if !ok {
-		t.Fatalf("second child is %T, want table", header.Children()[1])
-	}
+	tbl := findTable(t, header.Children())
 	assertEqual(t, "table uid", tbl.Uid().String(), "99999999.sample-table")
 	assertEqual(t, "table type", tbl.GetTypes(), "Name=text,Count=int")
 	assertEqual(t, "block identity markdown is idempotent", renderMarkdownForTest(t, reparsed), markdown)
@@ -139,17 +131,11 @@ func TestMarkdownBlockIdentityRoundTrip(t *testing.T) {
 func TestMarkdownBlockIdentityImport(t *testing.T) {
 	of := mustParseMarkdownFixture(t, "block_identity.md")
 	header := findHeaderByUID(t, of, "99999999")
-	code, ok := header.Children()[0].(*codeblock.CodeBlock)
-	if !ok {
-		t.Fatalf("first child is %T, want codeblock", header.Children()[0])
-	}
+	code := findCodeBlock(t, header.Children())
 	assertEqual(t, "imported codeblock name", code.Name().UnwrapOrDefault(), "sample-code")
 	assertEqual(t, "imported codeblock uid", code.Uid().String(), "99999999.sample-code")
 
-	tbl, ok := header.Children()[1].(*table.Table)
-	if !ok {
-		t.Fatalf("second child is %T, want table", header.Children()[1])
-	}
+	tbl := findTable(t, header.Children())
 	assertEqual(t, "imported table uid", tbl.Uid().String(), "99999999.sample-table")
 	assertEqual(t, "imported table type", tbl.GetTypes(), "Name=text,Count=int")
 }

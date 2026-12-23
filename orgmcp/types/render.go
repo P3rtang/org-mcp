@@ -103,6 +103,31 @@ type Render interface {
 	WithChildren
 }
 
+// CountNonBlankSiblings counts a parent's non-blank children.
+// Positional UIDs (bullets .b<n>, text .t<n>, codeblocks .c<n>)
+// index among these, so BlankLine items — tracked under their own
+// .n<n> counter — never shift the UIDs of real content items.
+func CountNonBlankSiblings(parent Render) int {
+	n := 0
+	for _, child := range parent.Children() {
+		if child.TypeName() != "blank" {
+			n++
+		}
+	}
+	return n
+}
+
+// CountBlankSiblings counts a parent's BlankLine children.
+func CountBlankSiblings(parent Render) int {
+	n := 0
+	for _, child := range parent.Children() {
+		if child.TypeName() == "blank" {
+			n++
+		}
+	}
+	return n
+}
+
 // Printable is the subset of Render that column printing reads, composed
 // from the parts above: RenderOrg supplies RenderBase plus the org-mode
 // Render method used for CONTENT, Preview covers PREVIEW, and Children()

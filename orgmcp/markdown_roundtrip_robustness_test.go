@@ -8,7 +8,6 @@ import (
 
 	"github.com/p3rtang/org-mcp/orgmcp"
 	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
-	"github.com/p3rtang/org-mcp/orgmcp/table"
 )
 
 func TestMarkdownMetadataCaseAndInlineComments(t *testing.T) {
@@ -51,19 +50,23 @@ func TestMarkdownDeepHeadingBodyBlocksStayFlushLeft(t *testing.T) {
 		"Paragraph.\n"
 	of := mustParseMarkdownString(t, source)
 	header := findHeaderByUID(t, of, "10000001")
-	assertEqual(t, "deep header child count", len(header.Children()), 3)
+	assertEqual(t, "deep header child count", len(header.Children()), 6)
 	rendered := renderMarkdownForTest(t, of)
 	if strings.Contains(rendered, "    | A | B |") || strings.Contains(rendered, "    ```go") {
 		t.Errorf("deep heading body blocks were indented into code:\n%s", rendered)
 	}
 	reparsed := mustParseMarkdownString(t, rendered)
 	reparsedHeader := findHeaderByUID(t, reparsed, "10000001")
-	assertEqual(t, "deep header children survive", len(reparsedHeader.Children()), 3)
-	if _, ok := reparsedHeader.Children()[0].(*table.Table); !ok {
-		t.Errorf("table became %T after round-trip", reparsedHeader.Children()[0])
+	assertEqual(t, "deep header children survive", len(reparsedHeader.Children()), 6)
+	findTable(t, reparsedHeader.Children())
+	foundCode := false
+	for _, child := range reparsedHeader.Children() {
+		if _, ok := child.(*codeblock.CodeBlock); ok {
+			foundCode = true
+		}
 	}
-	if _, ok := reparsedHeader.Children()[1].(*codeblock.CodeBlock); !ok {
-		t.Errorf("codeblock became %T after round-trip", reparsedHeader.Children()[1])
+	if !foundCode {
+		t.Errorf("codeblock lost after round-trip: %v", reparsedHeader.Children())
 	}
 	findPlainTextByPreview(t, reparsedHeader.Children(), "Paragraph.")
 	assertEqual(t, "deep heading write-back is idempotent", renderMarkdownForTest(t, reparsed), rendered)
