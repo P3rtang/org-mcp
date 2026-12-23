@@ -120,6 +120,17 @@ func NewPropertiesWithUID(parent *Header) Properties {
 func NewPropertiesFromReader(reader *reader.PeekReader) (p Properties) {
 	p.content = make(map[string]PropValue)
 
+	// Tolerate blank lines between the heading (or its planning
+	// line) and the drawer: otherwise the drawer is orphaned as
+	// plain text while we render a second, generated drawer.
+	for {
+		peeked, peekErr := reader.PeekBytes('\n')
+		if peekErr != nil || strings.TrimSpace(string(peeked)) != "" {
+			break
+		}
+		reader.Discard()
+	}
+
 	bytes, err := reader.PeekBytes('\n')
 
 	// newline not found return a default generation

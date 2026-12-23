@@ -79,6 +79,17 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 		withTime bool
 	})
 
+	// Tolerate blank lines between the heading and its planning
+	// line: hand-written files often separate them, and orphaning
+	// the line would silently drop the structured schedule.
+	for {
+		peeked, peekErr := reader.PeekBytes('\n')
+		if peekErr != nil || strings.TrimSpace(string(peeked)) != "" {
+			break
+		}
+		reader.Discard()
+	}
+
 	bytes, err := reader.PeekBytes('\n')
 
 	if err != nil {
