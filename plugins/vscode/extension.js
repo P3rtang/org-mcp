@@ -383,7 +383,7 @@ class BasketSearchProvider {
   .path { overflow-wrap: anywhere; }
   .remove { padding: 1px 6px; }
   .search-row { display: flex; gap: 6px; margin-top: 8px; }
-  .search-options { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; font-size: 0.95em; }
+  .search-options { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; margin-bottom: 10px; font-size: 0.95em; }
   .search-options label { text-align: left; white-space: nowrap; }
   .search-options input, .search-options select { width: 100%; min-width: 0; box-sizing: border-box; }
   input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
@@ -403,6 +403,16 @@ class BasketSearchProvider {
 </style>
 </head>
 <body>
+  <div class="search-options">
+    <label for="topK">Top K</label>
+    <input id="topK" type="number" min="1" step="1" value="10" />
+    <label for="embeddingMethod">Strategy</label>
+    <select id="embeddingMethod">
+      <option value="depth1">depth1 (context)</option>
+      <option value="node">node (own content)</option>
+    </select>
+  </div>
+
   <div class="toolbar">
     <button id="addFiles">Add Files...</button>
     <button id="addCurrent" class="secondary">Add Current File</button>
@@ -415,15 +425,6 @@ class BasketSearchProvider {
   </div>
 
   <div class="section">
-    <div class="search-options">
-      <label for="topK">Top K</label>
-      <input id="topK" type="number" min="1" step="1" value="10" />
-      <label for="embeddingMethod">Strategy</label>
-      <select id="embeddingMethod">
-        <option value="depth1">depth1 (context)</option>
-        <option value="node">node (own content)</option>
-      </select>
-    </div>
     <div class="search-row">
       <input id="query" type="text" placeholder="Ask your Org/Markdown docs..." />
       <button id="search">Search</button>
