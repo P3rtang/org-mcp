@@ -119,10 +119,19 @@ local function toggle_in_basket(path)
   return add_to_basket(abs)
 end
 
--- list_directory returns browser entries for dir: an optional parent entry,
--- then directories (skipping hidden/node_modules) and supported files.
+-- list_directory returns browser entries for dir: a selectable current-dir
+-- entry ('.'), an optional parent entry ('..'), then directories (skipping
+-- hidden/node_modules) and supported files.
 local function list_directory(dir)
   local entries = {}
+  local current = normalize(dir)
+  if current then
+    entries[#entries + 1] = {
+      kind = "directory",
+      name = ".",
+      path = current,
+    }
+  end
   local parent = vim.fn.fnamemodify(dir, ":h")
   if parent ~= "" and parent ~= dir then
     entries[#entries + 1] = {
@@ -265,7 +274,7 @@ function M.open_basket_picker(on_close)
         if entry.kind ~= "parent" then
           marker = selected[entry.path] and "[x] " or "[ ] "
         end
-        local suffix = entry.kind == "directory" and "/" or ""
+        local suffix = entry.kind == "directory" and entry.name ~= "." and "/" or ""
         return {
           value = entry,
           display = marker .. entry.name .. suffix,
@@ -318,7 +327,11 @@ function M.open_basket_picker(on_close)
       return
     end
     if current.kind == "directory" or current.kind == "parent" then
-      refresh_browser(current.path)
+      if current.name == "." then
+        toggle_current()
+      else
+        refresh_browser(current.path)
+      end
       return
     end
     toggle_current()
