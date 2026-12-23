@@ -73,6 +73,11 @@
           ],
           "default": "depth1",
           "description": "Embedding scoring method passed to org-mcp search."
+        },
+        "orgMcpSearch.autoIndexOnAdd": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically generate/update embeddings when files are added to the basket."
         }
       }
     }

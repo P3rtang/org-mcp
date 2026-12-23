@@ -84,11 +84,11 @@ Install the bundled plugins with the CLI:
 
 Both plugins keep the selected file basket in memory and call the stateless `org-mcp search`/`embed` CLI with the basket paths on stdin.
 
-- **VS Code:** reload the window and open **Org MCP Search** in the activity bar. The sidebar lets you add files, add the current file, index the basket, search it, and click results to jump to the matching line. Settings: `orgMcpSearch.binaryPath`, `orgMcpSearch.limit`, `orgMcpSearch.embeddingMethod`.
+- **VS Code:** reload the window and open **Org MCP Search** in the activity bar. The sidebar lets you add files, add the current file, generate embeddings, search it, and click results to jump to the matching line. Adding files generates/updates embeddings automatically; **Generate Embeddings** runs it explicitly for the whole basket. Settings: `orgMcpSearch.binaryPath`, `orgMcpSearch.limit`, `orgMcpSearch.embeddingMethod`, `orgMcpSearch.autoIndexOnAdd` (default `true`).
 - **Neovim:** requires `telescope.nvim`. After restarting Neovim:
   - `:OrgMcpBasket` — two-pane-style Telescope picker (file list on the left, selected basket preview on the right; `<Tab>` toggles, `<Enter>` confirms)
   - `:OrgMcpBasketAdd` / `:OrgMcpBasketList` / `:OrgMcpBasketClear`
-  - `:OrgMcpIndex` — generate/update embeddings for the basket
+  - `:OrgMcpIndex` — generate/update embeddings for the basket (also runs automatically when files are added via the picker or `:OrgMcpBasketAdd`; disable with `setup({ auto_index = false })`)
   - `:OrgMcpSearch [query]` — Telescope results picker; `<Enter>` opens the file at the matching line
   - `:OrgMcpQuickfix [query]` — populate the quickfix list using `--format quickfix`
 

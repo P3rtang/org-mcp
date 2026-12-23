@@ -75,8 +75,15 @@ class BasketSearchProvider {
     if (added > 0) {
       this.state.status = `Added ${added} file${added === 1 ? '' : 's'} to basket.`;
       this.state.error = '';
+      this.postState();
+      const config = vscode.workspace.getConfiguration('orgMcpSearch');
+      if (config.get('autoIndexOnAdd', true)) {
+        this.indexBasket();
+        return;
+      }
+    } else {
+      this.postState();
     }
-    this.postState();
   }
 
   removePath(filePath) {
@@ -228,7 +235,7 @@ class BasketSearchProvider {
     this.state = {
       ...this.state,
       indexing: true,
-      status: `Embedding ${this.basket.length} file(s)...`,
+      status: `Generating embeddings for ${this.basket.length} file(s)...`,
       error: '',
     };
     this.postState();
@@ -345,7 +352,7 @@ class BasketSearchProvider {
   <div class="toolbar">
     <button id="addFiles">Add Files...</button>
     <button id="addCurrent" class="secondary">Add Current File</button>
-    <button id="indexBasket" class="secondary">Index Basket</button>
+    <button id="indexBasket" class="secondary" title="Generate/update embeddings for all basket files">Generate Embeddings</button>
   </div>
 
   <div class="section">
