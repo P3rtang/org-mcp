@@ -174,6 +174,7 @@ func scoreOllama(ctx context.Context, cfg Config, query string, docs []string) (
 		"format": "json",
 		"options": map[string]any{
 			"temperature": 0,
+			"num_ctx":     8192,
 		},
 		"messages": []map[string]string{
 			{
@@ -258,6 +259,20 @@ func parseLLMScores(content string, count int) ([]float64, error) {
 	if err := json.Unmarshal([]byte(content), &withoutIDs); err == nil && len(withoutIDs.Scores) == count {
 		return withoutIDs.Scores, nil
 	}
+	var wrappedByID struct {
+		Scores map[string]float64 `json:"scores"`
+	}
+	if err := json.Unmarshal([]byte(content), &wrappedByID); err == nil && len(wrappedByID.Scores) == count {
+		scores := make([]float64, count)
+		for key, score := range wrappedByID.Scores {
+			id, err := strconv.Atoi(strings.TrimSpace(key))
+			if err != nil || id < 0 || id >= count {
+				return nil, fmt.Errorf("invalid reranker score id %q", key)
+			}
+			scores[id] = score
+		}
+		return scores, nil
+	}
 	var byID map[string]float64
 	if err := json.Unmarshal([]byte(content), &byID); err == nil && len(byID) == count {
 		scores := make([]float64, count)
@@ -270,7 +285,7 @@ func parseLLMScores(content string, count int) ([]float64, error) {
 		}
 		return scores, nil
 	}
-	return nil, fmt.Errorf("could not parse scores from reranker response")
+	return nil, fmt.Errorf("could not parse scores from reranker response: %s", truncateForError(content))
 }
 
 func parseScoreID(raw json.RawMessage) (int, error) {
@@ -346,6 +361,15 @@ func scoreHTTP(ctx context.Context, cfg Config, query string, docs []string) ([]
 		return scores, nil
 	}
 	return nil, fmt.Errorf("could not parse HTTP reranker response")
+}
+
+func truncateForError(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	const limit = 300
+	if len(text) <= limit {
+		return text
+	}
+	return text[:limit] + "…"
 }
 
 func postJSON(ctx context.Context, url, apiKey string, payload any) ([]byte, error) {
