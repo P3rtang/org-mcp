@@ -208,6 +208,7 @@ local function make_previewer(title, lines_for)
     title = function()
       return title
     end,
+    teardown = function() end,
     preview = function(_, entry, status)
       local winid = status and status.layout and status.layout.preview and status.layout.preview.winid
       if not winid or not vim.api.nvim_win_is_valid(winid) then
