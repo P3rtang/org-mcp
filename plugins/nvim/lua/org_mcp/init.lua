@@ -200,7 +200,8 @@ local function telescope()
   local ok_conf, conf = pcall(require, "telescope.config")
   local ok_actions, actions = pcall(require, "telescope.actions")
   local ok_state, action_state = pcall(require, "telescope.actions.state")
-  if not (ok_finders and ok_conf and ok_actions and ok_state) then
+  local ok_sorters, sorters = pcall(require, "telescope.sorters")
+  if not (ok_finders and ok_conf and ok_actions and ok_state and ok_sorters) then
     notify("telescope.nvim failed to load", vim.log.levels.ERROR)
     return nil
   end
@@ -210,6 +211,7 @@ local function telescope()
     conf = conf.values,
     actions = actions,
     action_state = action_state,
+    sorters = sorters,
   }
 end
 
@@ -534,56 +536,40 @@ end
 
 function M.search(query, overrides)
   with_nonempty_basket(function()
-    if not query or vim.trim(query) == "" then
-      input_query("Org MCP semantic search: ", function(input)
-        M.search(input, overrides)
-      end)
-      return
-    end
-    query = vim.trim(query)
     local t = telescope()
     if not t then
       return
     end
     local options = resolve_search_options(overrides)
-    local ok, output = pcall(run_cli, search_args(query, "json", options), table.concat(basket, "\n") .. "\n")
-    if not ok then
-      notify(tostring(output), vim.log.levels.ERROR)
-      return
-    end
-    local decoded_ok, decoded = pcall(decode_json, output)
-    if not decoded_ok then
-      notify(tostring(decoded), vim.log.levels.ERROR)
-      return
-    end
-    local skipped_warnings, search_warnings = split_load_warnings(decoded.warnings)
-    if #skipped_warnings > 0 then
-      load_warnings = skipped_warnings
-    end
-    if #search_warnings > 0 then
-      notify(table.concat(search_warnings, "\n"), vim.log.levels.WARN)
-    end
-    local results = decoded.results or {}
-    if #results == 0 then
-      notify("no matching items")
-      return
-    end
-    local reranked = decoded.reranked == true
+    local initial_query = vim.trim(query or "")
+    local last_query = nil
+    local current_reranked = false
+    local picker
 
-    t.pickers.new({}, {
-      prompt_title = string.format(
-        "Org MCP: %s [top %d, %s, rerank %s] (C-k topK, C-t strategy, C-r rerank)",
-        query,
+    local function make_title()
+      return string.format(
+        "Org MCP [top %d, %s, rerank %s] - Enter search/open, C-k topK, C-t strategy, C-r rerank",
         options.limit,
         options.embedding_method,
         options.rerank and "on" or "off"
-      ),
-      finder = t.finders.new_table({
+      )
+    end
+
+    local function update_title()
+      if picker and picker.layout and picker.layout.prompt and picker.layout.prompt.border then
+        pcall(function()
+          picker.layout.prompt.border:change_title(make_title())
+        end)
+      end
+    end
+
+    local function make_finder(results)
+      return t.finders.new_table({
         results = results,
         entry_maker = function(result)
           local location = result.relative_path ~= "" and result.relative_path or result.file
           local display
-          if reranked then
+          if current_reranked then
             display = string.format(
               "%s:%d  [%s] %s",
               location or "",
@@ -609,12 +595,57 @@ function M.search(query, overrides)
             lnum = tonumber(result.line) or 1,
           }
         end,
-      }),
-      sorter = t.conf.generic_sorter({}),
+      })
+    end
+
+    local function refresh_results(results, reranked)
+      current_reranked = reranked
+      if picker then
+        picker:refresh(make_finder(results))
+        if picker.refresh_previewer then
+          pcall(picker.refresh_previewer, picker)
+        end
+      end
+    end
+
+    local function run_search(search_query)
+      search_query = vim.trim(search_query or "")
+      if search_query == "" then
+        return
+      end
+      local ok, output = pcall(run_cli, search_args(search_query, "json", options), table.concat(basket, "\n") .. "\n")
+      if not ok then
+        notify(tostring(output), vim.log.levels.ERROR)
+        return
+      end
+      local decoded_ok, decoded = pcall(decode_json, output)
+      if not decoded_ok then
+        notify(tostring(decoded), vim.log.levels.ERROR)
+        return
+      end
+      local skipped_warnings, search_warnings = split_load_warnings(decoded.warnings)
+      if #skipped_warnings > 0 then
+        load_warnings = skipped_warnings
+      end
+      if #search_warnings > 0 then
+        notify(table.concat(search_warnings, "\n"), vim.log.levels.WARN)
+      end
+      last_query = search_query
+      local results = decoded.results or {}
+      refresh_results(results, decoded.reranked == true)
+      if #results == 0 then
+        notify("no matching items")
+      end
+    end
+
+    picker = t.pickers.new({}, {
+      prompt_title = make_title(),
+      finder = make_finder({}),
+      sorter = t.sorters.empty(),
       previewer = make_previewer("Result snippet", function(entry)
         local result = entry.value or {}
         local header
-        if reranked then
+        if current_reranked then
           header = string.format("kind: %s", result.kind or "")
         else
           header = string.format("score: %.4f  kind: %s", tonumber(result.score) or 0, result.kind or "")
@@ -639,67 +670,84 @@ function M.search(query, overrides)
         end
         return lines
       end),
-    layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
-    attach_mappings = function(prompt_bufnr, map)
-      local function rerun_with(new_limit, new_method, new_rerank)
-        config.limit = new_limit
-        config.embedding_method = new_method
-        config.rerank = new_rerank
-        t.actions.close(prompt_bufnr)
-        vim.defer_fn(function()
-          M.search(query, {
-            limit = new_limit,
-            embedding_method = new_method,
-            rerank = new_rerank,
-          })
-        end, 10)
-      end
-
-      local function open_result()
-        local entry = t.action_state.get_selected_entry()
-        local path = entry and (entry.filename or (entry.value and entry.value.file))
-        local line = entry and (entry.lnum or (entry.value and entry.value.line)) or 1
-        t.actions.close(prompt_bufnr)
-        if path and path ~= "" then
-          vim.cmd("edit " .. vim.fn.fnameescape(path))
-          pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, tonumber(line) or 1), 0 })
+      layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
+      attach_mappings = function(prompt_bufnr, map)
+        local function open_result()
+          local entry = t.action_state.get_selected_entry()
+          local path = entry and (entry.filename or (entry.value and entry.value.file))
+          local line = entry and (entry.lnum or (entry.value and entry.value.line)) or 1
+          t.actions.close(prompt_bufnr)
+          if path and path ~= "" then
+            vim.cmd("edit " .. vim.fn.fnameescape(path))
+            pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, tonumber(line) or 1), 0 })
+          end
         end
-      end
 
-      local function change_top_k()
-        vim.ui.input({ prompt = "Top K results: ", default = tostring(options.limit) }, function(input)
-          if not input or vim.trim(input) == "" then
+        local function on_enter()
+          local current_query = vim.trim(picker:_get_prompt() or "")
+          if current_query == "" then
             return
           end
-          local limit = tonumber(vim.trim(input))
-          if not limit or limit < 1 or math.floor(limit) ~= limit then
-            notify("top K must be a positive integer", vim.log.levels.WARN)
+          if current_query ~= last_query or not t.action_state.get_selected_entry() then
+            run_search(current_query)
             return
           end
-          rerun_with(limit, options.embedding_method, options.rerank)
-        end)
-      end
+          open_result()
+        end
 
-      local function toggle_strategy()
-        local method = options.embedding_method == "node" and "depth1" or "node"
-        rerun_with(options.limit, method, options.rerank)
-      end
+        local function rerun_with(new_limit, new_method, new_rerank)
+          options.limit = new_limit
+          options.embedding_method = new_method
+          options.rerank = new_rerank
+          config.limit = new_limit
+          config.embedding_method = new_method
+          config.rerank = new_rerank
+          update_title()
+          local current_query = vim.trim(picker:_get_prompt() or last_query or "")
+          if current_query ~= "" then
+            run_search(current_query)
+          end
+        end
 
-      local function toggle_rerank()
-        rerun_with(options.limit, options.embedding_method, not options.rerank)
-      end
+        local function change_top_k()
+          vim.ui.input({ prompt = "Top K results: ", default = tostring(options.limit) }, function(input)
+            if not input or vim.trim(input) == "" then
+              return
+            end
+            local limit = tonumber(vim.trim(input))
+            if not limit or limit < 1 or math.floor(limit) ~= limit then
+              notify("top K must be a positive integer", vim.log.levels.WARN)
+              return
+            end
+            rerun_with(limit, options.embedding_method, options.rerank)
+          end)
+        end
 
-      map("i", "<CR>", open_result)
-      map("n", "<CR>", open_result)
-      map("i", "<C-k>", change_top_k)
-      map("n", "<C-k>", change_top_k)
-      map("i", "<C-t>", toggle_strategy)
-      map("n", "<C-t>", toggle_strategy)
-      map("i", "<C-r>", toggle_rerank)
-      map("n", "<C-r>", toggle_rerank)
-      return true
-    end,
-  }):find()
+        local function toggle_strategy()
+          local method = options.embedding_method == "node" and "depth1" or "node"
+          rerun_with(options.limit, method, options.rerank)
+        end
+
+        local function toggle_rerank()
+          rerun_with(options.limit, options.embedding_method, not options.rerank)
+        end
+
+        map("i", "<CR>", on_enter)
+        map("n", "<CR>", on_enter)
+        map("i", "<C-k>", change_top_k)
+        map("n", "<C-k>", change_top_k)
+        map("i", "<C-t>", toggle_strategy)
+        map("n", "<C-t>", toggle_strategy)
+        map("i", "<C-r>", toggle_rerank)
+        map("n", "<C-r>", toggle_rerank)
+        return true
+      end,
+    })
+    picker:find()
+    if initial_query ~= "" then
+      picker:reset_prompt(initial_query)
+      run_search(initial_query)
+    end
   end)
 end
 

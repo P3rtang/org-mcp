@@ -99,7 +99,7 @@ Both plugins keep the selected file basket in memory and call the stateless `org
   - `:OrgMcpTopK [n]` — set/query the default Top K results (session default from `setup({ limit = 10 })`)
   - `:OrgMcpStrategy [depth1|node]` — set/query the embedding strategy (`depth1` default: items with children; `node`: all items, own content; session default from `setup({ embedding_method = "depth1" })`)
   - `:OrgMcpRerank [on|off]` — set/query reranking (session default from `setup({ rerank = false })`; also `ORG_MCP_RERANK=on` in `.env`)
-  - `:OrgMcpSearch [query]` — Telescope results picker; if the basket is empty it opens the basket file picker first, then continues with the query prompt/search; prompt title shows current Top K/strategy/rerank state; `<Enter>` opens the file at the matching line, `<C-k>` prompts for Top K and reruns, `<C-t>` toggles depth1/node and reruns, `<C-r>` toggles rerank on/off and reruns; score badges are hidden when results were reranked
+  - `:OrgMcpSearch [query]` — single Telescope picker combining the query prompt and results; if the basket is empty it opens the basket file picker first; type a query and press `<Enter>` to run the semantic search, press `<Enter>` again to open the selected result at its line; `<C-k>` changes Top K, `<C-t>` toggles depth1/node, and `<C-r>` toggles rerank—all rerun in the same picker; prompt title shows current Top K/strategy/rerank state; score badges are hidden when results were reranked
   - `:OrgMcpQuickfix [query]` — populate the quickfix list using `--format quickfix`; if the basket is empty it opens the basket picker first
 
 ### Other CLI commands
