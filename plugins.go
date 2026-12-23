@@ -96,7 +96,11 @@ func guardRunningVSCode(editor string, force bool) error {
 	if len(processes) == 0 {
 		return nil
 	}
-	return fmt.Errorf("VS Code appears to be running (%s); quit all VS Code windows completely, then retry (or pass --force)", strings.Join(processes, ", "))
+	summary := processes[0]
+	if len(processes) > 1 {
+		summary = fmt.Sprintf("%s plus %d helper process(es)", summary, len(processes)-1)
+	}
+	return fmt.Errorf("VS Code appears to be running (%s); quit all VS Code windows completely, then retry (or pass --force)", summary)
 }
 
 func runningVSCodeProcesses() []string {
@@ -124,7 +128,7 @@ func runningVSCodeProcesses() []string {
 		}
 		base := strings.ToLower(filepath.Base(argv0))
 		if base == "code" || base == "code-insiders" || base == "codium" || base == "cursor" || strings.Contains(base, "vscode") {
-			found = append(found, fmt.Sprintf("%s pid %d", argv0, pid))
+			found = append(found, fmt.Sprintf("%s (pid %d)", filepath.Base(argv0), pid))
 		}
 	}
 	return found
