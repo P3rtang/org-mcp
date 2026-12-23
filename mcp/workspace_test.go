@@ -58,7 +58,7 @@ func TestFuncOptionsResolvePath(t *testing.T) {
 		want string
 	}{
 		{name: "empty path uses default", path: "", want: options.DefaultPath},
-		{name: "absolute path is untouched", path: "/tmp/absolute.md", want: "/tmp/absolute.md"},
+		{name: "absolute path is untouched", path: filepath.Join(workspace, "..", "absolute.md"), want: filepath.Join(workspace, "..", "absolute.md")},
 		{name: "relative path joins workspace", path: "notes/tasks.md", want: filepath.Join(workspace, "notes/tasks.md")},
 	}
 	for _, tt := range tests {

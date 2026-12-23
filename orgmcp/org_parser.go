@@ -54,6 +54,13 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 
 			indent := len(line) - len(strings.TrimLeft(string(line), " "))
 
+			// Every non-header line is body content, flush-left or
+			// indented alike: plain text, document keywords
+			// (#+TITLE:, ...), named blocks (#±NAME:/BEGIN_SRC) and
+			// tables all reach parseIndentedLine from here. Routing
+			// only indented lines used to Discard every other
+			// flush-left line, so a read+write-back round trip
+			// silently deleted them from the file.
 			switch line[0] {
 			case '*':
 				if header, ok := NewHeaderFromReader(r).Split(); ok {
@@ -67,7 +74,7 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 						return
 					}
 				}
-			case ' ', '-', '|':
+			default:
 				if item, ok := parseIndentedLine(r, option.None[string]()).Split(); ok {
 					if contentIndent != 0 {
 						if contentIndent < indent {
@@ -89,8 +96,6 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 						return
 					}
 				}
-			default:
-				r.Discard()
 			}
 		}
 	}
