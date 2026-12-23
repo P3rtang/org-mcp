@@ -201,7 +201,9 @@ local function telescope()
   local ok_actions, actions = pcall(require, "telescope.actions")
   local ok_state, action_state = pcall(require, "telescope.actions.state")
   local ok_sorters, sorters = pcall(require, "telescope.sorters")
-  if not (ok_finders and ok_conf and ok_actions and ok_state and ok_sorters) then
+  local ok_previewers, previewers = pcall(require, "telescope.previewers")
+  local ok_preview_utils, preview_utils = pcall(require, "telescope.previewers.utils")
+  if not (ok_finders and ok_conf and ok_actions and ok_state and ok_sorters and ok_previewers and ok_preview_utils) then
     notify("telescope.nvim failed to load", vim.log.levels.ERROR)
     return nil
   end
@@ -212,8 +214,12 @@ local function telescope()
     actions = actions,
     action_state = action_state,
     sorters = sorters,
+    previewers = previewers,
+    preview_utils = preview_utils,
   }
 end
+
+local result_preview_ns = vim.api.nvim_create_namespace("org_mcp_result_preview")
 
 local function make_previewer(title, lines_for)
   return {
@@ -638,41 +644,90 @@ function M.search(query, overrides)
       end
     end
 
+    local function make_result_previewer()
+      return t.previewers.new_buffer_previewer({
+        title = "Result file preview",
+        define_preview = function(self, entry)
+          local bufnr = self.state.bufnr
+          if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) or not entry then
+            return
+          end
+          local result = entry.value or {}
+          local path = result.file or entry.filename or ""
+          local info = {}
+          if current_reranked then
+            info[#info + 1] = string.format("kind: %s", result.kind or "")
+          else
+            info[#info + 1] = string.format("score: %.4f  kind: %s", tonumber(result.score) or 0, result.kind or "")
+          end
+          info[#info + 1] = string.format(
+            "location: %s:%d",
+            result.relative_path or result.file or "",
+            tonumber(result.line) or 1
+          )
+          if result.preview and result.preview ~= "" then
+            info[#info + 1] = "preview: " .. result.preview
+          end
+          info[#info + 1] = string.rep("─", 48)
+
+          local file_lines = {}
+          if path ~= "" then
+            local ok, read = pcall(vim.fn.readfile, path)
+            if ok then
+              file_lines = read
+            else
+              file_lines = { "(could not read " .. path .. ")" }
+            end
+          end
+          local lines = {}
+          for _, line in ipairs(info) do
+            lines[#lines + 1] = line
+          end
+          for _, line in ipairs(file_lines) do
+            lines[#lines + 1] = line
+          end
+          if #lines == #info then
+            lines[#lines + 1] = "(empty file)"
+          end
+          local info_count = #info
+
+          vim.bo[bufnr].modifiable = true
+          vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
+          local ft = path ~= "" and vim.filetype.match({ filename = path }) or nil
+          if ft and ft ~= "" then
+            vim.bo[bufnr].filetype = ft
+            pcall(t.preview_utils.highlighter, bufnr, ft, { preview = { treesitter = true } })
+          else
+            vim.bo[bufnr].filetype = "text"
+          end
+          vim.bo[bufnr].modifiable = false
+
+          local source_line = math.max(1, tonumber(result.line) or 1)
+          local target_line = math.min(#lines, info_count + source_line)
+          vim.schedule(function()
+            if not vim.api.nvim_buf_is_valid(bufnr) then
+              return
+            end
+            pcall(vim.api.nvim_buf_clear_namespace, bufnr, result_preview_ns, 0, -1)
+            pcall(vim.hl.range, bufnr, result_preview_ns, "TelescopePreviewLine", { target_line - 1, 0 }, { target_line - 1, -1 })
+            local winid = self.state.winid
+            if winid and vim.api.nvim_win_is_valid(winid) then
+              pcall(vim.api.nvim_win_set_cursor, winid, { target_line, 0 })
+            end
+          end)
+        end,
+        get_buffer_by_name = function(_, entry)
+          local result = entry and entry.value or {}
+          return string.format("%s:%s:%s", result.file or "", tostring(result.line or 1), tostring(result.uid or ""))
+        end,
+      })
+    end
+
     picker = t.pickers.new({}, {
       prompt_title = make_title(),
       finder = make_finder({}),
       sorter = t.sorters.empty(),
-      previewer = make_previewer("Result snippet", function(entry)
-        if not entry then
-          return { "(no result)" }
-        end
-        local result = entry.value or {}
-        local header
-        if current_reranked then
-          header = string.format("kind: %s", result.kind or "")
-        else
-          header = string.format("score: %.4f  kind: %s", tonumber(result.score) or 0, result.kind or "")
-        end
-        local lines = {
-          header,
-          string.format("location: %s:%d", result.relative_path or result.file or "", tonumber(result.line) or 1),
-          "",
-        }
-        if result.preview and result.preview ~= "" then
-          lines[#lines + 1] = result.preview
-          lines[#lines + 1] = ""
-        end
-        local snippet = result.snippet or ""
-        if snippet == "" then
-          lines[#lines + 1] = "(no snippet)"
-        else
-          local normalized = snippet:gsub("\r\n", "\n")
-          for line in (normalized .. "\n"):gmatch("(.-)\n") do
-            lines[#lines + 1] = line
-          end
-        end
-        return lines
-      end),
+      previewer = make_result_previewer(),
       layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
       attach_mappings = function(prompt_bufnr, map)
         local function open_result()
