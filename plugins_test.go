@@ -167,6 +167,10 @@ func TestUninstallPlugin(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(installDir, "extensions.json"), []byte(registry), 0o644); err != nil {
 					t.Fatal(err)
 				}
+				obsolete := `{"p3rtang.org-mcp-search-0.1.0":true,"other.extension-1.0.0":true}`
+				if err := os.WriteFile(filepath.Join(installDir, ".obsolete"), []byte(obsolete), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			},
 			verify: func(t *testing.T, installDir, output string) {
 				t.Helper()
@@ -187,6 +191,17 @@ func TestUninstallPlugin(t *testing.T) {
 				}
 				if len(entries) != 1 || entries[0].Identifier.ID != "other.extension" {
 					t.Errorf("unexpected registry entries after uninstall: %+v", entries)
+				}
+				obsoleteRaw, err := os.ReadFile(filepath.Join(installDir, ".obsolete"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var obsolete map[string]bool
+				if err := json.Unmarshal(obsoleteRaw, &obsolete); err != nil {
+					t.Fatal(err)
+				}
+				if len(obsolete) != 1 || !obsolete["other.extension-1.0.0"] {
+					t.Errorf("unexpected .obsolete entries after uninstall: %+v", obsolete)
 				}
 				if !strings.Contains(output, "Removed VS Code extension") {
 					t.Errorf("uninstall output missing confirmation: %q", output)
