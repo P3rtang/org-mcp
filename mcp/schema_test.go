@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/p3rtang/org-mcp/utils/option"
+	"github.com/p3rtang/org-mcp/utils/result"
 )
 
 type NestedStruct struct {
@@ -168,6 +169,28 @@ func TestOptionStructFieldSchema(t *testing.T) {
 	count := innerProps["count"].(map[string]any)
 	if count["type"] != "integer" {
 		t.Errorf("expected nested Option[int] to have type integer, got %v", count["type"])
+	}
+}
+
+func TestResultFieldSchema(t *testing.T) {
+	type ResultInput struct {
+		Name  result.Result[string] `json:"name,omitempty" jsonschema:"description=Optional name"`
+		Count result.Result[int]    `json:"count,omitempty"`
+	}
+
+	schema := GenerateSchema(ResultInput{})
+	properties := schema["properties"].(map[string]any)
+
+	name, ok := properties["name"].(map[string]any)
+	if !ok || name["type"] != "string" {
+		t.Errorf("expected Result[string] to unwrap to type string, got %v", name)
+	}
+	if name["description"] != "Optional name" {
+		t.Errorf("expected description to survive Result unwrap, got %v", name["description"])
+	}
+	count, ok := properties["count"].(map[string]any)
+	if !ok || count["type"] != "integer" {
+		t.Errorf("expected Result[int] to unwrap to type integer, got %v", count)
 	}
 }
 

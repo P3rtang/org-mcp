@@ -10,7 +10,16 @@ import "reflect"
 // mapping mirrors mcp's generateTypeSchema for the types an
 // Option commonly wraps.
 func (o Option[T]) GetSchema() map[string]any {
-	return schemaOf(reflect.TypeOf(*new(T)))
+	return schemaOf(o.WrappedType())
+}
+
+// WrappedType returns the reflect.Type of T. reflect has no
+// accessor for instantiated type arguments, but a generic
+// method closes over T — so schema generators (and any other
+// reflection-driven consumer) can ask an Option instance what
+// it wraps instead of sniffing type/name strings.
+func (o Option[T]) WrappedType() reflect.Type {
+	return reflect.TypeOf((*T)(nil)).Elem()
 }
 
 func schemaOf(t reflect.Type) map[string]any {

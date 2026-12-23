@@ -12,6 +12,14 @@ type DefinedSchema interface {
 	GetSchema() map[string]any
 }
 
+// wrappedTyper is implemented by generic transparent wrappers
+// (option.Option[T], result.Result[T]): WrappedType reports
+// the wrapped type argument, which reflect cannot otherwise
+// recover from an instantiated generic type.
+type wrappedTyper interface {
+	WrappedType() reflect.Type
+}
+
 type TaggedUnion interface {
 	Tag() string
 	Value() any
@@ -139,23 +147,26 @@ func GenerateSchema(v any) map[string]any {
 	return generateTypeSchema(t)
 }
 
-// optionElemType returns T when t is an instantiated
-// option.Option[T]. reflect exposes no type-argument accessor,
-// but the concrete struct type carries T as its unexported
-// `value` field, whose type reflection can read.
-func optionElemType(t reflect.Type) (reflect.Type, bool) {
-	if t.Kind() != reflect.Struct || t.NumField() != 2 || t.PkgPath() != "github.com/p3rtang/org-mcp/utils/option" || (t.Name() != "Option" && !strings.HasPrefix(t.Name(), "Option[")) {
+// wrappedElemType returns the wrapped type argument when t
+// (dereferenced) is a struct type whose zero-value instances
+// implement wrappedTyper — option.Option[T], result.Result[T].
+func wrappedElemType(t reflect.Type) (reflect.Type, bool) {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
 		return nil, false
 	}
-	field, ok := t.FieldByName("value")
+	wt, ok := reflect.New(t).Elem().Interface().(wrappedTyper)
 	if !ok {
 		return nil, false
 	}
-	return field.Type, true
+	elem := wt.WrappedType()
+	return elem, elem != nil
 }
 
 func generateTypeSchema(t reflect.Type) map[string]any {
-	if elem, ok := optionElemType(t); ok {
+	if elem, ok := wrappedElemType(t); ok {
 		return generateTypeSchema(elem)
 	}
 
