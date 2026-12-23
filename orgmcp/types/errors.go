@@ -31,4 +31,6 @@ const (
 	EMBED_PARSE_FAILED        = "ERROR | org-mcp embed: failed to parse %s: %v"
 	EMBED_GENERATE_FAILED     = "ERROR | org-mcp embed: failed to generate embeddings for %s: %v"
 	INVALID_EXPORT_DETAIL     = "ERROR | org-mcp export: invalid detail `%s`; expected full or clean"
+	SQL_TABLE_DROPPED         = "ERROR | SQL statement dropped table `%s`; refusing to read back a dropped table - use DELETE to remove rows instead"
+	SQL_AMBIGUOUS_ALIAS       = "ERROR | SQL statement modified multiple table aliases (%s) differently; refusing ambiguous read-back - target one table name per statement"
 )

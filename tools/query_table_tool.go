@@ -21,10 +21,11 @@ type QueryTableInput struct {
 }
 
 type TableApplyResult struct {
-	rows  []table.TableRow
-	types string
-	raw   string
-	err   error
+	rows    []table.TableRow
+	types   string
+	raw     string
+	err     error
+	mutated bool
 }
 
 type QueryTableUnion struct {
@@ -107,13 +108,14 @@ func (q *QueryTableSql) Apply(ctx context.Context) (res TableApplyResult) {
 		return
 	}
 
-	result, err := t.Query(q.Query)
+	result, mutated, err := t.Query(q.Query)
 	if err != nil {
 		res.err = err
 		return
 	}
 
 	res.raw = result
+	res.mutated = mutated
 
 	return
 }
@@ -152,7 +154,7 @@ func (q *QueryTableSimple) Apply(ctx context.Context) (res TableApplyResult) {
 
 var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 	Name:        "query_table",
-	Description: "Query a table by uid, as CSV rows (one per element). method simple (column/range selection) for most reads; method sql (SQLite dialect; the table is available as a SQL table) when calculations are needed. A file's #+TYPE: line appears as a leading hint row unless hide_types; columns limits returned columns.",
+	Description: "Query a table by uid, as CSV rows (one per element). method simple (column/range selection) for most reads; method sql (SQLite dialect) when calculations are needed: the table is available under its full uid, its short #+NAME:, and `t`; column types come from the #+TYPE: row. SELECT-like statements are read-only; INSERT/UPDATE/DELETE/ALTER execute and read back into the table, persisted to the file on write-back (later queries in the same call see the edits). A file's #+TYPE: line appears as a leading hint row unless hide_types; columns limits returned columns.",
 	Callback: func(ctx context.Context, input QueryTableInput, options mcp.FuncOptions) (resp []any, err error) {
 		path := options.ResolvePath(input.Path)
 
@@ -163,8 +165,10 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 
 		ctx = context.WithValue(ctx, "orgfile", orgFile)
 
+		mutated := false
 		for _, q := range input.Queries {
 			res := q.Value.Value().Apply(ctx)
+			mutated = mutated || res.mutated
 			if res.err != nil {
 				// Append the message, not the error value: a raw
 				// error marshals to {} over JSON, making failures
@@ -194,10 +198,12 @@ var QueryTableTool = mcp.GenericTool[QueryTableInput]{
 			}
 		}
 
-		// Org write-back persists load-time ID assignment. Markdown IDs
-		// are deterministic, so read-only table queries leave the source
-		// byte-identical.
-		if orgFile.FileType() != orgmcp.MarkdownFileType {
+		// Write-back persists load-time Org ID assignment and any
+		// SQL mutations read back into tables. Read-only Markdown
+		// queries still skip the write (Markdown IDs are
+		// deterministic, so the source stays byte-identical), but a
+		// mutating SQL statement on a Markdown table persists too.
+		if orgFile.FileType() != orgmcp.MarkdownFileType || mutated {
 			diff, err := mcp.WriteOrgFileToDisk(ctx, orgFile, path)
 			if input.ShowDiff {
 				resp = append(resp, diff)
