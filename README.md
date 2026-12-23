@@ -31,17 +31,39 @@ The default mode. Connect org-mcp to your AI editor (Zed, VS Code, Cursor, etc.)
 
 When running in MCP mode, the server listens for JSON-RPC messages on stdin and responds on stdout. This is the mode to use when integrating with AI assistants.
 
+Relative paths and the default `./.tasks.org` resolve against a *workspace root*. Some harnesses (notably VS Code) launch MCP servers with the server's install directory as cwd, so the server also captures the workspace the client reports at `initialize` time (`workspaceFolders`/`rootUri`). Precedence: explicit `--workspace <dir>` flag > client-reported workspace > process cwd. The resolved workspace also drives the index `PROJECT` label and `.env` loading (see below).
+
 ### Export Mode (`export`)
 
 Convert Org files to Markdown for sharing or publishing.
 
 ```bash
-# Export to markdown (default input: .tasks.org, default output: out.md)
+# Export to markdown (default input: .tasks.org, output: stdout)
 ./org-mcp export
 
 # Custom input/output
 ./org-mcp export --input my-tasks.org --output README.md
+
+# Strip tracking comments (IDs, properties, schedules, block names)
+./org-mcp export -i my-tasks.org --detail clean
+
+# Export every item as a CSV table instead of Markdown
+./org-mcp export -i my-tasks.org -f table
 ```
+
+Flags: `-i/--input`, `-o/--output`, `-f/--format` (`markdown` default, or `table`), and `--detail full|clean` (default `full` keeps the tracking comments write-back needs; `clean` strips them for human-facing output). Input format is selected by extension (`.org`, `.md`, `.markdown`); in-place Org→Markdown export onto the same path is refused.
+
+### Other CLI commands
+
+```bash
+./org-mcp embed -i .tasks.org        # (re)generate embeddings, mirroring them into the index
+./org-mcp prune-index                # forget registered files that no longer exist on disk
+./org-mcp prune-index --all          # clear the whole index (files are never touched)
+./org-mcp migrate-index              # apply/report SQLite index migrations
+./org-mcp migrate-index down         # roll back the latest index migration
+```
+
+`--workspace <dir>` is a persistent flag for `serve`/`export` (works before or after the subcommand) and pins the workspace root described above.
 
 MCP tools also accept `.md` / `.markdown` file paths directly: files are parsed with
 the Markdown front-end and edits are written back as Markdown, so exported files
@@ -54,12 +76,16 @@ can be edited and managed without a separate import step.
 | `manage_header` | Create, update, remove headers with full status tracking (TODO -> PROG -> DONE) |
 | `manage_bullet` | Add, remove, complete, toggle checklist items |
 | `manage_text` | Add or update plain text content within headers |
-| `query_items` | Query headers with filters and return token-efficient CSV |
-| `vector_search` | Semantic search across all headers using embeddings |
+| `manage_code_block` | Add, update, remove `#+BEGIN_SRC` blocks (named blocks included) |
+| `manage_table` | Create tables and add/update/remove rows and columns |
+| `query_table` | Read tables by range/column selectors, or with SQL — `SELECT` queries calculate; `INSERT`/`UPDATE`/`DELETE`/`ALTER` execute **and persist back** into the table and file (typed by the `#+TYPE:` row, under the full uid, short name, or `t`) |
+| `query_items` | Query items with filters (status/tags/text/date), pagination, and return token-efficient CSV |
+| `vector_search` | Semantic search using embeddings (`item` and `depth1` rows, max-scored) |
 | `regenerate_embeddings` | Regenerate the embeddings file so `vector_search` sees recent edits |
-| `search_memory` | Search across every org file registered in the central SQLite index (tags/status/text filters, optional semantic ranking) |
+| `search_memory` | Search across every org file registered in the central SQLite index (tags/status/text filters, optional semantic ranking, optional header-aggregation trial) |
+| `status_overview` | Get a summary of task statuses and a list of tags in use |
 
-Embeddings are generated with the `regenerate_embeddings` tool (or the equivalent `./org-mcp embed` CLI command) against a local Ollama server (`/api/embed`). Each source gets a sibling `<source>_embeddings.json` file (for example `tasks.org_embeddings.json` and `tasks.md_embeddings.json`, so sibling Org/Markdown files do not collide; legacy Org `tasks_embeddings.json` files are still read). Unchanged items reuse their previous vectors (tracked in a `<source>_embeddings.hashes.json` sidecar), so regenerating after small edits is fast; a first generation still embeds every item before returning, which can take a while on larger files and may hit tool-call timeouts in some harnesses — for large org files prefer the CLI. The model defaults to `qwen3-embedding:0.6b` and can be changed with the `ORG_MCP_EMBED_MODEL` environment variable (e.g. `embeddinggemma`); `ORG_MCP_OLLAMA_URL` overrides the endpoint (default `http://localhost:11434`). The same environment must be set for the server process so `vector_search` queries use the same model. Switching models requires regenerating embeddings — vectors from different models are not comparable.
+Embeddings are generated with the `regenerate_embeddings` tool (or the equivalent `./org-mcp embed` CLI command) against a local Ollama server (`/api/embed`). Each source gets a sibling `<source>_embeddings.json` file (for example `tasks.org_embeddings.json` and `tasks.md_embeddings.json`, so sibling Org/Markdown files do not collide; legacy Org `tasks_embeddings.json` files are still read). Unchanged items reuse their previous vectors (tracked in a `<source>_embeddings.hashes.json` sidecar), so regenerating after small edits is fast; a first generation still embeds every item before returning, which can take a while on larger files and may hit tool-call timeouts in some harnesses — for large org files prefer the CLI. The model defaults to `qwen3-embedding:0.6b` and can be changed with the `ORG_MCP_EMBED_MODEL` environment variable (e.g. `embeddinggemma`); `ORG_MCP_OLLAMA_URL` overrides the endpoint (default `http://localhost:11434`). The same environment must be set for the server process so `vector_search` queries use the same model. Switching models requires regenerating embeddings — vectors from different models are not comparable. At session start (MCP `initialize`) the server also background-refreshes stale embeddings for index files registered under its project — incrementally, and only for files that already have a hashes sidecar (cold first generations stay explicit); disable with `ORG_MCP_AUTO_EMBED=off`.
 
 ### Embedding methods
 
@@ -76,13 +102,15 @@ On top of per-item scoring, `search_memory` offers an opt-in trial (`header_aggr
 
 The server also reads `.env` files, layered by ascending precedence: the per-user global config (`<UserConfigDir>/org-mcp/.env` — `%AppData%\org-mcp\.env` on Windows, `~/.config/org-mcp/.env` elsewhere), then a local `.env` in the working directory / client workspace, then variables already set in the real environment (which always win). See `.env.example` for the template. Bullet markers are configurable there: plain bullets render with `*` by default (visually distinct from checkbox bullets, which render with `-`); `ORG_MCP_PLAIN_BULLET_MARKER` and `ORG_MCP_CHECKBOX_BULLET_MARKER` accept `star`, `dash`, or `keep` (preserve the bullet's existing marker on conversion); parsed bullets always keep the marker used in the source file.
 
-Every file the server loads or writes is also registered in a central SQLite index (`<user cache>/org-mcp/index.sqlite`, override with `ORG_MCP_INDEX_DB`, disable with `off`), holding all items with tags/status as indexed columns plus embeddings mirrored at regeneration time. `search_memory` queries that index across all known files; before searching it refreshes files whose mtime/size changed (hand edits included), never creating embeddings implicitly — `regenerate_embeddings` stays the only place vectors are made. Files that have vanished from disk are excluded from search but kept registered; `./org-mcp prune-index` forgets them entirely, and `./org-mcp prune-index --all` empties the index (org files and their sibling embeddings files are untouched either way). Schema changes ship as numbered migrations (`orgmcp/sqlite/indexdb/migrations/`, applied on open and tracked in `schema_migrations`); `./org-mcp migrate-index` applies and reports them explicitly. `search_memory` results carry a `PROJECT` column (basename of the working directory of the server that registered the file) and accept a `scope` of `all` (default), `path` (restrict to `path`/`paths`) or `project` (restrict to one project label, defaulting to this server's own).
-| `status_overview` | Get a summary of task statuses and a list of tags in use |
+Every file the server loads or writes is also registered in a central SQLite index (`<user cache>/org-mcp/index.sqlite`, override with `ORG_MCP_INDEX_DB`, disable with `off`), holding all items with tags/status as indexed columns plus embeddings mirrored at regeneration time. `search_memory` queries that index across all known files; before searching it refreshes files whose mtime/size changed (hand edits included), never creating embeddings implicitly — `regenerate_embeddings` stays the only place vectors are made. Files that have vanished from disk are excluded from search but kept registered; `./org-mcp prune-index` forgets them entirely, and `./org-mcp prune-index --all` empties the index (org files and their sibling embeddings files are untouched either way). Schema changes ship as numbered migrations (`orgmcp/sqlite/indexdb/migrations/`, applied on open and tracked in `schema_migrations`); `./org-mcp migrate-index` applies and reports them explicitly. `search_memory` results carry a `PROJECT` column (basename of the workspace root resolved by the server that registered the file — see workspace resolution above) and accept a `scope` of `all` (default), `path` (restrict to `path`/`paths`) or `project` (restrict to one project label, defaulting to this server's own).
 
 - **Full support for basic org mode items**: Properties, tags, scheduled/deadline dates, CLOSED timestamps
 - **CSV Output**: All query results return CSV for maximum token efficiency
 - **ID Persistence**: Stable UIDs for headers that survive across operations
 - **Structured Metadata**: Automatic property drawer management
+- **Markdown round-trip**: `.md` files are first-class (same tools, Markdown written back; blank lines preserved as items)
+- **SQL table editing**: `query_table` SQL mutations persist into the table structure and file, typed by `#+TYPE:`
+- **Memory search**: every loaded file joins a central SQLite index, searchable across files/projects without naming paths
 
 ## Quick Start
 
@@ -123,6 +151,8 @@ Use the MCP client extension and configure:
   }
 }
 ```
+
+(VS Code launches MCP servers with the install directory as cwd; org-mcp detects the workspace from the client at startup, so no extra config is normally needed. Pin it explicitly with `"args": ["--workspace", "/path/to/project", "serve"]` if your harness reports no workspace.)
 
 ### 3. Start Chatting with AI
 
@@ -192,7 +222,15 @@ AI: What is scheduled for next week?
 
 | Variable | Description |
 |----------|-------------|
+| `ORG_MCP_EMBED_MODEL` | Embedding model (default `qwen3-embedding:0.6b`); switching requires regenerating embeddings |
+| `ORG_MCP_OLLAMA_URL` | Ollama endpoint (default `http://localhost:11434`) |
+| `ORG_MCP_AUTO_EMBED` | Set to `off` to disable the session-start background embeddings refresh |
+| `ORG_MCP_INDEX_DB` | Central index path (default `<user cache>/org-mcp/index.sqlite`); `off` disables the index |
+| `ORG_MCP_PLAIN_BULLET_MARKER` | Marker for created plain bullets: `star` (default), `dash`, or `keep` |
+| `ORG_MCP_CHECKBOX_BULLET_MARKER` | Marker for created checkbox bullets: `dash` (default), `star`, or `keep` |
 | `MARKDOWN_COLOR` | Render markdown with github compatible colors |
+
+Most of these can also be set in a `.env` file (global config < local cwd/workspace `.env` < real environment) — see `.env.example`.
 
 ## Command-Line Options
 
