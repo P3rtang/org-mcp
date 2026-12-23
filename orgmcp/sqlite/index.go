@@ -125,10 +125,44 @@ func (ix *Index) Close() error {
 // stamp every file with a meaningless project label.
 var projectOverride string
 
+// workspaceRootOverride, when set, is the absolute workspace root stored
+// on indexed files alongside the project label. An empty override falls
+// back to the absolute cwd.
+var workspaceRootOverride string
+
 // SetProjectNameOverride pins the project label ProjectName
 // returns ("" clears the override and falls back to cwd basename).
 func SetProjectNameOverride(name string) {
 	projectOverride = name
+}
+
+// SetWorkspaceRootOverride pins the absolute workspace root stored on
+// indexed files ("" clears the override and falls back to cwd).
+func SetWorkspaceRootOverride(root string) {
+	root = strings.TrimSpace(root)
+	if root != "" {
+		if abs, err := filepath.Abs(root); err == nil {
+			root = filepath.Clean(abs)
+		}
+	}
+	workspaceRootOverride = root
+}
+
+// WorkspaceRoot is the absolute workspace root stored for files this
+// process (re)indexes: the client-reported workspace when known, else
+// the absolute cwd.
+func WorkspaceRoot() string {
+	if workspaceRootOverride != "" {
+		return workspaceRootOverride
+	}
+	cwd, err := os.Getwd()
+	if err != nil || cwd == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(cwd); err == nil {
+		return filepath.Clean(abs)
+	}
+	return cwd
 }
 
 // ProjectName is the PROJECT label stored for files this process
@@ -250,7 +284,8 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 	q := ix.q.WithTx(tx)
 
 	if err := q.UpsertFile(ctx, indexdb.UpsertFileParams{
-		Path: key, Name: of.Name(), Project: ProjectName(), Mtime: mtime, Size: size, IndexedAt: time.Now().UnixNano(),
+		Path: key, Name: of.Name(), Project: ProjectName(), WorkspaceRoot: WorkspaceRoot(),
+		Mtime: mtime, Size: size, IndexedAt: time.Now().UnixNano(),
 	}); err != nil {
 		return err
 	}
@@ -296,10 +331,81 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 	return tx.Commit()
 }
 
+func embeddingFileKey(filePath string) string {
+	if abs, err := filepath.Abs(filePath); err == nil {
+		return abs
+	}
+	return filePath
+}
+
+// LoadEmbeddings returns the stored item/depth1 vectors and content hashes
+// for one file under the current embedding model. Empty maps mean the file
+// has never been embedded with this model.
+func (ix *Index) LoadEmbeddings(filePath string) (map[string]embeddings.Embedding, map[string]string, error) {
+	vectors := make(map[string]embeddings.Embedding)
+	hashes := make(map[string]string)
+	if ix == nil {
+		return vectors, hashes, fmt.Errorf("index is disabled")
+	}
+	rows, err := ix.db.QueryContext(context.Background(),
+		`SELECT uid, method, vector, content_hash FROM embeddings WHERE file_path = ? AND model = ?`,
+		embeddingFileKey(filePath), embeddings.Model(),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var uid, method, contentHash string
+		var blob []byte
+		if err := rows.Scan(&uid, &method, &blob, &contentHash); err != nil {
+			return nil, nil, err
+		}
+		key := embeddings.MethodKey(uid, method)
+		vectors[key] = decodeVector(blob)
+		hashes[key] = contentHash
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	return vectors, hashes, nil
+}
+
+// SaveEmbeddings atomically replaces one file's embedding rows for the
+// current model with the supplied vectors and hashes.
+func (ix *Index) SaveEmbeddings(filePath string, vectors map[string]embeddings.Embedding, hashes map[string]string) error {
+	if ix == nil {
+		return fmt.Errorf("index is disabled")
+	}
+	key := embeddingFileKey(filePath)
+	tx, err := ix.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRow(`SELECT 1 FROM files WHERE path = ?`, key).Scan(&exists); err != nil {
+		return fmt.Errorf("cannot save embeddings for unindexed file %s: %w", key, err)
+	}
+	if _, err := tx.Exec(`DELETE FROM embeddings WHERE file_path = ? AND model = ?`, key, embeddings.Model()); err != nil {
+		return err
+	}
+	for methodKey, vector := range vectors {
+		uid, method := embeddings.SplitMethodKey(methodKey)
+		if _, err := tx.Exec(
+			`INSERT INTO embeddings (file_path, uid, model, method, dim, vector, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			key, uid, embeddings.Model(), method, len(vector), encodeVector(vector), hashes[methodKey],
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // IndexEmbeddings mirrors a file's sibling embeddings JSON into the
-// index (called after regenerate_embeddings and after heal-on-search
-// regeneration). Each vector is stored with the content hash it was
-// computed from, so later edits invalidate it on refresh.
+// index (legacy import path and tests). New generation writes directly
+// through SaveEmbeddings.
 func (ix *Index) IndexEmbeddings(of *orgmcp.OrgFile) error {
 	if ix == nil || of == nil || of.Name() == "" {
 		return nil

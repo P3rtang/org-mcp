@@ -210,28 +210,29 @@ func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
 	return snapshots
 }
 
-// GenerateEmbeddings embeds every top-level item whose rendered content
-// changed since the previous generation (unchanged items reuse their stored
-// vector) and writes the resulting map to the sibling
-// <name>_embeddings.json file that VectorSearch reads, plus the hash
-// sidecar. Embedding every item in one request is slow on large files and
-// can exceed harness tool-call timeouts; incremental regeneration keeps
-// repeat runs after small edits fast, while a first generation (or a model
-// switch, which invalidates the cache) still embeds everything.
+// GenerateEmbeddings embeds every item whose rendered content changed since
+// the previous generation and writes sibling sidecar files (legacy/fallback
+// storage when no central embedding store is supplied).
+func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
+	return of.GenerateEmbeddingsWithStore(nil)
+}
+
+// GenerateEmbeddingsWithStore is GenerateEmbeddings backed by a central
+// EmbeddingStore (the SQLite index). Unchanged items reuse stored vectors by
+// content hash; only new/changed rows are sent to the embedder. Legacy sibling
+// sidecars are read once as a migration cache when the store has no rows yet.
+// When store is nil, the legacy sibling sidecar files are written instead.
+//
 // generateEmbeddingsMu serializes generation across callers
 // (regenerate_embeddings, session-start auto-refresh, and the
-// heal-on-search path) so concurrent searches cannot truncate
-// each other's sibling embeddings file mid-write.
+// heal-on-search path).
 var generateEmbeddingsMu sync.Mutex
 
-func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
+func (of *OrgFile) GenerateEmbeddingsWithStore(store EmbeddingStore) (EmbeddingStats, error) {
 	generateEmbeddingsMu.Lock()
 	defer generateEmbeddingsMu.Unlock()
 
 	stats := EmbeddingStats{}
-
-	fileName := EmbeddingsFileNameFor(of.name)
-	hashesFileName := EmbeddingsHashesFileNameFor(of.name)
 
 	currentHashes := make(map[string]string)
 	contents := make(map[string]string)
@@ -260,36 +261,25 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 		}
 	}
 
-	// Load the previous generation, if any, and trust it only when the
-	// sidecar matches the current model/endpoint. Org files written by
-	// older versions stored <base>_embeddings.json without the .org
-	// extension; read that legacy pair as a cache, then migrate by writing
-	// the new extension-qualified filenames.
-	cacheHashesFile, cacheVectorsFile := hashesFileName, fileName
-	if _, err := os.Stat(cacheHashesFile); err != nil {
-		if legacyHashes := legacyEmbeddingsHashesFileNameFor(of.name); legacyHashes != "" {
-			if legacyVectors := legacyEmbeddingsFileNameFor(of.name); legacyVectors != "" {
-				if _, hashErr := os.Stat(legacyHashes); hashErr == nil {
-					if _, vecErr := os.Stat(legacyVectors); vecErr == nil {
-						cacheHashesFile, cacheVectorsFile = legacyHashes, legacyVectors
-					}
-				}
-			}
-		}
-	}
 	cachedVectors := make(map[string]embeddings.Embedding)
 	cachedHashes := make(map[string]string)
-	if raw, err := os.ReadFile(cacheHashesFile); err == nil {
-		var sidecar embeddingHashes
-		if json.Unmarshal(raw, &sidecar) == nil &&
-			sidecar.Model == embeddings.Model() &&
-			sidecar.OllamaURL == embeddings.BaseURL() {
-			if rawVectors, err := os.ReadFile(cacheVectorsFile); err == nil {
-				if json.Unmarshal(rawVectors, &cachedVectors) == nil {
-					cachedHashes = sidecar.Hashes
-				}
-			}
+	if store != nil {
+		storedVectors, storedHashes, err := store.LoadEmbeddings(of.name)
+		if err != nil {
+			return stats, err
 		}
+		if storedVectors != nil {
+			cachedVectors = storedVectors
+		}
+		if storedHashes != nil {
+			cachedHashes = storedHashes
+		}
+		if len(cachedVectors) == 0 {
+			// One-time lazy migration from legacy sibling files.
+			cachedVectors, cachedHashes = loadSiblingEmbeddingCache(of.name)
+		}
+	} else {
+		cachedVectors, cachedHashes = loadSiblingEmbeddingCache(of.name)
 	}
 
 	embedMap := make(map[string]embeddings.Embedding, len(contents))
@@ -319,6 +309,17 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 		stats.Generated = len(toGenerateContents)
 	}
 
+	if store != nil {
+		if stats.Generated > 0 || len(embedMap) != len(cachedVectors) {
+			if err := store.SaveEmbeddings(of.name, embedMap, currentHashes); err != nil {
+				return stats, err
+			}
+		}
+		return stats, nil
+	}
+
+	fileName := EmbeddingsFileNameFor(of.name)
+	hashesFileName := EmbeddingsHashesFileNameFor(of.name)
 	if err := writeJSONFile(fileName, embedMap); err != nil {
 		return stats, err
 	}
@@ -332,6 +333,38 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 	}
 
 	return stats, nil
+}
+
+func loadSiblingEmbeddingCache(source string) (map[string]embeddings.Embedding, map[string]string) {
+	cacheVectorsFile := EmbeddingsFileNameFor(source)
+	cacheHashesFile := EmbeddingsHashesFileNameFor(source)
+	if _, err := os.Stat(cacheHashesFile); err != nil {
+		if legacyHashes := legacyEmbeddingsHashesFileNameFor(source); legacyHashes != "" {
+			if legacyVectors := legacyEmbeddingsFileNameFor(source); legacyVectors != "" {
+				if _, hashErr := os.Stat(legacyHashes); hashErr == nil {
+					if _, vecErr := os.Stat(legacyVectors); vecErr == nil {
+						cacheHashesFile, cacheVectorsFile = legacyHashes, legacyVectors
+					}
+				}
+			}
+		}
+	}
+	vectors := make(map[string]embeddings.Embedding)
+	hashes := make(map[string]string)
+	if raw, err := os.ReadFile(cacheHashesFile); err == nil {
+		var sidecar embeddingHashes
+		if json.Unmarshal(raw, &sidecar) == nil &&
+			sidecar.Model == embeddings.Model() &&
+			sidecar.OllamaURL == embeddings.BaseURL() {
+			if rawVectors, err := os.ReadFile(cacheVectorsFile); err == nil {
+				if json.Unmarshal(rawVectors, &vectors) == nil {
+					hashes = sidecar.Hashes
+					return vectors, hashes
+				}
+			}
+		}
+	}
+	return nil, nil
 }
 
 func writeJSONFile(fileName string, value any) error {

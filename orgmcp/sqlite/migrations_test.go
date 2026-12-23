@@ -30,7 +30,7 @@ func hasEmbeddingsMethodColumn(t *testing.T, db *sql.DB) bool {
 	return false
 }
 
-func hasProjectColumn(t *testing.T, db *sql.DB) bool {
+func hasFilesColumn(t *testing.T, db *sql.DB, column string) bool {
 	t.Helper()
 	rows, err := db.Query(`PRAGMA table_info(files)`)
 	if err != nil {
@@ -45,11 +45,19 @@ func hasProjectColumn(t *testing.T, db *sql.DB) bool {
 		if err := rows.Scan(&cid, &name, &typ, &notNull, &dflt, &pk); err != nil {
 			t.Fatal(err)
 		}
-		if name == "project" {
+		if name == column {
 			return true
 		}
 	}
 	return false
+}
+
+func hasProjectColumn(t *testing.T, db *sql.DB) bool {
+	return hasFilesColumn(t, db, "project")
+}
+
+func hasWorkspaceRootColumn(t *testing.T, db *sql.DB) bool {
+	return hasFilesColumn(t, db, "workspace_root")
 }
 
 // An old-shape database (files without project) is migrated up on
@@ -82,17 +90,28 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	}
 	defer ix.Close()
 
-	if !hasProjectColumn(t, ix.db) {
-		t.Fatal("expected project column after open-time migration up")
+	if !hasProjectColumn(t, ix.db) || !hasWorkspaceRootColumn(t, ix.db) {
+		t.Fatal("expected project and workspace_root columns after open-time migration up")
 	}
-	if applied, total, err := ix.MigrationStatus(); err != nil || applied != 2 || total != 2 {
-		t.Fatalf("after up: applied=%d total=%d err=%v, want 2/2", applied, total, err)
+	if applied, total, err := ix.MigrationStatus(); err != nil || applied != 3 || total != 3 {
+		t.Fatalf("after up: applied=%d total=%d err=%v, want 3/3", applied, total, err)
 	}
 	if !hasEmbeddingsMethodColumn(t, ix.db) {
 		t.Fatal("expected embeddings.method column after migration up")
 	}
 
 	version, err := ix.MigrateDown()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != "0003_files_workspace_root" {
+		t.Errorf("rolled back %q, want 0003_files_workspace_root", version)
+	}
+	if hasWorkspaceRootColumn(t, ix.db) {
+		t.Error("workspace_root column still present after migration down")
+	}
+
+	version, err = ix.MigrateDown()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,13 +137,13 @@ func TestMigrationsUpDownUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Errorf("expected 2 migrations re-applied, got %d", n)
+	if n != 3 {
+		t.Errorf("expected 3 migrations re-applied, got %d", n)
 	}
 	if !hasEmbeddingsMethodColumn(t, ix.db) {
 		t.Error("embeddings.method column missing after migration up again")
 	}
-	if !hasProjectColumn(t, ix.db) {
-		t.Error("project column missing after migration up again")
+	if !hasProjectColumn(t, ix.db) || !hasWorkspaceRootColumn(t, ix.db) {
+		t.Error("project/workspace_root columns missing after migration up again")
 	}
 }

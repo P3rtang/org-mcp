@@ -20,8 +20,9 @@ var searchCmd = cobra.Command{
 	Use:   "search <query>",
 	Short: "Semantic search over Org/Markdown files using their embeddings",
 	Long: `
-Searches the supplied .org/.md/.markdown files or directories using their
-sibling embedding files. Paths are supplied with repeatable --paths flags
+Searches the supplied .org/.md/.markdown files or directories using the
+stored embeddings (central SQLite store; legacy sibling sidecars when
+ORG_MCP_INDEX_DB=off). Paths are supplied with repeatable --paths flags
 or with --paths-from (newline-separated paths, or "-" for stdin).
 
 Output formats: table (default, human-readable), json (machine-readable
@@ -111,7 +112,20 @@ func parsePathList(data []byte) ([]string, error) {
 	return paths, nil
 }
 
+func setWorkspaceIndexScope(workspace string) {
+	if strings.TrimSpace(workspace) == "" {
+		return
+	}
+	abs, err := filepath.Abs(workspace)
+	if err != nil {
+		return
+	}
+	sqlite.SetWorkspaceRootOverride(abs)
+	sqlite.SetProjectNameOverride(filepath.Base(abs))
+}
+
 func runSearchCLI(ctx context.Context, query string, paths []string, pathsFrom string, limit int, workspace string, format string, embeddingMethod string, stdin io.Reader, stdout, stderr io.Writer) error {
+	setWorkspaceIndexScope(workspace)
 	switch format {
 	case "":
 		format = searchFormatTable
@@ -218,6 +232,7 @@ type EmbedResponse struct {
 }
 
 func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON bool, stdout, stderr io.Writer) error {
+	setWorkspaceIndexScope(workspace)
 	if len(entries) == 0 {
 		return fmt.Errorf("at least one --paths or --paths-from entry is required")
 	}
@@ -241,6 +256,13 @@ func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON
 			base = abs
 		}
 	}
+	ix, ixErr := sqlite.OpenIndex()
+	if ixErr != nil {
+		return ixErr
+	}
+	if ix != nil {
+		defer ix.Close()
+	}
 	failures := 0
 	for _, file := range files {
 		orgFile, loadErr := mcp.LoadOrgFile(ctx, file)
@@ -258,15 +280,17 @@ func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON
 				continue
 			}
 		}
-		stats, genErr := orgFile.GenerateEmbeddings()
+		var stats orgmcp.EmbeddingStats
+		var genErr error
+		if ix != nil {
+			stats, genErr = orgFile.GenerateEmbeddingsWithStore(ix)
+		} else {
+			stats, genErr = orgFile.GenerateEmbeddings()
+		}
 		if genErr != nil {
 			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, genErr))
 			failures++
 			continue
-		}
-		if ix, ixErr := sqlite.OpenIndex(); ixErr == nil && ix != nil {
-			_ = ix.IndexEmbeddings(orgFile)
-			ix.Close()
 		}
 		abs, absErr := filepath.Abs(file)
 		if absErr != nil {
@@ -278,13 +302,17 @@ func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON
 				relative = filepath.ToSlash(rel)
 			}
 		}
+		embeddingsFile := orgFile.EmbeddingsFileName()
+		if ix != nil {
+			embeddingsFile = sqlite.IndexPath()
+		}
 		response.Files = append(response.Files, EmbedFileResult{
 			File:           abs,
 			RelativePath:   relative,
 			Items:          stats.Total,
 			Generated:      stats.Generated,
 			Reused:         stats.Reused,
-			EmbeddingsFile: orgFile.EmbeddingsFileName(),
+			EmbeddingsFile: embeddingsFile,
 		})
 	}
 	if len(response.Files) == 0 && failures > 0 {

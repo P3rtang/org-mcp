@@ -456,19 +456,21 @@ func (q *Queries) UpsertEmbedding(ctx context.Context, arg UpsertEmbeddingParams
 }
 
 const upsertFile = `-- name: UpsertFile :exec
-INSERT INTO files (path, name, project, mtime, size, missing, indexed_at)
+INSERT INTO files (path, name, project, workspace_root, mtime, size, missing, indexed_at)
 VALUES (
 	?1,
 	?2,
 	?3,
 	?4,
 	?5,
+	?6,
 	0,
-	?6
+	?7
 )
 ON CONFLICT(path) DO UPDATE SET
 	name = excluded.name,
 	project = excluded.project,
+	workspace_root = excluded.workspace_root,
 	mtime = excluded.mtime,
 	size = excluded.size,
 	missing = 0,
@@ -476,12 +478,13 @@ ON CONFLICT(path) DO UPDATE SET
 `
 
 type UpsertFileParams struct {
-	Path      string
-	Name      string
-	Project   string
-	Mtime     int64
-	Size      int64
-	IndexedAt int64
+	Path          string
+	Name          string
+	Project       string
+	WorkspaceRoot string
+	Mtime         int64
+	Size          int64
+	IndexedAt     int64
 }
 
 func (q *Queries) UpsertFile(ctx context.Context, arg UpsertFileParams) error {
@@ -489,6 +492,7 @@ func (q *Queries) UpsertFile(ctx context.Context, arg UpsertFileParams) error {
 		arg.Path,
 		arg.Name,
 		arg.Project,
+		arg.WorkspaceRoot,
 		arg.Mtime,
 		arg.Size,
 		arg.IndexedAt,

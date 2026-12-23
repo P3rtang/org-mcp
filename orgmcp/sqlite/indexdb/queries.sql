@@ -1,9 +1,10 @@
 -- name: UpsertFile :exec
-INSERT INTO files (path, name, project, mtime, size, missing, indexed_at)
+INSERT INTO files (path, name, project, workspace_root, mtime, size, missing, indexed_at)
 VALUES (
 	sqlc.arg(path),
 	sqlc.arg(name),
 	sqlc.arg(project),
+	sqlc.arg(workspace_root),
 	sqlc.arg(mtime),
 	sqlc.arg(size),
 	0,
@@ -12,6 +13,7 @@ VALUES (
 ON CONFLICT(path) DO UPDATE SET
 	name = excluded.name,
 	project = excluded.project,
+	workspace_root = excluded.workspace_root,
 	mtime = excluded.mtime,
 	size = excluded.size,
 	missing = 0,
