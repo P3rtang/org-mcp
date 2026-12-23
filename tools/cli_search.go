@@ -40,6 +40,30 @@ type SearchResponse struct {
 	Warnings []string       `json:"warnings"`
 }
 
+// FormatSkippedFileWarning formats a per-file failure as a clear, non-fatal
+// warning so batch searches/embeds show that the remaining files still ran.
+func FormatSkippedFileWarning(file, base string, err error) string {
+	display := file
+	if base != "" {
+		abs := file
+		if resolved, absErr := filepath.Abs(file); absErr == nil {
+			abs = resolved
+		}
+		if relative, relErr := filepath.Rel(base, abs); relErr == nil {
+			display = filepath.ToSlash(relative)
+		}
+	}
+	reason := strings.TrimSpace(err.Error())
+	reason = strings.TrimPrefix(reason, "ERROR | ")
+	if strings.HasPrefix(reason, "[") {
+		if end := strings.Index(reason, "]: "); end >= 0 {
+			reason = reason[end+3:]
+		}
+	}
+	reason = strings.ReplaceAll(reason, "*orgmcp.", "")
+	return fmt.Sprintf("Skipped %s: %s (continuing with remaining files)", display, reason)
+}
+
 // ResolveSearchFiles resolves --paths/--paths-from entries relative to
 // workspace (or the process cwd when workspace is empty), expanding
 // directories recursively for supported Org/Markdown files.
@@ -164,12 +188,12 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 	for _, file := range files {
 		of, loadErr := mcp.LoadOrgFile(ctx, file)
 		if loadErr != nil {
-			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, loadErr))
+			response.Warnings = append(response.Warnings, FormatSkippedFileWarning(file, base, loadErr))
 			continue
 		}
 		loaded, embErr := loadEmbeddingsForFile(ix, of)
 		if embErr != nil {
-			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, embErr))
+			response.Warnings = append(response.Warnings, FormatSkippedFileWarning(file, base, embErr))
 			continue
 		}
 		abs, absErr := filepath.Abs(file)

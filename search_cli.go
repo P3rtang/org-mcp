@@ -267,7 +267,7 @@ func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON
 	for _, file := range files {
 		orgFile, loadErr := mcp.LoadOrgFile(ctx, file)
 		if loadErr != nil {
-			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, loadErr))
+			response.Warnings = append(response.Warnings, tools.FormatSkippedFileWarning(file, base, loadErr))
 			failures++
 			continue
 		}
@@ -275,7 +275,7 @@ func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON
 		// deterministic, so avoid rewriting Markdown files during embedding.
 		if orgFile.FileType() != orgmcp.MarkdownFileType {
 			if _, writeErr := mcp.WriteOrgFileToDisk(ctx, orgFile, file); writeErr != nil {
-				response.Warnings = append(response.Warnings, fmt.Sprintf("%s: could not persist IDs: %v", file, writeErr))
+				response.Warnings = append(response.Warnings, tools.FormatSkippedFileWarning(file, base, fmt.Errorf("could not persist IDs: %w", writeErr)))
 				failures++
 				continue
 			}
@@ -288,7 +288,7 @@ func runEmbedCLI(ctx context.Context, entries []string, workspace string, asJSON
 			stats, genErr = orgFile.GenerateEmbeddings()
 		}
 		if genErr != nil {
-			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, genErr))
+			response.Warnings = append(response.Warnings, tools.FormatSkippedFileWarning(file, base, genErr))
 			failures++
 			continue
 		}
