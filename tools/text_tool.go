@@ -13,13 +13,14 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 type TextInputSchema struct {
 	Texts        []mcp.OneOf[*TextInputUnion] `json:"texts" jsonschema:"description=The list of text modifications to perform"`
 	Path         string                       `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
 	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
-	ShowAffected *bool                        `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
+	ShowAffected option.Option[bool]          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
 	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
@@ -141,9 +142,11 @@ func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Apply
 }
 
 type TextInputUpdate struct {
-	Uid     string `json:"uid" jsonschema:"description=The UID of the element to modify or remove."`
-	Method  string `json:"method" jsonschema:"description=Update the content of a text element.,enum=update"`
-	Content string `json:"content,omitempty" jsonschema:"description=The new content of the text element."`
+	Uid    string `json:"uid" jsonschema:"description=The UID of the element to modify or remove."`
+	Method string `json:"method" jsonschema:"description=Update the content of a text element.,enum=update"`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content option.Option[string] `json:"content,omitempty" jsonschema:"description=The new content of the text element; omit to keep unchanged; explicit empty string is an error."`
 }
 
 func (t *TextInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -154,18 +157,22 @@ func (t *TextInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 		res.err = fmt.Errorf("Item with uid %s not found in %s.", t.Uid, of.Name())
 		return
 	}
-	if strings.Contains(t.Content, "\n") {
-		res.err = fmt.Errorf("Content with newlines is not allowed for the update method, these will be replaced with spaces. If you want to add content with newlines you should use the 'add' method to add new text elements for each line of text.")
-		t.Content = strings.ReplaceAll(t.Content, "\n", " ")
+	if content, ok := t.Content.Split(); ok {
+		if content == "" {
+			res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "text element")
+			return
+		}
+		if strings.Contains(content, "\n") {
+			res.err = fmt.Errorf("Content with newlines is not allowed for the update method, these will be replaced with spaces. If you want to add content with newlines you should use the 'add' method to add new text elements for each line of text.")
+			t.Content = option.Some(strings.ReplaceAll(content, "\n", " "))
+		}
 	}
 
 	if plain, ok := selected.(*orgmcp.PlainText); ok {
-		// Omitted/empty content keeps the existing text, like the
+		// Omitted content keeps the existing text, like the
 		// other update tools; previously it silently cleared the
 		// element to a blank line.
-		if t.Content != "" {
-			plain.SetContent(t.Content)
-		}
+		t.Content.Then(plain.SetContent)
 		res.affectedItems[plain.Uid()] = plain
 	} else {
 		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, t.Uid, "plain text element")
@@ -242,7 +249,7 @@ var TextTool = mcp.GenericTool[TextInputSchema]{
 
 		ordered := []Render{}
 
-		if input.ShowAffected == nil || *input.ShowAffected == true {
+		if input.ShowAffected.UnwrapOr(true) {
 			locationTable := orgFile.BuildLocationTable()
 			ordered = append(ordered, itertools.Collect(maps.Values(affectedItems))...)
 

@@ -12,6 +12,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 // writeOrgTree materializes a declarative org file tree into a fresh
@@ -47,9 +48,7 @@ func joinResp(resp []any) string {
 }
 
 func todoItem() tools.ViewItem {
-	todo := RenderStatus(orgmcp.Todo)
-	depth := 0
-	return tools.ViewItem{Status: &todo, Depth: &depth}
+	return tools.ViewItem{Status: option.Some(RenderStatus(orgmcp.Todo)), Depth: option.Some(0)}
 }
 
 // Two files with colliding UIDs: both rows must survive, distinguished

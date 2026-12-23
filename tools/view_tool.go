@@ -13,24 +13,25 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 type ViewItem struct {
-	Uid     string        `json:"uid,omitempty" jsonschema:"description=Item UID to view; omit to consider all items."`
-	Status  *RenderStatus `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive); e.g. TODO or DONE; bullets match CHECKED/UNCHECKED."`
-	Content string        `json:"content,omitempty" jsonschema:"description=Case-sensitive regex on the header preview only (metadata/children/bullet text not searched); prefix (?i) for insensitive."`
-	Tags    []string      `json:"tags,omitempty" jsonschema:"description=All must be present on the item (inherited tags count)."`
-	Depth   *int          `json:"depth,omitempty" jsonschema:"description=Child levels to include; default 1 (children included even if unmatched). 0 = matches only."`
-	Date    *DateFilter   `json:"date,omitempty" jsonschema:"description=Date filter on SCHEDULED/DEADLINE/CLOSED properties only."`
+	Uid     string                      `json:"uid,omitempty" jsonschema:"description=Item UID to view; omit to consider all items."`
+	Status  option.Option[RenderStatus] `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive); e.g. TODO or DONE; bullets match CHECKED/UNCHECKED."`
+	Content string                      `json:"content,omitempty" jsonschema:"description=Case-sensitive regex on the header preview only (metadata/children/bullet text not searched); prefix (?i) for insensitive."`
+	Tags    []string                    `json:"tags,omitempty" jsonschema:"description=All must be present on the item (inherited tags count)."`
+	Depth   option.Option[int]          `json:"depth,omitempty" jsonschema:"description=Child levels to include; default 1 (children included even if unmatched). 0 = matches only."`
+	Date    option.Option[DateFilter]   `json:"date,omitempty" jsonschema:"description=Date filter on SCHEDULED/DEADLINE/CLOSED properties only."`
 }
 
 type ViewInput struct {
-	Items   []ViewItem `json:"items" jsonschema:"description=List of items to view based on their UIDs and filters.,required=true"`
-	Limit   *int       `json:"limit,omitempty" jsonschema:"description=Max rows (default 100; 0 = unlimited; truncation warns with total+offset)."`
-	Offset  int        `json:"offset,omitempty" jsonschema:"description=Rows to skip before results (paging with limit; default 0)."`
-	Columns ColumnList `json:"columns,omitempty"`
-	Path    string     `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
-	Paths   []string   `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); adds FILE column."`
+	Items   []ViewItem         `json:"items" jsonschema:"description=List of items to view based on their UIDs and filters.,required=true"`
+	Limit   option.Option[int] `json:"limit,omitempty" jsonschema:"description=Max rows (default 100; 0 = unlimited; truncation warns with total+offset)."`
+	Offset  int                `json:"offset,omitempty" jsonschema:"description=Rows to skip before results (paging with limit; default 0)."`
+	Columns ColumnList         `json:"columns,omitempty"`
+	Path    string             `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
+	Paths   []string           `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); adds FILE column."`
 }
 
 type ColumnList []*orgmcp.Column
@@ -46,10 +47,10 @@ func (cl ColumnList) GetSchema() map[string]any {
 }
 
 type DateFilter struct {
-	Match      string  `json:"match,omitempty" jsonschema:"description=The type of date match to perform.,enum=SCHEDULED;DEADLINE;CLOSED,required=true"`
-	ShowClosed bool    `json:"show_closed,omitempty" jsonschema:"description=Include closed items in date matching."`
-	Date       *string `json:"date,omitempty" jsonschema:"description=Reference date YYYY-MM-DD (default today)."`
-	Range      *int    `json:"range,omitempty" jsonschema:"description=Days from the reference date: positive = [date..date+range]; negative = [date+range..date]; both ends inclusive; 0 = the day itself. Omit range for overdue items (up to the reference date)."`
+	Match      string                `json:"match,omitempty" jsonschema:"description=The type of date match to perform.,enum=SCHEDULED;DEADLINE;CLOSED,required=true"`
+	ShowClosed bool                  `json:"show_closed,omitempty" jsonschema:"description=Include closed items in date matching."`
+	Date       option.Option[string] `json:"date,omitempty" jsonschema:"description=Reference date YYYY-MM-DD (default today)."`
+	Range      option.Option[int]    `json:"range,omitempty" jsonschema:"description=Days from the reference date: positive = [date..date+range]; negative = [date+range..date]; both ends inclusive; 0 = the day itself. Omit range for overdue items (up to the reference date)."`
 }
 
 // filterOrgItems applies the view filters to one loaded file. The
@@ -59,17 +60,14 @@ func filterOrgItems(orgFile *orgmcp.OrgFile, items []ViewItem) ([]orgmcp.Row, er
 	results := map[Uid]Render{}
 
 	for _, item := range items {
-		depth := 1
-		if item.Depth != nil {
-			depth = *item.Depth
-		}
+		depth := item.Depth.UnwrapOr(1)
 
 		for _, render := range orgFile.ChildrenRec(-1) {
 			if item.Uid != "" && render.Uid().String() != item.Uid {
 				continue
 			}
 
-			if item.Status != nil && !strings.EqualFold(strings.TrimSpace(render.Status().String()), strings.TrimSpace(item.Status.String())) {
+			if status, ok := item.Status.Split(); ok && !strings.EqualFold(strings.TrimSpace(render.Status().String()), strings.TrimSpace(status.String())) {
 				continue
 			}
 
@@ -85,8 +83,8 @@ func filterOrgItems(orgFile *orgmcp.OrgFile, items []ViewItem) ([]orgmcp.Row, er
 				}
 			}
 
-			if item.Date != nil {
-				match, err := FilterDate(render, item.Date)
+			if dateFilter, ok := item.Date.Split(); ok {
+				match, err := FilterDate(render, dateFilter)
 				if err != nil {
 					return nil, err
 				}
@@ -128,20 +126,17 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 			return nil, fmt.Errorf("items must contain at least one filter (e.g. a uid, status, tag or content pattern); an empty items list matches nothing and is almost certainly a mistake")
 		}
 		for _, it := range input.Items {
-			if it.Depth != nil && *it.Depth < 0 {
-				return nil, fmt.Errorf(DEPTH_NEGATIVE, *it.Depth)
+			if depth, ok := it.Depth.Split(); ok && depth < 0 {
+				return nil, fmt.Errorf(DEPTH_NEGATIVE, depth)
 			}
 		}
-		if input.Limit != nil && *input.Limit < 0 {
-			return nil, fmt.Errorf(LIMIT_NEGATIVE, *input.Limit)
+		if limit, ok := input.Limit.Split(); ok && limit < 0 {
+			return nil, fmt.Errorf(LIMIT_NEGATIVE, limit)
 		}
 		if input.Offset < 0 {
 			return nil, fmt.Errorf(OFFSET_NEGATIVE, input.Offset)
 		}
-		limit := 100
-		if input.Limit != nil {
-			limit = *input.Limit // 0 means no limit
-		}
+		limit := input.Limit.UnwrapOr(100) // explicit 0 means no limit
 
 		var rows []orgmcp.Row
 		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options), func(orgFile *orgmcp.OrgFile, file string) error {
@@ -199,10 +194,7 @@ var ViewTool = mcp.GenericTool[ViewInput]{
 	},
 }
 
-func FilterDate(r Render, dateFilter *DateFilter) (match bool, err error) {
-	if dateFilter == nil {
-		return true, nil
-	}
+func FilterDate(r Render, dateFilter DateFilter) (match bool, err error) {
 
 	// Validate the keyword up front so a bogus/missing match is a
 	// hard error instead of silently matching nothing.
@@ -224,9 +216,9 @@ func FilterDate(r Render, dateFilter *DateFilter) (match bool, err error) {
 	}
 
 	var filterDate = time.Now()
-	if dateFilter.Date != nil {
+	if dateStr, ok := dateFilter.Date.Split(); ok {
 		var parsed time.Time
-		if parsed, err = time.Parse("2006-01-02", *dateFilter.Date); err != nil {
+		if parsed, err = time.Parse("2006-01-02", dateStr); err != nil {
 			return false, err
 		}
 
@@ -241,13 +233,13 @@ func FilterDate(r Render, dateFilter *DateFilter) (match bool, err error) {
 	// start-of-window items could never match.)
 	startDate := time.Time{}
 	endDate := filterDate
-	if dateFilter.Range != nil {
+	if days, ok := dateFilter.Range.Split(); ok {
 		startDate = filterDate
 		endDate = filterDate
-		if *dateFilter.Range < 0 {
-			startDate = filterDate.AddDate(0, 0, *dateFilter.Range)
+		if days < 0 {
+			startDate = filterDate.AddDate(0, 0, days)
 		} else {
-			endDate = filterDate.AddDate(0, 0, *dateFilter.Range)
+			endDate = filterDate.AddDate(0, 0, days)
 		}
 	}
 

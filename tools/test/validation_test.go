@@ -10,6 +10,7 @@ import (
 	"github.com/p3rtang/org-mcp/mcp"
 	orgmcp_types "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 // Input validation that used to fail silently (or be masked by
@@ -57,10 +58,10 @@ func TestQueryItemsPagination(t *testing.T) {
 	dir := writeOrgTree(t, map[string]string{"many.org": b.String()})
 	path := filepath.Join(dir, "many.org")
 
-	query := func(limit *int, offset int) (string, error) {
+	query := func(limit option.Option[int], offset int) (string, error) {
 		out, err := tools.ViewTool.Callback(context.Background(), tools.ViewInput{
 			Path:   path,
-			Items:  []tools.ViewItem{{Depth: intPtr(0)}},
+			Items:  []tools.ViewItem{{Depth: option.Some(0)}},
 			Limit:  limit,
 			Offset: offset,
 		}, mcp.FuncOptions{})
@@ -74,7 +75,7 @@ func TestQueryItemsPagination(t *testing.T) {
 		return len(lines) - 1 // minus header
 	}
 
-	out, err := query(nil, 0)
+	out, err := query(option.None[int](), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +86,7 @@ func TestQueryItemsPagination(t *testing.T) {
 		t.Errorf("default limit: expected truncation warning with total/offset, got tail:\n%s", out[max(0, len(out)-300):])
 	}
 
-	out, err = query(nil, 100)
+	out, err = query(option.None[int](), 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,8 +97,7 @@ func TestQueryItemsPagination(t *testing.T) {
 		t.Errorf("second page should start after Item 099 and include Item 149:\n%s", out[max(0, len(out)-300):])
 	}
 
-	zero := 0
-	out, err = query(&zero, 0)
+	out, err = query(option.Some(0), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,16 +105,13 @@ func TestQueryItemsPagination(t *testing.T) {
 		t.Errorf("explicit limit 0: got %d rows, want 150 (unlimited)", got)
 	}
 
-	neg := -1
-	if _, err := query(&neg, 0); err == nil || !strings.Contains(err.Error(), "limit must not be negative") {
+	if _, err := query(option.Some(-1), 0); err == nil || !strings.Contains(err.Error(), "limit must not be negative") {
 		t.Errorf("negative limit: expected error, got %v", err)
 	}
-	if _, err := query(nil, -1); err == nil || !strings.Contains(err.Error(), "offset must not be negative") {
+	if _, err := query(option.None[int](), -1); err == nil || !strings.Contains(err.Error(), "offset must not be negative") {
 		t.Errorf("negative offset: expected error, got %v", err)
 	}
 }
-
-func intPtr(v int) *int { return &v }
 
 // query_items status matching is case-insensitive, as documented.
 func TestQueryItemsStatusCaseInsensitive(t *testing.T) {
@@ -124,10 +121,9 @@ func TestQueryItemsStatusCaseInsensitive(t *testing.T) {
 	path := filepath.Join(dir, "one.org")
 
 	status := orgmcp_types.RenderStatus("todo")
-	depth := 0
 	resp, err := tools.ViewTool.Callback(context.Background(), tools.ViewInput{
 		Path:  path,
-		Items: []tools.ViewItem{{Status: &status, Depth: &depth}},
+		Items: []tools.ViewItem{{Status: option.Some(status), Depth: option.Some(0)}},
 	}, mcp.FuncOptions{})
 	if err != nil {
 		t.Fatal(err)

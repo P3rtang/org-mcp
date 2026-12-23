@@ -154,7 +154,9 @@ type UpdateCodeBlock struct {
 
 	Name     string `json:"name,omitempty" jsonschema:"description=New name (also changes the uid); non-unique names get a suffix."`
 	Language string `json:"lang,omitempty" jsonschema:"description=Code language; empty = generic block."`
-	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the code block."`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content option.Option[string] `json:"content,omitempty" jsonschema:"description=Text content of the code block; omit to keep unchanged; explicit empty string is an error."`
 }
 
 func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
@@ -171,10 +173,13 @@ func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 		return
 	}
 
+	if u.Content.IsSomeAnd(func(c string) bool { return c == "" }) {
+		res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "code block")
+		return
+	}
+
 	if code_block, ok := item.(*codeblock.CodeBlock); ok {
-		if u.Content != "" {
-			code_block.SetContent(u.Content)
-		}
+		u.Content.Then(code_block.SetContent)
 
 		if u.Language != "" {
 			code_block.SetLanguage(u.Language)

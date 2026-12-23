@@ -11,6 +11,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/option"
 	"github.com/p3rtang/org-mcp/utils/result"
 )
 
@@ -37,10 +38,10 @@ func getTable(ctx context.Context, uid Uid) (*table.Table, error) {
 type TaggedUnion = mcp.GenericOneOf[*ManageTableInputUnion, TableApplicableTool]
 
 type ManageTableInput struct {
-	Items        []TaggedUnion `json:"items" jsonschema:"description=Table operations; several per call (applied sequentially)."`
-	Path         string        `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
-	ShowDiff     bool          `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
-	ShowAffected *bool         `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and neighbors) in response.,default=true,required=false"`
+	Items        []TaggedUnion       `json:"items" jsonschema:"description=Table operations; several per call (applied sequentially)."`
+	Path         string              `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool                `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
+	ShowAffected option.Option[bool] `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and neighbors) in response.,default=true,required=false"`
 }
 
 type ManageTableInputUnion struct {

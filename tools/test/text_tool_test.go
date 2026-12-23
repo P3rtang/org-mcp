@@ -13,6 +13,7 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 	. "github.com/p3rtang/org-mcp/tools/test/utils"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 func IntoOneOfArray[T tools.TextInputAdd | tools.TextInputUpdate | tools.TextInputRemove](t ...T) []mcp.OneOf[*tools.TextInputUnion] {
@@ -72,7 +73,7 @@ func TestTextTool(t *testing.T) {
 				Texts: IntoOneOfArray(tools.TextInputUpdate{
 					Uid:     plainTextUid,
 					Method:  "update",
-					Content: "Updated text content",
+					Content: option.Some("Updated text content"),
 				}),
 				Columns: []*orgmcp.Column{
 					&orgmcp.ColUidValue,
@@ -102,7 +103,7 @@ func TestTextTool(t *testing.T) {
 				Texts: IntoOneOfArray(tools.TextInputUpdate{
 					Uid:     plainTextUid,
 					Method:  "update",
-					Content: "Content with diff",
+					Content: option.Some("Content with diff"),
 				}),
 				ShowDiff: true,
 				Columns: []*orgmcp.Column{
@@ -128,7 +129,7 @@ func TestTextTool(t *testing.T) {
 				Texts: IntoOneOfArray(tools.TextInputUpdate{
 					Uid:     updateHeaderUid,
 					Method:  "update",
-					Content: "This should fail",
+					Content: option.Some("This should fail"),
 				}),
 			},
 			expected: []any{fmt.Sprintf(ITEM_NOT_OF_TYPE, updateHeaderUid, "plain text element")},
@@ -157,7 +158,7 @@ func TestTextTool(t *testing.T) {
 					Method:  "add",
 					Content: "Test content",
 				}),
-				ShowAffected: func() *bool { b := false; return &b }(),
+				ShowAffected: option.Some(false),
 			},
 			expectEmpty: true,
 		},
@@ -234,7 +235,7 @@ func TestTextTool(t *testing.T) {
 				Texts: IntoOneOfArray(tools.TextInputUpdate{
 					Uid:     "99998891.b0.t0",
 					Method:  "update",
-					Content: "Updated plain text under bullet",
+					Content: option.Some("Updated plain text under bullet"),
 				}),
 				Columns: []*orgmcp.Column{
 					&orgmcp.ColUidValue,
@@ -265,7 +266,7 @@ func TestTextTool(t *testing.T) {
 				Texts: IntoOneOfArray(tools.TextInputUpdate{
 					Uid:     "99998892.t0",
 					Method:  "update",
-					Content: "Updated text content.",
+					Content: option.Some("Updated text content."),
 				}),
 				Columns: []*orgmcp.Column{
 					&orgmcp.ColUidValue,
