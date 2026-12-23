@@ -31,7 +31,7 @@ type SearchMemoryInput struct {
 
 var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 	Name:        "search_memory",
-	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). header_aggregation (none default|max|topk with header_topk) optionally ranks parent items (any item with children) by aggregated direct-child scores and returns only parents, for semantic queries. Embeddings are created only by regenerate_embeddings; items changed since then have no current embedding and are excluded from ranking with a warning (parents can still surface via direct children when aggregation is on). A file never touched by org-mcp is unknown until e.g. query_items reads it.",
+	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). header_aggregation (none default|max|topk with header_topk) optionally ranks parent items (any item with children) by aggregated direct-child scores and returns only parents, for semantic queries. Changed items are re-embedded incrementally at search time when a hashes sidecar for the current model exists (ORG_MCP_AUTO_EMBED=off disables this healing); otherwise items changed since regeneration have no current embedding and are excluded from ranking with a warning (parents can still surface via direct children when aggregation is on). A file never touched by org-mcp is unknown until e.g. query_items reads it.",
 	Callback: func(ctx context.Context, input SearchMemoryInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching the index, so bad input is diagnosed
 		// as such even when the index is disabled/empty.
@@ -92,6 +92,13 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 			if _, loadErr := mcp.LoadOrgFile(ctx, p); loadErr != nil {
 				warnings = append(warnings, fmt.Sprintf("Warning: could not register %s for scope=path search: %v", p, loadErr))
 			}
+		}
+
+		// Heal stale embeddings in-call for semantic queries
+		// (changed items re-embedded incrementally and mirrored
+		// into the index, so they rank in this search).
+		if input.Query != "" {
+			warnings = append(warnings, healIndexStaleEmbeddings(ctx, ix, scopePaths, scopeProjects)...)
 		}
 
 		result, err := ix.Search(sqlite.Query{

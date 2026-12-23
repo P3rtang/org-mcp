@@ -157,6 +157,25 @@ func (ix *Index) FilesByProject(project string) ([]string, error) {
 	return ix.q.ListFilesByProject(context.Background(), project)
 }
 
+// RegisteredFiles lists every registered, non-missing file
+// path in the index (the heal-on-search candidate set).
+func (ix *Index) RegisteredFiles() ([]string, error) {
+	if ix == nil {
+		return nil, fmt.Errorf("index is disabled")
+	}
+	rows, err := ix.q.SelectFiles(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, r := range rows {
+		if !r.Missing.IsSomeAnd(func(v int64) bool { return v != 0 }) {
+			files = append(files, r.Path)
+		}
+	}
+	return files, nil
+}
+
 func indexKey(of *orgmcp.OrgFile) string {
 	abs, err := filepath.Abs(of.Name())
 	if err != nil {
@@ -278,8 +297,8 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 }
 
 // IndexEmbeddings mirrors a file's sibling embeddings JSON into the
-// index (called after regenerate_embeddings, the only place vectors
-// are created). Each vector is stored with the content hash it was
+// index (called after regenerate_embeddings and after heal-on-search
+// regeneration). Each vector is stored with the content hash it was
 // computed from, so later edits invalidate it on refresh.
 func (ix *Index) IndexEmbeddings(of *orgmcp.OrgFile) error {
 	if ix == nil || of == nil || of.Name() == "" {

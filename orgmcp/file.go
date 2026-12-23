@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/p3rtang/org-mcp/embeddings"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
@@ -207,7 +208,16 @@ func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
 // can exceed harness tool-call timeouts; incremental regeneration keeps
 // repeat runs after small edits fast, while a first generation (or a model
 // switch, which invalidates the cache) still embeds everything.
+// generateEmbeddingsMu serializes generation across callers
+// (regenerate_embeddings, session-start auto-refresh, and the
+// heal-on-search path) so concurrent searches cannot truncate
+// each other's sibling embeddings file mid-write.
+var generateEmbeddingsMu sync.Mutex
+
 func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
+	generateEmbeddingsMu.Lock()
+	defer generateEmbeddingsMu.Unlock()
+
 	stats := EmbeddingStats{}
 
 	fileName := EmbeddingsFileNameFor(of.name)
