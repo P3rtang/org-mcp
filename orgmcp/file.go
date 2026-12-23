@@ -125,12 +125,19 @@ func hashContent(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ItemContentHash hashes an item's own content rendered in the source
-// format of its owning file (found through the parent chain). Persistence
-// layers outside this package (e.g. the SQLite index) use it to detect
-// content changes without rendering items themselves.
+// ItemContentHash hashes an item's own rendered content (see
+// RenderedContent). Persistence layers outside this package
+// (e.g. the SQLite index) use it to detect content changes
+// without rendering items themselves.
 func ItemContentHash(r Render) string {
 	return hashContent(RenderedContent(r))
+}
+
+// Depth1ContentHash hashes an item's depth-1 embedding content
+// (see Depth1Content), for the separate depth1-method embedding
+// row.
+func Depth1ContentHash(r Render) string {
+	return hashContent(Depth1Content(r))
 }
 
 // RenderedContent renders an item's own content in its owning file's
@@ -143,6 +150,24 @@ func RenderedContent(r Render) string {
 		r.RenderMarkdown(&builder, 0)
 	} else {
 		r.Render(&builder, 0)
+	}
+	return builder.String()
+}
+
+// Depth1Content renders an item's depth-1 content: its own
+// rendered line plus its direct children's own content, so the
+// depth1-method embedding carries immediate context without the
+// cost or dilution of the full subtree. Grandchildren are never
+// included. Stored as a separate row keyed by uid + Depth1Method
+// (see embeddings.MethodKey) for any item with children —
+// headers and bullets with sub-bullets alike; leaf items have
+// no depth1 row (identical to item content).
+func Depth1Content(r Render) string {
+	builder := strings.Builder{}
+	if r.FileType() == MarkdownFileType {
+		r.RenderMarkdown(&builder, 1)
+	} else {
+		r.Render(&builder, 1)
 	}
 	return builder.String()
 }
@@ -203,8 +228,17 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 		content := RenderedContent(r)
 		contents[uid] = content
 		currentHashes[uid] = hashContent(content)
+		stats.Total++
+		// Items with children additionally get a separate depth1
+		// row (depth-1 rendered content), keyed by uid + method;
+		// search scores such items by the max of both methods.
+		if len(r.Children()) > 0 {
+			key := embeddings.MethodKey(uid, embeddings.Depth1Method)
+			depth1Content := Depth1Content(r)
+			contents[key] = depth1Content
+			currentHashes[key] = hashContent(depth1Content)
+		}
 	}
-	stats.Total = len(contents)
 
 	// Load the previous generation, if any, and trust it only when the
 	// sidecar matches the current model/endpoint. Org files written by
@@ -408,10 +442,13 @@ func (of *OrgFile) LoadEmbeddings() (map[string]embeddings.Embedding, error) {
 // ScoreEmbeddings scores every embedding whose uid still exists in this
 // file against queryEmbed. Embeddings left over from deleted items and
 // vectors from a different model (dimension mismatch) are skipped rather
-// than scored against a nil or truncated item.
+// than scored against a nil or truncated item. Method-qualified rows
+// (depth1) score against the same item; an item's score is the
+// max over its methods.
 func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[string]embeddings.Embedding) []SearchScore {
-	scores := []SearchScore{}
-	for uid, embed := range loaded {
+	best := map[string]SearchScore{}
+	for key, embed := range loaded {
+		uid, _ := embeddings.SplitMethodKey(key)
 		if uid == "0" {
 			// Legacy embeddings files may contain the root; never surface it.
 			continue
@@ -423,12 +460,16 @@ func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[s
 		if _, isBlank := item.(*BlankLine); isBlank {
 			continue
 		}
-		scores = append(scores, SearchScore{
-			item:  item,
-			score: embeddings.Similarity(queryEmbed, embed),
-		})
+		score := embeddings.Similarity(queryEmbed, embed)
+		if current, seen := best[uid]; !seen || score > current.score {
+			best[uid] = SearchScore{item: item, score: score}
+		}
 	}
 
+	scores := make([]SearchScore, 0, len(best))
+	for _, s := range best {
+		scores = append(scores, s)
+	}
 	return scores
 }
 

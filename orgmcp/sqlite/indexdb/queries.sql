@@ -43,22 +43,23 @@ INSERT OR IGNORE INTO item_tags (file_path, uid, tag)
 VALUES (sqlc.arg(file_path), sqlc.arg(uid), sqlc.arg(tag));
 
 -- name: SelectEmbeddingHashesByFile :many
-SELECT uid, content_hash FROM embeddings WHERE file_path = sqlc.arg(file_path);
+SELECT uid, method, content_hash FROM embeddings WHERE file_path = sqlc.arg(file_path);
 
 -- name: DeleteEmbedding :exec
-DELETE FROM embeddings WHERE file_path = sqlc.arg(file_path) AND uid = sqlc.arg(uid);
+DELETE FROM embeddings WHERE file_path = sqlc.arg(file_path) AND uid = sqlc.arg(uid) AND method = sqlc.arg(method);
 
 -- name: UpsertEmbedding :exec
-INSERT INTO embeddings (file_path, uid, model, dim, vector, content_hash)
+INSERT INTO embeddings (file_path, uid, model, method, dim, vector, content_hash)
 VALUES (
 	sqlc.arg(file_path),
 	sqlc.arg(uid),
 	sqlc.arg(model),
+	sqlc.arg(method),
 	sqlc.arg(dim),
 	sqlc.arg(vector),
 	sqlc.arg(content_hash)
 )
-ON CONFLICT(file_path, uid, model) DO UPDATE SET
+ON CONFLICT(file_path, uid, model, method) DO UPDATE SET
 	dim = excluded.dim,
 	vector = excluded.vector,
 	content_hash = excluded.content_hash;
@@ -94,7 +95,7 @@ DELETE FROM embeddings;
 DELETE FROM files;
 
 -- name: SelectVectorsByModel :many
-SELECT file_path, uid, vector FROM embeddings WHERE model = sqlc.arg(model);
+SELECT file_path, uid, method, vector FROM embeddings WHERE model = sqlc.arg(model);
 
 -- Candidate selection for Search. One static query with plain
 -- positional parameters: has_* flags gate optional branches (an

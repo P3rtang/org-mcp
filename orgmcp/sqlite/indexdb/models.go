@@ -12,6 +12,7 @@ type Embedding struct {
 	FilePath    string
 	Uid         string
 	Model       string
+	Method      string
 	Dim         int64
 	Vector      []byte
 	ContentHash string

@@ -59,16 +59,17 @@ func (q *Queries) DeleteAllTags(ctx context.Context) error {
 }
 
 const deleteEmbedding = `-- name: DeleteEmbedding :exec
-DELETE FROM embeddings WHERE file_path = ?1 AND uid = ?2
+DELETE FROM embeddings WHERE file_path = ?1 AND uid = ?2 AND method = ?3
 `
 
 type DeleteEmbeddingParams struct {
 	FilePath string
 	Uid      string
+	Method   string
 }
 
 func (q *Queries) DeleteEmbedding(ctx context.Context, arg DeleteEmbeddingParams) error {
-	_, err := q.db.ExecContext(ctx, deleteEmbedding, arg.FilePath, arg.Uid)
+	_, err := q.db.ExecContext(ctx, deleteEmbedding, arg.FilePath, arg.Uid, arg.Method)
 	return err
 }
 
@@ -304,11 +305,12 @@ func (q *Queries) SearchCandidates(ctx context.Context, arg SearchCandidatesPara
 }
 
 const selectEmbeddingHashesByFile = `-- name: SelectEmbeddingHashesByFile :many
-SELECT uid, content_hash FROM embeddings WHERE file_path = ?1
+SELECT uid, method, content_hash FROM embeddings WHERE file_path = ?1
 `
 
 type SelectEmbeddingHashesByFileRow struct {
 	Uid         string
+	Method      string
 	ContentHash string
 }
 
@@ -321,7 +323,7 @@ func (q *Queries) SelectEmbeddingHashesByFile(ctx context.Context, filePath stri
 	var items []SelectEmbeddingHashesByFileRow
 	for rows.Next() {
 		var i SelectEmbeddingHashesByFileRow
-		if err := rows.Scan(&i.Uid, &i.ContentHash); err != nil {
+		if err := rows.Scan(&i.Uid, &i.Method, &i.ContentHash); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -375,12 +377,13 @@ func (q *Queries) SelectFiles(ctx context.Context) ([]SelectFilesRow, error) {
 }
 
 const selectVectorsByModel = `-- name: SelectVectorsByModel :many
-SELECT file_path, uid, vector FROM embeddings WHERE model = ?1
+SELECT file_path, uid, method, vector FROM embeddings WHERE model = ?1
 `
 
 type SelectVectorsByModelRow struct {
 	FilePath string
 	Uid      string
+	Method   string
 	Vector   []byte
 }
 
@@ -393,7 +396,12 @@ func (q *Queries) SelectVectorsByModel(ctx context.Context, model string) ([]Sel
 	var items []SelectVectorsByModelRow
 	for rows.Next() {
 		var i SelectVectorsByModelRow
-		if err := rows.Scan(&i.FilePath, &i.Uid, &i.Vector); err != nil {
+		if err := rows.Scan(
+			&i.FilePath,
+			&i.Uid,
+			&i.Method,
+			&i.Vector,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -408,16 +416,17 @@ func (q *Queries) SelectVectorsByModel(ctx context.Context, model string) ([]Sel
 }
 
 const upsertEmbedding = `-- name: UpsertEmbedding :exec
-INSERT INTO embeddings (file_path, uid, model, dim, vector, content_hash)
+INSERT INTO embeddings (file_path, uid, model, method, dim, vector, content_hash)
 VALUES (
 	?1,
 	?2,
 	?3,
 	?4,
 	?5,
-	?6
+	?6,
+	?7
 )
-ON CONFLICT(file_path, uid, model) DO UPDATE SET
+ON CONFLICT(file_path, uid, model, method) DO UPDATE SET
 	dim = excluded.dim,
 	vector = excluded.vector,
 	content_hash = excluded.content_hash
@@ -427,6 +436,7 @@ type UpsertEmbeddingParams struct {
 	FilePath    string
 	Uid         string
 	Model       string
+	Method      string
 	Dim         int64
 	Vector      []byte
 	ContentHash string
@@ -437,6 +447,7 @@ func (q *Queries) UpsertEmbedding(ctx context.Context, arg UpsertEmbeddingParams
 		arg.FilePath,
 		arg.Uid,
 		arg.Model,
+		arg.Method,
 		arg.Dim,
 		arg.Vector,
 		arg.ContentHash,

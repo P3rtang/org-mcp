@@ -10,6 +10,35 @@ import (
 	"strings"
 )
 
+// Embedding methods: how an item's text was rendered for
+// embedding. ItemMethod ("item") is the item's own content;
+// Depth1Method ("depth1") is an item-with-children's depth-1
+// content (own line plus direct children), stored as a separate
+// row keyed by uid + method so both granularities can be scored
+// and max-combined at search time.
+const (
+	ItemMethod   = "item"
+	Depth1Method = "depth1"
+)
+
+// MethodKey returns the map/storage key for a uid under a method:
+// the bare uid for item embeddings, uid+method otherwise.
+func MethodKey(uid, method string) string {
+	if method == "" || method == ItemMethod {
+		return uid
+	}
+	return uid + "\x00" + method
+}
+
+// SplitMethodKey splits a MethodKey back into uid and method
+// (method defaults to ItemMethod for bare uids).
+func SplitMethodKey(key string) (string, string) {
+	if uid, method, ok := strings.Cut(key, "\x00"); ok {
+		return uid, method
+	}
+	return key, ItemMethod
+}
+
 // Embedding is one embedded text. It is a slice, not a fixed-size array, so
 // any embedding model's dimension works (embeddinggemma is 768, bge-m3 and
 // qwen3-embedding:0.6b are 1024, qwen3-embedding:4b is 2560). Vectors from
@@ -42,7 +71,26 @@ func BaseURL() string {
 	return "http://localhost:11434"
 }
 
+// maxEmbedBatch bounds items per Ollama request: very large
+// single batches (observed >~220 items) can crash the local
+// runner (tokenize: connection refused). Chunking keeps large
+// regenerations reliable; small inputs still make one request.
+const maxEmbedBatch = 32
+
 func Generate(text []string) ([]Embedding, error) {
+	all := make([]Embedding, 0, len(text))
+	for start := 0; start < len(text); start += maxEmbedBatch {
+		end := min(start+maxEmbedBatch, len(text))
+		batch, err := generateBatch(text[start:end])
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+	}
+	return all, nil
+}
+
+func generateBatch(text []string) ([]Embedding, error) {
 	body := map[string]any{
 		"model": Model(),
 		"input": text,
