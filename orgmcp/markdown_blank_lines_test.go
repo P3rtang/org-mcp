@@ -72,10 +72,10 @@ func TestMarkdownBlankLinesRoundTrip(t *testing.T) {
 			contains: []string{"Para one.\n\n## Two", "Para two."},
 		},
 		{
-			caseName: "no blanks stay tight",
+			caseName: "headings get canonical blank after body text",
 			input:    "# One\nPara immediately.\n## Two\nMore.\n",
-			contains: []string{"Para immediately.\n## Two"},
-			notIn:    []string{"Para immediately.\n\n## Two"},
+			contains: []string{"Para immediately.\n\n## Two"},
+			notIn:    []string{"Para immediately.\n\n\n## Two"},
 		},
 		{
 			caseName: "blank runs collapse to one",
