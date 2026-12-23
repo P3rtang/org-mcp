@@ -312,7 +312,7 @@ func (b *Bullet) SetParent(render Render) error {
 
 func (b *Bullet) RemoveChildren(uids ...Uid) error {
 	b.children = slice.Filter(b.children, func(r Render) bool {
-		return slices.Contains(uids, b.Uid())
+		return !slices.Contains(uids, r.Uid())
 	})
 
 	return nil

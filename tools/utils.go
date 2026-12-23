@@ -33,6 +33,16 @@ func GetDiffOnly(of *orgmcp.OrgFile, filePath string) (res string, err error) {
 	return
 }
 
+// Shared batch-semantics sentences for the manage_* tool
+// definitions. The text lives in each tool definition (not
+// server instructions, which can be dropped after compaction
+// while definitions are re-sent per request); defining it once
+// here keeps the Go source DRY.
+const (
+	batchBestEffortNote = " Batches are best-effort: ops run sequentially; a failing op reports its error and later ops still run, and successful ops are saved."
+	batchSnapshotNote   = " Within one call, uids keep resolving to the same items even if earlier ops insert or remove siblings; positional uids may still shift between calls after structural changes, so re-query before further edits in a later call."
+)
+
 type ApplyResult struct {
 	affectedItems map[Uid]Render
 	err           error

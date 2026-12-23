@@ -256,7 +256,7 @@ func (r RemoveCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 
 var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 	Name:        "manage_codeblock",
-	Description: "Add, update or remove a codeblock. A name becomes its #+NAME: line and stable uid suffix (parent_uid.name; a duplicate name under the same parent errors); unnamed blocks get a generated uid that changes on reload, so name blocks you will address later. lang is optional and only affects rendering.",
+	Description: "Add, update or remove a codeblock. A name becomes its #+NAME: line and stable uid suffix (parent_uid.name; a duplicate name under the same parent errors); unnamed blocks get a generated uid that changes on reload, so name blocks you will address later. lang is optional and only affects rendering." + batchBestEffortNote + " Check per-op errors, don't assume every op succeeded.",
 	Callback: func(ctx context.Context, input ManageCodeBlockInput, options mcp.FuncOptions) (resp []any, err error) {
 		path := options.ResolvePath(input.Path)
 

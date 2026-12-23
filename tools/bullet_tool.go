@@ -243,7 +243,7 @@ func (b *BulletInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 
 var BulletTool = mcp.GenericTool[BulletInput]{
 	Name:        "manage_bullet",
-	Description: "Add, remove or update bullet points under a header/bullet. Bullet uid = parent_uid + '.b' + index, where index is the bullet's position among ALL of the parent's children (0-based; sub-bullets nest, e.g. parent.b0.b1). IMPORTANT: these UIDs are positional and unstable — inserting/removing siblings shifts indices, so a uid from an earlier response may then point at a different bullet or nothing. Bulk ops apply sequentially (remove bottom-up to keep later uids valid); re-query the parent before further edits after structural changes.",
+	Description: "Add, remove or update bullet points under a header/bullet. Bullet uid = parent_uid + '.b' + index, where index is the bullet's position among ALL of the parent's children (0-based; sub-bullets nest, e.g. parent.b0.b1). IMPORTANT: these UIDs are positional and unstable — inserting/removing siblings shifts indices, so a uid from an earlier response may then point at a different bullet or nothing." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote + " Remove bottom-up across calls to keep later uids valid.",
 	Callback:    bulletFunc,
 }
 
