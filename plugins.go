@@ -40,10 +40,6 @@ Installs the bundled Org MCP Search editor plugin.
 	RunE: func(cmd *cobra.Command, args []string) error {
 		extensionsDir, _ := cmd.Flags().GetString("extensions-dir")
 		dataDir, _ := cmd.Flags().GetString("data-dir")
-		force, _ := cmd.Flags().GetBool("force")
-		if err := guardRunningVSCode(args[0], force); err != nil {
-			return err
-		}
 		return installPlugin(args[0], extensionsDir, dataDir, cmd.OutOrStdout())
 	},
 }
@@ -61,10 +57,6 @@ Removes the installed Org MCP Search editor plugin.
 	RunE: func(cmd *cobra.Command, args []string) error {
 		extensionsDir, _ := cmd.Flags().GetString("extensions-dir")
 		dataDir, _ := cmd.Flags().GetString("data-dir")
-		force, _ := cmd.Flags().GetBool("force")
-		if err := guardRunningVSCode(args[0], force); err != nil {
-			return err
-		}
 		return uninstallPlugin(args[0], extensionsDir, dataDir, cmd.OutOrStdout())
 	},
 }
@@ -73,65 +65,9 @@ func init() {
 	for _, command := range []*cobra.Command{&pluginInstallCmd, &pluginUninstallCmd} {
 		command.Flags().String("extensions-dir", "", "Override the VS Code extensions directory")
 		command.Flags().String("data-dir", "", "Override the Neovim data directory (stdpath('data'))")
-		command.Flags().Bool("force", false, "Run even if VS Code appears to be running")
 		pluginCmd.AddCommand(command)
 	}
 	rootCmd.AddCommand(&pluginCmd)
-}
-
-func isVSCodeEditor(editor string) bool {
-	switch strings.ToLower(strings.TrimSpace(editor)) {
-	case "vscode", "vs-code", "code":
-		return true
-	default:
-		return false
-	}
-}
-
-func guardRunningVSCode(editor string, force bool) error {
-	if force || !isVSCodeEditor(editor) || runtime.GOOS != "linux" {
-		return nil
-	}
-	processes := runningVSCodeProcesses()
-	if len(processes) == 0 {
-		return nil
-	}
-	summary := processes[0]
-	if len(processes) > 1 {
-		summary = fmt.Sprintf("%s plus %d helper process(es)", summary, len(processes)-1)
-	}
-	return fmt.Errorf("VS Code appears to be running (%s); quit all VS Code windows completely, then retry (or pass --force)", summary)
-}
-
-func runningVSCodeProcesses() []string {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
-	self := os.Getpid()
-	found := []string{}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		var pid int
-		if _, err := fmt.Sscanf(entry.Name(), "%d", &pid); err != nil || pid == self {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
-		if err != nil || len(raw) == 0 {
-			continue
-		}
-		argv0 := strings.Split(string(raw), "\x00")[0]
-		if argv0 == "" {
-			continue
-		}
-		base := strings.ToLower(filepath.Base(argv0))
-		if base == "code" || base == "code-insiders" || base == "codium" || base == "cursor" || strings.Contains(base, "vscode") {
-			found = append(found, fmt.Sprintf("%s (pid %d)", filepath.Base(argv0), pid))
-		}
-	}
-	return found
 }
 
 func resolveVSCodeExtensionsDir(override string) (string, error) {
@@ -210,7 +146,7 @@ func installPlugin(editor, extensionsDir, dataDir string, output io.Writer) erro
 			return err
 		}
 		fmt.Fprintf(output, "Installed VS Code extension to %s\n", destination)
-		fmt.Fprintln(output, `Quit VS Code completely before installing/updating, then start it again and open "Org MCP Search" from the activity bar.`)
+		fmt.Fprintln(output, `Reload VS Code (Developer: Reload Window), then open "Org MCP Search" from the activity bar.`)
 		return nil
 	case "nvim", "neovim":
 		dataRoot, err := resolveNvimDataDir(dataDir)
@@ -266,7 +202,7 @@ func uninstallPlugin(editor, extensionsDir, dataDir string, output io.Writer) er
 		for _, path := range removed {
 			fmt.Fprintf(output, "Removed VS Code extension from %s\n", path)
 		}
-		fmt.Fprintln(output, "Quit VS Code completely before uninstalling, then start it again to finish.")
+		fmt.Fprintln(output, "Reload VS Code (Developer: Reload Window) to finish uninstalling.")
 		return nil
 	case "nvim", "neovim":
 		dataRoot, err := resolveNvimDataDir(dataDir)
