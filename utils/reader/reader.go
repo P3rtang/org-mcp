@@ -11,6 +11,16 @@ import (
 type PeekReader struct {
 	reader     *bufio.Reader
 	peekBuffer []byte
+	linesRead  int
+}
+
+// LineNumber returns the 1-based line number of the next unconsumed line.
+func (p *PeekReader) LineNumber() int {
+	return p.linesRead + 1
+}
+
+func countNewlines(b []byte) int {
+	return bytes.Count(b, []byte{'\n'})
 }
 
 func NewPeekReader(r *bufio.Reader) *PeekReader {
@@ -33,6 +43,7 @@ data that came after the peeked content.
 Calling this method multiple times is safe and has no additional effect.
 */
 func (p *PeekReader) Discard() {
+	p.linesRead += countNewlines(p.peekBuffer)
 	p.peekBuffer = nil
 }
 
@@ -106,6 +117,7 @@ func (p *PeekReader) ReadBytes(delim byte) ([]byte, error) {
 	if idx := bytes.IndexByte(p.peekBuffer, delim); idx >= 0 {
 		result := p.peekBuffer[: idx+1 : idx+1]
 		p.peekBuffer = p.peekBuffer[idx+1:]
+		p.linesRead += countNewlines(result)
 		return result, nil
 	}
 
@@ -113,18 +125,22 @@ func (p *PeekReader) ReadBytes(delim byte) ([]byte, error) {
 	if len(p.peekBuffer) > 0 {
 		result = p.peekBuffer
 		p.peekBuffer = nil
+		p.linesRead += countNewlines(result)
 	}
 
 	chunk, err := p.reader.ReadBytes(delim)
 	if err != nil {
+		p.linesRead += countNewlines(chunk)
 		return chunk, err
 	}
 
 	result = append(result, chunk...)
 
 	if idx := bytes.IndexByte(result, delim); idx >= 0 {
+		p.linesRead += countNewlines(chunk)
 		return result[: idx+1 : idx+1], nil
 	}
 
+	p.linesRead += countNewlines(chunk)
 	return result, err
 }

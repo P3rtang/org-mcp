@@ -28,8 +28,19 @@ func init() {
 	exportCmd.Flags().String("detail", "full", "Markdown detail level: full keeps tracking comments (IDs, properties, schedules, block names), clean strips them")
 	rootCmd.AddCommand(&exportCmd)
 
-	embedCommand.Flags().StringP("input", "i", ".tasks.org", "Input Org file")
+	embedCommand.Flags().StringP("input", "i", ".tasks.org", "Input Org/Markdown file (default .tasks.org when no --paths/--paths-from are given)")
+	embedCommand.Flags().StringArray("paths", nil, "Org/Markdown file or directory to embed (repeatable; all .org/.md/.markdown files are supported)")
+	embedCommand.Flags().String("paths-from", "", "Read newline-separated paths from a file, or '-' for stdin")
+	embedCommand.Flags().Bool("json", false, "Emit a machine-readable JSON summary")
 	rootCmd.AddCommand(&embedCommand)
+
+	searchCmd.Flags().StringArray("paths", nil, "Org/Markdown file or directory to search (repeatable; all .org/.md/.markdown files are supported)")
+	searchCmd.Flags().String("paths-from", "", "Read newline-separated paths from a file, or '-' for stdin")
+	searchCmd.Flags().Int("limit", 10, "Maximum number of results")
+	searchCmd.Flags().String("format", "table", "Output format: table, json, or quickfix")
+	searchCmd.Flags().String("embedding-method", "depth1", "Embedding scoring method: depth1 (item + direct-child context) or node (item content only)")
+	searchCmd.Flags().Bool("json", false, "Emit machine-readable JSON (alias for --format json)")
+	rootCmd.AddCommand(&searchCmd)
 
 	pruneIndexCmd.Flags().Bool("all", false, "Clear the entire index (every registered file), not just files missing from disk")
 	rootCmd.AddCommand(&pruneIndexCmd)
@@ -196,11 +207,11 @@ func runExportWithDetail(ctx context.Context, inputPath, outputPath, format stri
 var embedCommand = cobra.Command{
 	Use:   "embed",
 	Args:  cobra.NoArgs,
-	Short: "Generate embeddings for Org file content",
+	Short: "Generate embeddings for Org/Markdown file content",
 	Long: `
-Generates vector embeddings for the content of an Org file. This can be used for tasks like semantic search or clustering.
-The command reads the specified Org file, extracts relevant content, and writes the resulting embeddings to a sibling
-<name>_embeddings.json file that vector_search reads.
+Generates vector embeddings for the content of Org/Markdown files. This can be used for tasks like semantic search or clustering.
+The command reads the specified files (or --paths/--paths-from), extracts relevant content, and writes the resulting
+embeddings to sibling <source>_embeddings.json files that semantic search reads.
 
 The embedding model and Ollama endpoint come from the environment:
 ORG_MCP_EMBED_MODEL (default "qwen3-embedding:0.6b") and ORG_MCP_OLLAMA_URL (default "http://localhost:11434").
@@ -210,43 +221,28 @@ Switching models requires regenerating embeddings: vectors from different models
 		ctx := cmd.Context()
 		logger := ctx.Value("logger").(*slog.Logger)
 
-		// Implementation for embedding generation would go here
-		file := cmd.Flags().Lookup("input").Value.String()
-		if file == "" {
-			file = ".tasks.org"
-		}
-
-		orgFile, err := mcp.LoadOrgFile(ctx, file)
+		paths, _ := cmd.Flags().GetStringArray("paths")
+		pathsFrom, _ := cmd.Flags().GetString("paths-from")
+		asJSON, _ := cmd.Flags().GetBool("json")
+		input, _ := cmd.Flags().GetString("input")
+		workspace, _ := cmd.Root().PersistentFlags().GetString("workspace")
+		entries, err := collectPathEntries(paths, pathsFrom, workspace, cmd.InOrStdin())
 		if err != nil {
-			logger.Error(fmt.Sprintf("Failed to parse %s: %v", file, err))
-			fmt.Fprintf(os.Stderr, orgmcp_types.EMBED_PARSE_FAILED+"\n", file, err)
+			logger.Error(err.Error())
+			fmt.Fprintf(os.Stderr, "ERROR | %v\n", err)
 			os.Exit(1)
 		}
-
-		// Persist freshly assigned header :ID:s first: vectors are keyed
-		// by UID, and an unpersisted ID is re-randomised on next load.
-		if _, err := mcp.WriteOrgFileToDisk(ctx, orgFile, file); err != nil {
-			logger.Error(fmt.Sprintf("Failed to persist header IDs in %s: %v", file, err))
+		if cmd.Flags().Changed("input") && input != "" {
+			entries = append(entries, input)
+		}
+		if len(entries) == 0 {
+			entries = []string{".tasks.org"}
+		}
+		if err := runEmbedCLI(ctx, entries, workspace, asJSON, os.Stdout, os.Stderr); err != nil {
+			logger.Error(err.Error())
+			fmt.Fprintf(os.Stderr, "ERROR | %v\n", err)
 			os.Exit(1)
 		}
-
-		stats, err := orgFile.GenerateEmbeddings()
-		if err != nil {
-			logger.Error(fmt.Sprintf("Failed to generate embeddings for %s: %v", file, err))
-			fmt.Fprintf(os.Stderr, orgmcp_types.EMBED_GENERATE_FAILED+"\n", file, err)
-			os.Exit(1)
-		}
-
-		// Mirror vectors into the central index for search_memory.
-		// Best effort: the sibling embeddings JSON is authoritative.
-		if ix, ixErr := sqlite.OpenIndex(); ixErr == nil && ix != nil {
-			if ixErr := ix.IndexEmbeddings(orgFile); ixErr != nil {
-				logger.Warn(fmt.Sprintf("Could not mirror embeddings into the index: %v", ixErr))
-			}
-			ix.Close()
-		}
-		logger.Info(fmt.Sprintf("Embeddings for %d items in %s (%d generated, %d reused)", stats.Total, file, stats.Generated, stats.Reused))
-		fmt.Printf("Embeddings for %d items in %s (%d generated, %d reused)\n", stats.Total, file, stats.Generated, stats.Reused)
 	},
 }
 

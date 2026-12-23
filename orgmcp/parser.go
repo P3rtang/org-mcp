@@ -30,6 +30,8 @@ import (
 type ParsedItem struct {
 	Item   Render
 	Parent Render
+	// Line is the 1-based source line where the item begins (0 when unknown).
+	Line int
 }
 
 // Parser is a syntax front-end (Org, Markdown, ...). Implementations consume
@@ -139,6 +141,7 @@ func OrgFileFromParser(ctx context.Context, parser Parser, r io.Reader) result.R
 
 	org_file := &OrgFile{
 		fileType: fileType,
+		lines:    map[Render]int{},
 	}
 
 	peek_reader := reader.NewPeekReader(bufio.NewReader(r))
@@ -151,6 +154,9 @@ func OrgFileFromParser(ctx context.Context, parser Parser, r io.Reader) result.R
 		item := parsed.Item
 		if item == nil {
 			continue
+		}
+		if parsed.Line > 0 {
+			org_file.lines[item] = parsed.Line
 		}
 
 		parent := parsed.Parent
