@@ -19,13 +19,14 @@ type Embedding struct {
 }
 
 type File struct {
-	Path      string
-	Name      string
-	Project   string
-	Mtime     int64
-	Size      int64
-	Missing   option.Option[int64]
-	IndexedAt int64
+	Path          string
+	Name          string
+	Project       string
+	WorkspaceRoot string
+	Mtime         int64
+	Size          int64
+	Missing       option.Option[int64]
+	IndexedAt     int64
 }
 
 type Item struct {

@@ -25,7 +25,7 @@ type VectorSearchInput struct {
 
 var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 	Name:        "vector_search",
-	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) also matches parents via their depth1 rows (own content plus direct children); embedding_method=node restricts scoring to item rows only. path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings are healed in-call before scoring (changed items re-embedded incrementally when a hashes sidecar for the current model exists; ORG_MCP_AUTO_EMBED=off disables healing, then stale files warn instead). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
+	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) also matches parents via their depth1 rows (own content plus direct children); embedding_method=node restricts scoring to item rows only. path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without stored embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings are healed in-call before scoring (changed items re-embedded incrementally when stored vectors exist for the current model; ORG_MCP_AUTO_EMBED=off disables healing, then legacy sidecar files warn instead). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
 	Callback: func(ctx context.Context, input VectorSearchInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching files/embeddings, so a bad call is
 		// diagnosed as bad input rather than masked by e.g. a missing
@@ -44,6 +44,14 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 			input.TopN = 3
 		}
 
+		ix, ixErr := sqlite.OpenIndex()
+		if ixErr != nil {
+			return nil, ixErr
+		}
+		if ix != nil {
+			defer ix.Close()
+		}
+
 		// Load every candidate file's embeddings first, so a search
 		// where nothing is searchable fails before the query is
 		// embedded. eachOrgFile owns the resolution and the
@@ -55,7 +63,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 		}
 		var searchable []searchableFile
 		files, warnings, err := eachOrgFile(ctx, searchEntries(input.Paths, input.Path, options), func(of *orgmcp.OrgFile, file string) error {
-			loaded, err := of.LoadEmbeddings()
+			loaded, err := loadEmbeddingsForFile(ix, of)
 			if err != nil {
 				return err
 			}
@@ -72,21 +80,14 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 		// so they rank in this search instead of being excluded.
 		// Failures warn and fall back to the loaded embeddings.
 		for i, sf := range searchable {
-			generated, healErr := healStaleEmbeddings(sf.of, sf.file)
+			generated, healErr := healStaleEmbeddingsWithStore(sf.of, sf.file, ix)
 			if healErr != nil {
 				warnings = append(warnings, fmt.Sprintf("Warning: could not refresh stale embeddings for %s: %v (using existing embeddings).", sf.file, healErr))
 				continue
 			}
 			if generated > 0 {
-				if loaded, loadErr := sf.of.LoadEmbeddings(); loadErr == nil {
+				if loaded, loadErr := loadEmbeddingsForFile(ix, sf.of); loadErr == nil {
 					searchable[i].embeddings = loaded
-				}
-				// Keep the central index in step with the healed
-				// sibling file (as regenerate_embeddings does),
-				// so search_memory sees the same fresh vectors.
-				if ix, ixErr := sqlite.OpenIndex(); ixErr == nil && ix != nil {
-					_ = ix.IndexEmbeddings(sf.of)
-					ix.Close()
 				}
 			}
 		}
@@ -124,16 +125,18 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 			resp = append(resp, warning)
 		}
 
-		// Staleness hints for files the in-call heal skipped or
-		// could not refresh (no sidecar, model switch, opt-out).
-		for _, file := range files {
-			orgInfo, statErr := os.Stat(file)
-			if statErr != nil {
-				continue
-			}
-			embeddingsPath := orgmcp.ExistingEmbeddingsFileName(file)
-			if embInfo, statErr := os.Stat(embeddingsPath); statErr == nil && orgInfo.ModTime().After(embInfo.ModTime()) {
-				resp = append(resp, fmt.Sprintf("Warning: %s: the embeddings file is older than the org file; call regenerate_embeddings with that path to refresh search results.", file))
+		// Staleness hints for legacy sidecar-backed files the in-call heal
+		// skipped or could not refresh (no sidecar, model switch, opt-out).
+		if ix == nil {
+			for _, file := range files {
+				orgInfo, statErr := os.Stat(file)
+				if statErr != nil {
+					continue
+				}
+				embeddingsPath := orgmcp.ExistingEmbeddingsFileName(file)
+				if embInfo, statErr := os.Stat(embeddingsPath); statErr == nil && orgInfo.ModTime().After(embInfo.ModTime()) {
+					resp = append(resp, fmt.Sprintf("Warning: %s: the embeddings file is older than the org file; call regenerate_embeddings with that path to refresh search results.", file))
+				}
 			}
 		}
 

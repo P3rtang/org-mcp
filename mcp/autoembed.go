@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 )
 
@@ -83,9 +82,8 @@ func (s *Server) autoRefreshEmbeddings() {
 			return
 		}
 		for _, file := range files {
-			hashesFile := orgmcp.ExistingEmbeddingsHashesFileName(file)
-			embeddingsFile := orgmcp.ExistingEmbeddingsFileName(file)
-			if !fileExists(hashesFile) || !fileExists(embeddingsFile) {
+			vectors, _, err := ix.LoadEmbeddings(file)
+			if err != nil || len(vectors) == 0 {
 				continue
 			}
 			of, err := LoadOrgFile(ctx, file)
@@ -93,20 +91,14 @@ func (s *Server) autoRefreshEmbeddings() {
 				s.log.Warn(fmt.Sprintf("auto-embed: loading %s: %v", file, err))
 				continue
 			}
-			stats, err := of.GenerateEmbeddings()
+			stats, err := of.GenerateEmbeddingsWithStore(ix)
 			if err != nil {
 				s.log.Warn(fmt.Sprintf("auto-embed: regenerating %s: %v", file, err))
 				continue
 			}
 			if stats.Generated > 0 {
-				_ = ix.IndexEmbeddings(of)
 				s.log.Info(fmt.Sprintf("auto-embed: %s (%d generated, %d reused)", filepath.Base(file), stats.Generated, stats.Reused))
 			}
 		}
 	}()
-}
-
-func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/p3rtang/org-mcp/embeddings"
 	"github.com/p3rtang/org-mcp/orgmcp"
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 	"github.com/p3rtang/org-mcp/tools"
 )
 
@@ -491,6 +492,7 @@ func TestParsePathList(t *testing.T) {
 
 type embedCLICase struct {
 	caseName string
+	useIndex bool
 	setup    func(t *testing.T, workspace string) []string
 	wantErr  bool
 	verify   func(t *testing.T, workspace, stdout, stderr string)
@@ -501,8 +503,12 @@ func (c embedCLICase) name() string { return c.caseName }
 func (c embedCLICase) run(t *testing.T) {
 	t.Helper()
 	stubEmbeddingServer(t)
-	t.Setenv("ORG_MCP_INDEX_DB", "off")
 	workspace := t.TempDir()
+	if c.useIndex {
+		t.Setenv("ORG_MCP_INDEX_DB", filepath.Join(workspace, "index.sqlite"))
+	} else {
+		t.Setenv("ORG_MCP_INDEX_DB", "off")
+	}
 	entries := c.setup(t, workspace)
 	stdout, stderr, err := searchCLISubject(liveSearchCLI{}).embed(t, workspace, entries, true)
 	if c.wantErr {
@@ -549,22 +555,84 @@ func verifyEmbedCLIJSON(t *testing.T, workspace, stdout, stderr string) {
 	}
 }
 
+func prepareEmbedCLIWorkspace(t *testing.T, workspace string) []string {
+	t.Helper()
+	mdPath := filepath.Join(workspace, "notes.md")
+	orgPath := filepath.Join(workspace, "tasks.org")
+	if err := os.WriteFile(mdPath, []byte("# Notes <!-- ID: notes1 -->\n\nAlpha body.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orgPath, []byte("* Task\n  :PROPERTIES:\n  :ID: task1\n  :END:\n  Beta body\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"notes.md", "tasks.org"}
+}
+
+func verifyEmbedCLICentralStore(t *testing.T, workspace, stdout, stderr string) {
+	t.Helper()
+	var response EmbedResponse
+	if err := json.Unmarshal([]byte(stdout), &response); err != nil {
+		t.Fatalf("decode JSON: %v\n%s", err, stdout)
+	}
+	if response.Version != EmbedResponseVersion || len(response.Files) != 2 {
+		t.Fatalf("embed response = %+v", response)
+	}
+	if len(response.Warnings) != 0 {
+		t.Errorf("unexpected warnings: %v", response.Warnings)
+	}
+	if response.Files[0].EmbeddingsFile != filepath.Join(workspace, "index.sqlite") {
+		t.Errorf("embeddings_file = %q, want central index path", response.Files[0].EmbeddingsFile)
+	}
+	for _, source := range []string{filepath.Join(workspace, "notes.md"), filepath.Join(workspace, "tasks.org")} {
+		if _, err := os.Stat(orgmcp.EmbeddingsFileNameFor(source)); !os.IsNotExist(err) {
+			t.Errorf("sibling embeddings sidecar unexpectedly created for %s", source)
+		}
+		if _, err := os.Stat(orgmcp.EmbeddingsHashesFileNameFor(source)); !os.IsNotExist(err) {
+			t.Errorf("sibling hashes sidecar unexpectedly created for %s", source)
+		}
+	}
+	ix, err := sqlite.OpenIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ix.Close()
+	vectors, hashes, err := ix.LoadEmbeddings(filepath.Join(workspace, "notes.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vectors) == 0 || len(vectors) != len(hashes) {
+		t.Errorf("central vectors/hashes = %d/%d, want matching non-empty", len(vectors), len(hashes))
+	}
+	searchStdout, searchStderr, searchErr := searchCLISubject(liveSearchCLI{}).search(t, workspace, searchCLIOptions{
+		query: "alpha", paths: []string{"notes.md"}, limit: 10, format: searchFormatJSON,
+	})
+	if searchErr != nil {
+		t.Fatalf("central search: %v", searchErr)
+	}
+	if searchStderr != "" {
+		t.Errorf("central search stderr: %s", searchStderr)
+	}
+	searchResponse := decodeSearchResponse(t, searchStdout)
+	if len(searchResponse.Results) == 0 || len(searchResponse.Warnings) != 0 {
+		t.Errorf("central search results/warnings = %d/%v, want hits with no warnings", len(searchResponse.Results), searchResponse.Warnings)
+	}
+	if stderr != "" {
+		t.Errorf("unexpected embed stderr: %s", stderr)
+	}
+}
+
 func TestEmbedCLI(t *testing.T) {
 	cases := []embedCLICase{
 		{
-			caseName: "json summary writes sidecars and leaves markdown source untouched",
-			setup: func(t *testing.T, workspace string) []string {
-				mdPath := filepath.Join(workspace, "notes.md")
-				orgPath := filepath.Join(workspace, "tasks.org")
-				if err := os.WriteFile(mdPath, []byte("# Notes <!-- ID: notes1 -->\n\nAlpha body.\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(orgPath, []byte("* Task\n  :PROPERTIES:\n  :ID: task1\n  :END:\n  Beta body\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				return []string{"notes.md", "tasks.org"}
-			},
-			verify: verifyEmbedCLIJSON,
+			caseName: "legacy fallback writes sidecars when index is disabled",
+			setup:    prepareEmbedCLIWorkspace,
+			verify:   verifyEmbedCLIJSON,
+		},
+		{
+			caseName: "central sqlite store avoids sidecars and supports search",
+			useIndex: true,
+			setup:    prepareEmbedCLIWorkspace,
+			verify:   verifyEmbedCLICentralStore,
 		},
 		{
 			caseName: "empty path list errors",

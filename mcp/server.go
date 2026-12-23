@@ -238,6 +238,7 @@ func (s *Server) handleInitialize(id any, params json.RawMessage) {
 		s.workspace = ws
 	}
 	if abs, err := filepath.Abs(s.workspace); err == nil {
+		sqlite.SetWorkspaceRootOverride(abs)
 		sqlite.SetProjectNameOverride(filepath.Base(abs))
 		// Workspace .env (VS Code launches the server with cwd =
 		// install dir, so the startup load may have missed it).

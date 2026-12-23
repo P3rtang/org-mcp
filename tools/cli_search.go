@@ -152,6 +152,14 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 	response.Warnings = append(response.Warnings, warnings...)
 	base := searchBasePath(workspace)
 
+	ix, ixErr := sqlite.OpenIndex()
+	if ixErr != nil {
+		return response, ixErr
+	}
+	if ix != nil {
+		defer ix.Close()
+	}
+
 	searchable := make([]searchableFile, 0, len(files))
 	for _, file := range files {
 		of, loadErr := mcp.LoadOrgFile(ctx, file)
@@ -159,7 +167,7 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, loadErr))
 			continue
 		}
-		loaded, embErr := of.LoadEmbeddings()
+		loaded, embErr := loadEmbeddingsForFile(ix, of)
 		if embErr != nil {
 			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: %v", file, embErr))
 			continue
@@ -178,27 +186,25 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 
 	for i := range searchable {
 		sf := &searchable[i]
-		generated, healErr := healStaleEmbeddings(sf.of, sf.file)
+		generated, healErr := healStaleEmbeddingsWithStore(sf.of, sf.file, ix)
 		if healErr != nil {
 			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: could not refresh stale embeddings: %v", sf.file, healErr))
 			continue
 		}
 		if generated > 0 {
-			if reloaded, reloadErr := sf.of.LoadEmbeddings(); reloadErr == nil {
+			if reloaded, reloadErr := loadEmbeddingsForFile(ix, sf.of); reloadErr == nil {
 				sf.embeds = reloaded
-			}
-			if ix, ixErr := sqlite.OpenIndex(); ixErr == nil && ix != nil {
-				_ = ix.IndexEmbeddings(sf.of)
-				ix.Close()
 			}
 		}
 	}
 
-	for _, sf := range searchable {
-		embInfo, embErr := os.Stat(orgmcp.ExistingEmbeddingsFileName(sf.file))
-		orgInfo, orgErr := os.Stat(sf.file)
-		if embErr == nil && orgErr == nil && orgInfo.ModTime().After(embInfo.ModTime()) {
-			response.Warnings = append(response.Warnings, fmt.Sprintf("%s: embeddings are older than the source file; run org-mcp embed to refresh", sf.file))
+	if ix == nil {
+		for _, sf := range searchable {
+			embInfo, embErr := os.Stat(orgmcp.ExistingEmbeddingsFileName(sf.file))
+			orgInfo, orgErr := os.Stat(sf.file)
+			if embErr == nil && orgErr == nil && orgInfo.ModTime().After(embInfo.ModTime()) {
+				response.Warnings = append(response.Warnings, fmt.Sprintf("%s: embeddings are older than the source file; run org-mcp embed to refresh", sf.file))
+			}
 		}
 	}
 

@@ -210,8 +210,9 @@ var embedCommand = cobra.Command{
 	Short: "Generate embeddings for Org/Markdown file content",
 	Long: `
 Generates vector embeddings for the content of Org/Markdown files. This can be used for tasks like semantic search or clustering.
-The command reads the specified files (or --paths/--paths-from), extracts relevant content, and writes the resulting
-embeddings to sibling <source>_embeddings.json files that semantic search reads.
+The command reads the specified files (or --paths/--paths-from), extracts relevant content, and stores the resulting
+embeddings and content hashes in the central SQLite store (legacy sibling sidecars are read as a migration cache, or
+used as fallback when ORG_MCP_INDEX_DB=off).
 
 The embedding model and Ollama endpoint come from the environment:
 ORG_MCP_EMBED_MODEL (default "qwen3-embedding:0.6b") and ORG_MCP_OLLAMA_URL (default "http://localhost:11434").

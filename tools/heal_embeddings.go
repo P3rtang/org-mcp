@@ -14,31 +14,11 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 )
 
-// healStaleEmbeddings re-embeds only the items of file that
-// changed since the last generation, in place, and returns how
-// many vectors were freshly generated. It is the search-time
-// counterpart of the session-start auto-refresh: with
-// sidecar-based incremental reuse the stale subset is normally
-// small, so healing during a search call (rather than warning
-// and excluding those items from ranking) is affordable.
-//
-// Healing is deliberately gated so a search can never turn
-// into a cold full generation:
-//   - ORG_MCP_AUTO_EMBED=off disables it (same opt-out as the
-//     session-start refresh);
-//   - both the embeddings file and its hashes sidecar must
-//     already exist;
-//   - the sidecar must belong to the current model/endpoint
-//     (a model switch invalidates every vector — that full
-//     pass stays with regenerate_embeddings / the CLI);
-//   - the org file must be newer than the embeddings file
-//     (cheap fast path; hash comparison inside
-//     GenerateEmbeddings remains authoritative when it runs).
-//
-// Skipped heals return (0, nil); generation failures return
-// the error so callers can warn and fall back to the existing
-// embeddings.
-func healStaleEmbeddings(of *orgmcp.OrgFile, file string) (int, error) {
+// healStaleEmbeddingsSidecar is the legacy sibling-sidecar heal path used
+// when the central index is disabled. It re-embeds only changed items in
+// place under sidecar/model/mtime gates so search never starts a cold full
+// generation; skipped heals return (0, nil).
+func healStaleEmbeddingsSidecar(of *orgmcp.OrgFile, file string) (int, error) {
 	if os.Getenv("ORG_MCP_AUTO_EMBED") == "off" {
 		return 0, nil
 	}
@@ -87,7 +67,7 @@ func healIndexStaleEmbeddings(ctx context.Context, ix *sqlite.Index, scopePaths,
 		if err != nil {
 			continue
 		}
-		generated, healErr := healStaleEmbeddings(of, file)
+		generated, healErr := healStaleEmbeddingsWithStore(of, file, ix)
 		if healErr != nil {
 			warnings = append(warnings, fmt.Sprintf("Warning: could not refresh stale embeddings for %s: %v (changed items may be excluded from ranking).", file, healErr))
 			continue
@@ -97,9 +77,6 @@ func healIndexStaleEmbeddings(ctx context.Context, ix *sqlite.Index, scopePaths,
 		}
 		healed += generated
 		healedFiles++
-		if err := ix.IndexEmbeddings(of); err != nil {
-			warnings = append(warnings, fmt.Sprintf("Warning: could not mirror healed embeddings for %s into the index: %v", file, err))
-		}
 	}
 
 	if healed > 0 {
