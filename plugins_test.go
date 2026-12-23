@@ -35,6 +35,7 @@ func (livePluginInstaller) uninstall(editor, extensionsDir, dataDir string) (str
 type pluginInstallCase struct {
 	caseName string
 	editor   string
+	setup    func(t *testing.T, installDir string)
 	wantErr  bool
 	verify   func(t *testing.T, installDir, output string)
 }
@@ -44,6 +45,9 @@ func (c pluginInstallCase) name() string { return c.caseName }
 func (c pluginInstallCase) run(t *testing.T) {
 	t.Helper()
 	installDir := t.TempDir()
+	if c.setup != nil {
+		c.setup(t, installDir)
+	}
 	extensionsDir, dataDir := "", ""
 	switch c.editor {
 	case "vscode", "vs-code", "code":
@@ -87,6 +91,16 @@ func verifyVSCodePluginInstall(t *testing.T, installDir, output string) {
 	}
 	if _, err := os.Stat(filepath.Join(destination, "media", "org-mcp.svg")); err != nil {
 		t.Fatalf("activity bar icon missing: %v", err)
+	}
+	obsoletePath := filepath.Join(installDir, ".obsolete")
+	if raw, err := os.ReadFile(obsoletePath); err == nil {
+		var outdated map[string]bool
+		if err := json.Unmarshal(raw, &outdated); err != nil {
+			t.Fatalf("invalid .obsolete after install: %v", err)
+		}
+		if outdated[vsCodeExtensionID+"-"+pluginVersion] {
+			t.Errorf(".obsolete still marks installed extension removed: %+v", outdated)
+		}
 	}
 	if !strings.Contains(output, "Installed VS Code extension") {
 		t.Errorf("install output missing instructions: %q", output)
@@ -245,7 +259,13 @@ func TestInstallPlugin(t *testing.T) {
 		{
 			caseName: "vscode extension installs with package metadata and syntax-valid entrypoint",
 			editor:   "vscode",
-			verify:   verifyVSCodePluginInstall,
+			setup: func(t *testing.T, installDir string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(installDir, ".obsolete"), []byte(`{"p3rtang.org-mcp-search-0.1.0":true}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			verify: verifyVSCodePluginInstall,
 		},
 		{
 			caseName: "nvim plugin installs start package with plugin and lua modules",

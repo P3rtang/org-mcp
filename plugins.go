@@ -139,6 +139,9 @@ func installPlugin(editor, extensionsDir, dataDir string, output io.Writer) erro
 		if err := installEmbeddedTree("plugins/vscode", destination); err != nil {
 			return fmt.Errorf("failed to install VS Code extension: %w", err)
 		}
+		if err := removeVSCodeObsoleteEntry(filepath.Join(root, ".obsolete")); err != nil {
+			return err
+		}
 		fmt.Fprintf(output, "Installed VS Code extension to %s\n", destination)
 		fmt.Fprintln(output, `Quit VS Code completely before installing/updating, then start it again and open "Org MCP Search" from the activity bar.`)
 		return nil
