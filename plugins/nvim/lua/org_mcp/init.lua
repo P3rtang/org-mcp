@@ -66,7 +66,10 @@ local function abs_inside(path, root)
 end
 
 local function display_path(path)
-  local cwd = vim.fn.getcwd()
+  local cwd = normalize(vim.fn.getcwd()) or vim.fn.getcwd()
+  if path == cwd then
+    return "."
+  end
   if abs_inside(path, cwd) then
     return path:sub(#cwd + 2)
   end
