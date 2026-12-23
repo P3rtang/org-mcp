@@ -13,6 +13,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 	types "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/rerank"
 )
 
 // SearchResponseVersion is the schema version emitted by the CLI search
@@ -28,8 +29,15 @@ type SearchResult struct {
 	UID          string  `json:"uid"`
 	Kind         string  `json:"kind"`
 	Score        float64 `json:"score"`
+	VectorScore  float64 `json:"vector_score,omitempty"`
 	Preview      string  `json:"preview"`
 	Snippet      string  `json:"snippet"`
+}
+
+// SearchOptions controls optional post-retrieval ranking behavior.
+type SearchOptions struct {
+	Rerank           bool
+	RerankCandidates int
 }
 
 // SearchResponse is the JSON document emitted by `org-mcp search --json`.
@@ -148,6 +156,13 @@ type searchableFile struct {
 // are healed incrementally under the same sidecar-gated rules as the MCP
 // vector_search tool.
 func SearchPaths(ctx context.Context, query string, entries []string, limit int, workspace string, embeddingMethod string) (SearchResponse, error) {
+	return SearchPathsWithOptions(ctx, query, entries, limit, workspace, embeddingMethod, SearchOptions{})
+}
+
+// SearchPathsWithOptions is SearchPaths with optional reranking. Reranking
+// retrieves a wider embedding shortlist and then asks the configured
+// reranker to reorder it, returning the top limit.
+func SearchPathsWithOptions(ctx context.Context, query string, entries []string, limit int, workspace string, embeddingMethod string, opts SearchOptions) (SearchResponse, error) {
 	query = strings.TrimSpace(query)
 	response := SearchResponse{
 		Version:  SearchResponseVersion,
@@ -242,11 +257,13 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 	}
 
 	type scoredHit struct {
-		abs    string
-		line   int
-		uid    string
-		score  float64
-		result SearchResult
+		abs         string
+		line        int
+		uid         string
+		score       float64
+		rerankScore float64
+		item        types.Render
+		result      SearchResult
 	}
 	hits := []scoredHit{}
 	for _, sf := range searchable {
@@ -262,6 +279,7 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 				line:  line,
 				uid:   uid,
 				score: score.Score(),
+				item:  item,
 				result: SearchResult{
 					File:         sf.abs,
 					RelativePath: relativeSearchPath(base, sf.abs),
@@ -276,7 +294,7 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 		}
 	}
 
-	sort.SliceStable(hits, func(i, j int) bool {
+	byEmbedding := func(i, j int) bool {
 		if hits[i].score != hits[j].score {
 			return hits[i].score > hits[j].score
 		}
@@ -287,12 +305,50 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 			return hits[i].line < hits[j].line
 		}
 		return hits[i].uid < hits[j].uid
-	})
+	}
+	sort.SliceStable(hits, byEmbedding)
+
+	rerankEnabled := rerank.Enabled(opts.Rerank)
+	candidateLimit := limit
+	if rerankEnabled {
+		candidateLimit = rerank.CandidateCount(limit, opts.RerankCandidates)
+	}
+	if len(hits) > candidateLimit {
+		hits = hits[:candidateLimit]
+	}
+
+	reranked := false
+	if rerankEnabled && len(hits) > 1 {
+		items := make([]types.Render, len(hits))
+		for i := range hits {
+			items[i] = hits[i].item
+		}
+		rerankScores, rerankErr := rerankScoresForItems(ctx, query, items)
+		if rerankErr != nil {
+			response.Warnings = append(response.Warnings, fmt.Sprintf("Rerank failed; using embedding order: %v", rerankErr))
+		} else {
+			for i := range hits {
+				hits[i].rerankScore = rerankScores[i]
+			}
+			sort.SliceStable(hits, func(i, j int) bool {
+				if hits[i].rerankScore != hits[j].rerankScore {
+					return hits[i].rerankScore > hits[j].rerankScore
+				}
+				return byEmbedding(i, j)
+			})
+			reranked = true
+		}
+	}
 	if len(hits) > limit {
 		hits = hits[:limit]
 	}
 	for _, hit := range hits {
-		response.Results = append(response.Results, hit.result)
+		result := hit.result
+		if reranked {
+			result.VectorScore = hit.score
+			result.Score = hit.rerankScore
+		}
+		response.Results = append(response.Results, result)
 	}
 	return response, nil
 }

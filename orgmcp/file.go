@@ -212,6 +212,16 @@ func Depth1ContentHash(r Render) string {
 	return hashContent(Depth1Content(r))
 }
 
+// EmbeddingText returns the text a reranker should judge for an item:
+// its depth1 context content when it has children, otherwise its own
+// path-prefixed embedding content.
+func EmbeddingText(r Render) string {
+	if len(r.Children()) > 0 {
+		return Depth1Content(r)
+	}
+	return ItemEmbeddingContent(r)
+}
+
 // RenderedContent renders an item's own content in its owning file's
 // source format: Org syntax for Org files and Markdown syntax for
 // Markdown files. Persistence and printing paths use this so Markdown

@@ -29,19 +29,21 @@ type searchCLISubject interface {
 type liveSearchCLI struct{}
 
 type searchCLIOptions struct {
-	query           string
-	paths           []string
-	pathsFrom       string
-	stdin           string
-	limit           int
-	format          string
-	embeddingMethod string
+	query            string
+	paths            []string
+	pathsFrom        string
+	stdin            string
+	limit            int
+	format           string
+	embeddingMethod  string
+	rerank           bool
+	rerankCandidates int
 }
 
 func (liveSearchCLI) search(t *testing.T, workspace string, opts searchCLIOptions) (string, string, error) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	err := runSearchCLI(
+	err := runSearchCLIWithOptions(
 		context.Background(),
 		opts.query,
 		opts.paths,
@@ -50,6 +52,7 @@ func (liveSearchCLI) search(t *testing.T, workspace string, opts searchCLIOption
 		workspace,
 		opts.format,
 		opts.embeddingMethod,
+		tools.SearchOptions{Rerank: opts.rerank, RerankCandidates: opts.rerankCandidates},
 		strings.NewReader(opts.stdin),
 		&stdout,
 		&stderr,
@@ -511,6 +514,120 @@ func TestSearchCLIEmbeddingMethods(t *testing.T) {
 	cases := []searchCLIEmbeddingMethodCase{
 		{caseName: "depth1 returns only items with children and combines context row", embeddingMethod: "depth1", minScore: 0.99, maxScore: 1.01},
 		{caseName: "node includes leaves and excludes depth1 context row", embeddingMethod: "node", minScore: -0.01, maxScore: 0.01, wantLeaves: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name(), func(t *testing.T) { tc.run(t) })
+	}
+}
+
+type searchCLIRerankCase struct {
+	caseName        string
+	handler         func(http.ResponseWriter, *http.Request)
+	wantFirstUID    string
+	wantSecondUID   string
+	wantWarning     string
+	wantVectorScore bool
+}
+
+func (c searchCLIRerankCase) name() string { return c.caseName }
+
+func (c searchCLIRerankCase) run(t *testing.T) {
+	t.Helper()
+	stubEmbeddingServer(t)
+	t.Setenv("ORG_MCP_INDEX_DB", "off")
+	workspace := t.TempDir()
+	opts := prepareRerankWorkspace(t, workspace)
+	opts.format = searchFormatJSON
+	opts.rerank = true
+	rerankServer := httptest.NewServer(http.HandlerFunc(c.handler))
+	t.Cleanup(rerankServer.Close)
+	t.Setenv("ORG_MCP_RERANK_URL", rerankServer.URL)
+	stdout, _, err := searchCLISubject(liveSearchCLI{}).search(t, workspace, opts)
+	if err != nil {
+		t.Fatalf("rerank search: %v", err)
+	}
+	response := decodeSearchResponse(t, stdout)
+	if len(response.Results) < 2 {
+		t.Fatalf("results = %+v, want at least 2", response.Results)
+	}
+	if response.Results[0].UID != c.wantFirstUID || response.Results[1].UID != c.wantSecondUID {
+		t.Errorf("order = %q,%q, want %q,%q", response.Results[0].UID, response.Results[1].UID, c.wantFirstUID, c.wantSecondUID)
+	}
+	if c.wantWarning != "" {
+		if !strings.Contains(strings.Join(response.Warnings, "\n"), c.wantWarning) {
+			t.Errorf("warnings = %v, want %q", response.Warnings, c.wantWarning)
+		}
+	} else if len(response.Warnings) != 0 {
+		t.Errorf("unexpected warnings: %v", response.Warnings)
+	}
+	hasVectorScore := response.Results[0].VectorScore != 0
+	if hasVectorScore != c.wantVectorScore {
+		t.Errorf("vector_score present = %v (%v), want %v", hasVectorScore, response.Results[0].VectorScore, c.wantVectorScore)
+	}
+}
+
+func prepareRerankWorkspace(t *testing.T, workspace string) searchCLIOptions {
+	t.Helper()
+	path := filepath.Join(workspace, "rerank.md")
+	source := "# Parent One <!-- ID: p1 -->\n\nAlpha child one.\n\n# Parent Two <!-- ID: p2 -->\n\nAlpha child two.\n"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	of, err := orgmcp.OrgFileFromReaderForPath(context.Background(), path, strings.NewReader(source)).Split()
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded := map[string][]float64{}
+	for _, item := range of.ChildrenRec(-1) {
+		uid := item.Uid().String()
+		switch item.TypeName() {
+		case "header":
+			if uid == "p1" {
+				loaded[uid] = []float64{1, 0}
+				loaded[embeddings.MethodKey(uid, embeddings.Depth1Method)] = []float64{1, 0}
+			} else {
+				loaded[uid] = []float64{0, 1}
+				loaded[embeddings.MethodKey(uid, embeddings.Depth1Method)] = []float64{0.5, 0.5}
+			}
+		default:
+			loaded[uid] = []float64{0, 1}
+		}
+	}
+	raw, err := json.Marshal(loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orgmcp.EmbeddingsFileNameFor(path), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return searchCLIOptions{query: "alpha", paths: []string{"rerank.md"}, limit: 2}
+}
+
+func TestSearchCLIRerank(t *testing.T) {
+	cases := []searchCLIRerankCase{
+		{
+			caseName: "HTTP reranker reorders candidates and preserves vector score",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"results": []map[string]any{
+						{"index": 0, "relevance_score": 0.1},
+						{"index": 1, "relevance_score": 0.9},
+					},
+				})
+			},
+			wantFirstUID:    "p2",
+			wantSecondUID:   "p1",
+			wantVectorScore: true,
+		},
+		{
+			caseName: "reranker failure warns and falls back to embedding order",
+			handler: func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "unavailable", http.StatusBadGateway)
+			},
+			wantFirstUID:  "p1",
+			wantSecondUID: "p2",
+			wantWarning:   "Rerank failed",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name(), func(t *testing.T) { tc.run(t) })
