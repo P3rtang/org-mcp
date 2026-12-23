@@ -285,3 +285,56 @@ func TestEmptyUpdateContent(t *testing.T) {
 		})
 	}
 }
+
+const renameCollisionFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  #+NAME: alpha\n  #+BEGIN_SRC go\n  alpha line\n  #+END_SRC\n  #+NAME: beta\n  #+BEGIN_SRC go\n  beta line\n  #+END_SRC\n"
+
+// A rename colliding with a sibling name must error without
+// applying the same op's content/language changes (b8).
+func TestCodeBlockRenameCollisionAtomic(t *testing.T) {
+	cases := []emptyUpdateCase{
+		{
+			caseName:    "colliding rename errors and applies nothing",
+			tool:        "codeblock",
+			payload:     `{"method":"update","uid":"%s","name":"beta","content":"changed line","lang":"python"}`,
+			fixture:     renameCollisionFixture,
+			wantResp:    []string{fmt.Sprintf(orgmcp_types.DUPLICATE_NAME, "beta", "11111111")},
+			wantFile:    []string{"alpha line", "#+NAME: alpha", "#+BEGIN_SRC go"},
+			wantFileNot: []string{"changed line", "python"},
+		},
+		{
+			caseName:    "successful rename applies name content and language",
+			tool:        "codeblock",
+			payload:     `{"method":"update","uid":"%s","name":"gamma","content":"changed line","lang":"python"}`,
+			fixture:     renameCollisionFixture,
+			wantFile:    []string{"changed line", "#+NAME: gamma", "#+BEGIN_SRC python"},
+			wantFileNot: []string{"alpha line"},
+		},
+	}
+	subject := emptyUpdateSubject(liveEmptyUpdate{})
+	for _, tc := range cases {
+		t.Run(tc.name(), func(t *testing.T) {
+			dir := writeOrgTree(t, map[string]string{"tasks.org": tc.fixture})
+			path := filepath.Join(dir, "tasks.org")
+			resp := subject.codeblock(t, path, tc.payload)
+			for _, want := range tc.wantResp {
+				if !strings.Contains(resp, want) {
+					t.Errorf("response missing %q, got:\n%s", want, resp)
+				}
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.wantFile {
+				if !strings.Contains(string(after), want) {
+					t.Errorf("file missing %q, got:\n%s", want, after)
+				}
+			}
+			for _, unwanted := range tc.wantFileNot {
+				if strings.Contains(string(after), unwanted) {
+					t.Errorf("file unexpectedly contains %q, got:\n%s", unwanted, after)
+				}
+			}
+		})
+	}
+}

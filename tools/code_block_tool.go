@@ -179,18 +179,12 @@ func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 	}
 
 	if code_block, ok := item.(*codeblock.CodeBlock); ok {
-		u.Content.Then(code_block.SetContent)
-
-		if u.Language != "" {
-			code_block.SetLanguage(u.Language)
-		}
-
+		// Validate the rename before mutating any field: a
+		// collision previously errored after content/language
+		// had already been applied (96523290.b8). Flattened
+		// functionally: ContainsFunc over the siblings, with
+		// Option.IsSomeAnd for the name comparison.
 		if u.Name != "" {
-			// Rename collision check, mirroring add: renaming onto
-			// an existing sibling name previously created two
-			// blocks with the same #+NAME: (and uid). Flattened
-			// functionally: ContainsFunc over the siblings, with
-			// Option.IsSomeAnd for the name comparison.
 			collided := false
 			if parent, ok := of.GetUid(code_block.ParentUid()).Split(); ok {
 				collided = slices.ContainsFunc(parent.Children(), func(child Render) bool {
@@ -202,6 +196,15 @@ func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 				res.err = fmt.Errorf(DUPLICATE_NAME, u.Name, code_block.ParentUid())
 				return
 			}
+		}
+
+		u.Content.Then(code_block.SetContent)
+
+		if u.Language != "" {
+			code_block.SetLanguage(u.Language)
+		}
+
+		if u.Name != "" {
 			code_block.SetName(u.Name)
 		}
 
