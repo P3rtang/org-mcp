@@ -107,7 +107,9 @@ func NewTableFromReader(r *reader.PeekReader) (t Table, err error) {
 				t.columns = len(items)
 			}
 
-			t.rows = append(t.rows, &ContentRow{cells: items[0:min(len(items), t.columns)]})
+			// Keep ragged rows whole: truncating to the header
+			// width silently lost extra cells on write-back.
+			t.rows = append(t.rows, &ContentRow{cells: items})
 		} else if strings.HasPrefix(line, "|--") {
 			t.rows = append(t.rows, &DividerRow{})
 		} else if meta, ok := parseNameMetadata(line); ok {

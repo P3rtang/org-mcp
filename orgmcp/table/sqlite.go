@@ -60,7 +60,15 @@ func (t *Table) Query(q string) (string, bool, error) {
 	db.SetMaxOpenConns(1)
 
 	full := t.Uid().String()
-	columns := t.rows[0].Items()
+	columns := append([]string(nil), t.rows[0].Items()...)
+	// Ragged rows may carry cells beyond the header width;
+	// give them generated column names so they reach the
+	// scratch DB (and survive read-back) instead of vanishing.
+	for _, row := range t.rows[1:] {
+		for len(columns) < len(row.Items()) {
+			columns = append(columns, fmt.Sprintf("extra_%d", len(columns)+1))
+		}
+	}
 	hints := ParseColumnHints(t.types).WithInference(columns, t.rows[1:])
 
 	columnDefs := hints.ColumnDefsSQL(columns)

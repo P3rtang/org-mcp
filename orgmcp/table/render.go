@@ -17,11 +17,12 @@ func (t *Table) Render(
 	colWidth := make([]int, t.columns)
 
 	for _, row := range t.rows {
+		// Ragged rows may exceed the header width; widen so
+		// their extra cells render instead of being dropped.
+		if len(row.Items()) > len(colWidth) {
+			colWidth = append(colWidth, make([]int, len(row.Items())-len(colWidth))...)
+		}
 		for i, w := range row.ColWidths() {
-			if i >= len(colWidth) {
-				break
-			}
-
 			colWidth[i] = max(colWidth[i], w)
 		}
 	}

@@ -135,10 +135,11 @@ func (tr *ContentRow) Items() []string {
 	return tr.cells
 }
 
+// HasContent reports whether the row is a content row at all
+// (as opposed to a divider): a row of empty cells still occupies
+// a row index, so it counts — only zero-cell rows don't.
 func (tr *ContentRow) HasContent() bool {
-	return slice.Any(tr.cells, func(str string) bool {
-		return str != ""
-	})
+	return len(tr.cells) > 0
 }
 
 func (tr *ContentRow) setCells(cells []string) {

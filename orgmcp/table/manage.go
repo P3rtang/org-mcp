@@ -2,6 +2,8 @@ package table
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
@@ -100,10 +102,31 @@ func (t *Table) RemoveRow(idx int) error {
 	return nil
 }
 
+// validateColumnName rejects empty, multiline and duplicate
+// column names (a duplicate would make name-based column
+// selectors and SQL columns ambiguous).
+func (t *Table) validateColumnName(idx int, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return fmt.Errorf(EMPTY_COLUMN_NAME)
+	}
+	if strings.Contains(name, "\n") {
+		return fmt.Errorf(INVALID_TABLE_CELL, name)
+	}
+	if dup := slices.Index(t.header.Items(), name); dup >= 0 && dup != idx {
+		return fmt.Errorf(DUPLICATE_COLUMN_NAME, name, t.Uid())
+	}
+
+	return nil
+}
+
 func (t *Table) AddColumn(idx int, name string, d string) error {
 
-	if idx < 0 {
+	if idx < 0 || idx > t.columns {
 		return fmt.Errorf(COLUMN_OUT_OF_RANGE, t, t.Uid(), len(t.GetHeader().Items()), idx)
+	}
+
+	if err := t.validateColumnName(-1, name); err != nil {
+		return err
 	}
 
 	t.columns += 1
@@ -143,6 +166,10 @@ func (t *Table) AddColumn(idx int, name string, d string) error {
 func (t *Table) UpdateColumn(idx int, name string) (string, error) {
 	if idx < 0 {
 		return "", fmt.Errorf(COLUMN_OUT_OF_RANGE, t, t.Uid(), len(t.GetHeader().Items()), idx)
+	}
+
+	if err := t.validateColumnName(idx, name); err != nil {
+		return "", err
 	}
 
 	headerItems := t.header.Items()
