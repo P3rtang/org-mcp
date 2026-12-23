@@ -23,6 +23,7 @@ class BasketSearchProvider {
     const config = vscode.workspace.getConfiguration('orgMcpSearch');
     const defaultLimit = Math.max(1, Number(config.get('limit', 10)) || 10);
     const defaultMethod = config.get('embeddingMethod', 'depth1') === 'node' ? 'node' : 'depth1';
+    const defaultRerank = config.get('rerank', false) === true;
     this.state = {
       query: '',
       results: [],
@@ -34,6 +35,7 @@ class BasketSearchProvider {
       indexing: false,
       limit: defaultLimit,
       embeddingMethod: defaultMethod,
+      rerank: defaultRerank,
     };
   }
 
@@ -232,7 +234,7 @@ class BasketSearchProvider {
     });
   }
 
-  async search(query, limitValue, embeddingMethodValue) {
+  async search(query, limitValue, embeddingMethodValue, rerankValue) {
     const trimmed = (query || '').trim();
     if (!trimmed) {
       this.state.error = 'Enter a search query.';
@@ -255,11 +257,22 @@ class BasketSearchProvider {
     const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : fallbackLimit;
     const methodValue = embeddingMethodValue || config.get('embeddingMethod', 'depth1');
     const embeddingMethod = methodValue === 'node' ? 'node' : 'depth1';
+    let rerank = this.state.rerank;
+    if (typeof rerankValue === 'boolean') {
+      rerank = rerankValue;
+    } else if (rerankValue === 'true' || rerankValue === 'on' || rerankValue === '1') {
+      rerank = true;
+    } else if (rerankValue === 'false' || rerankValue === 'off' || rerankValue === '0') {
+      rerank = false;
+    } else {
+      rerank = this.state.rerank;
+    }
     this.state = {
       ...this.state,
       query: trimmed,
       limit,
       embeddingMethod,
+      rerank,
       results: [],
       warnings: [],
       status: 'Searching basket...',
@@ -269,15 +282,18 @@ class BasketSearchProvider {
     this.postState();
 
     try {
+      const args = [
+        'search',
+        '--format', 'json',
+        '--limit', String(limit),
+        '--embedding-method', embeddingMethod,
+      ];
+      if (rerank) {
+        args.push('--rerank');
+      }
+      args.push('--paths-from', '-', trimmed);
       const { stdout } = await this.runCLI(
-        [
-          'search',
-          '--format', 'json',
-          '--limit', String(limit),
-          '--embedding-method', embeddingMethod,
-          '--paths-from', '-',
-          trimmed,
-        ],
+        args,
         this.basket.join('\n') + '\n'
       );
       const parsed = JSON.parse(stdout);
@@ -293,7 +309,7 @@ class BasketSearchProvider {
         loadWarnings: skippedWarnings.length > 0 ? skippedWarnings : this.state.loadWarnings,
         status: results.length === 0
           ? 'No matching items.'
-          : `Showing top ${results.length} match${suffix} (${embeddingMethod}).`,
+          : `Showing top ${results.length} match${suffix} (${embeddingMethod}${rerank ? ', reranked' : ''}).`,
         error: '',
         busy: false,
       };
@@ -397,7 +413,7 @@ class BasketSearchProvider {
         this.indexBasket();
         break;
       case 'search':
-        this.search(message.query, message.limit, message.embeddingMethod);
+        this.search(message.query, message.limit, message.embeddingMethod, message.rerank);
         break;
       case 'open':
         this.openResult(message.result);
@@ -432,6 +448,8 @@ class BasketSearchProvider {
   .search-options { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; margin-bottom: 10px; font-size: 0.95em; }
   .search-options label { text-align: left; white-space: nowrap; }
   .search-options input, .search-options select { width: 100%; min-width: 0; box-sizing: border-box; }
+  .search-options input[type="checkbox"] { width: auto; }
+  .checkbox-row { display: flex; align-items: center; gap: 6px; }
   input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
   input[type="number"], select { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 3px 4px; }
   .status-line { display: flex; align-items: center; gap: 6px; }
@@ -461,6 +479,8 @@ class BasketSearchProvider {
       <option value="depth1">depth1 (items with children)</option>
       <option value="node">node (all items, own content)</option>
     </select>
+    <label for="rerank">Rerank</label>
+    <label class="checkbox-row" for="rerank"><input id="rerank" type="checkbox" /> Rerank results</label>
   </div>
 
   <div class="toolbar">
@@ -505,9 +525,10 @@ class BasketSearchProvider {
     const queryEl = document.getElementById('query');
     const topKEl = document.getElementById('topK');
     const embeddingMethodEl = document.getElementById('embeddingMethod');
+    const rerankEl = document.getElementById('rerank');
     let inputsInitialized = false;
     let warningsOpen = false;
-    let currentState = { basket: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1' };
+    let currentState = { basket: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1', rerank: false };
 
     function button(label, className, onClick) {
       const el = document.createElement('button');
@@ -602,6 +623,7 @@ class BasketSearchProvider {
       queryEl.disabled = currentState.busy || currentState.indexing;
       topKEl.disabled = currentState.busy || currentState.indexing;
       embeddingMethodEl.disabled = currentState.busy || currentState.indexing;
+      rerankEl.disabled = currentState.busy || currentState.indexing;
     }
 
     function submitSearch() {
@@ -610,6 +632,7 @@ class BasketSearchProvider {
         query: queryEl.value,
         limit: topKEl.value,
         embeddingMethod: embeddingMethodEl.value,
+        rerank: rerankEl.checked,
       });
     }
 
@@ -648,6 +671,7 @@ class BasketSearchProvider {
           if (currentState.embeddingMethod === 'node' || currentState.embeddingMethod === 'depth1') {
             embeddingMethodEl.value = currentState.embeddingMethod;
           }
+          rerankEl.checked = currentState.rerank === true;
           inputsInitialized = true;
         }
         if (currentState.query && !queryEl.value) {

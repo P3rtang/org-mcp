@@ -83,6 +83,11 @@
           "type": "boolean",
           "default": true,
           "description": "Automatically generate/update embeddings when files are added to the basket."
+        },
+        "orgMcpSearch.rerank": {
+          "type": "boolean",
+          "default": false,
+          "description": "Rerank a wider candidate shortlist before showing results (uses ORG_MCP_RERANK_* configuration)."
         }
       }
     }
