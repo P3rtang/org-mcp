@@ -561,12 +561,16 @@ function M.search(query, overrides)
       )
     end
 
-    local function update_title()
+    local function set_title(title)
       if picker and picker.layout and picker.layout.prompt and picker.layout.prompt.border then
         pcall(function()
-          picker.layout.prompt.border:change_title(make_title())
+          picker.layout.prompt.border:change_title(title)
         end)
       end
+    end
+
+    local function update_title()
+      set_title(make_title())
     end
 
     local function make_finder(results)
@@ -614,12 +618,17 @@ function M.search(query, overrides)
       end
     end
 
-    local function run_search(search_query)
+    local function run_search(search_query, busy_title)
       search_query = vim.trim(search_query or "")
       if search_query == "" then
         return
       end
+      if busy_title then
+        set_title(busy_title)
+        pcall(vim.cmd, "redraw")
+      end
       local ok, output = pcall(run_cli, search_args(search_query, "json", options), table.concat(basket, "\n") .. "\n")
+      update_title()
       if not ok then
         notify(tostring(output), vim.log.levels.ERROR)
         return
@@ -747,13 +756,13 @@ function M.search(query, overrides)
             return
           end
           if current_query ~= last_query or not t.action_state.get_selected_entry() then
-            run_search(current_query)
+            run_search(current_query, "Org MCP: Searching...")
             return
           end
           open_result()
         end
 
-        local function rerun_with(new_limit, new_method, new_rerank)
+        local function rerun_with(new_limit, new_method, new_rerank, busy_title)
           options.limit = new_limit
           options.embedding_method = new_method
           options.rerank = new_rerank
@@ -763,7 +772,7 @@ function M.search(query, overrides)
           update_title()
           local current_query = vim.trim(picker:_get_prompt() or last_query or "")
           if current_query ~= "" then
-            run_search(current_query)
+            run_search(current_query, busy_title or "Org MCP: Searching...")
           end
         end
 
@@ -777,17 +786,17 @@ function M.search(query, overrides)
               notify("top K must be a positive integer", vim.log.levels.WARN)
               return
             end
-            rerun_with(limit, options.embedding_method, options.rerank)
+            rerun_with(limit, options.embedding_method, options.rerank, "Org MCP: Searching...")
           end)
         end
 
         local function toggle_strategy()
           local method = options.embedding_method == "node" and "depth1" or "node"
-          rerun_with(options.limit, method, options.rerank)
+          rerun_with(options.limit, method, options.rerank, "Org MCP: Searching...")
         end
 
         local function toggle_rerank()
-          rerun_with(options.limit, options.embedding_method, not options.rerank)
+          rerun_with(options.limit, options.embedding_method, not options.rerank, "Org MCP: Reranking...")
         end
 
         map("i", "<CR>", on_enter)
@@ -804,7 +813,7 @@ function M.search(query, overrides)
     picker:find()
     if initial_query ~= "" then
       picker:reset_prompt(initial_query)
-      run_search(initial_query)
+      run_search(initial_query, "Org MCP: Searching...")
     end
   end)
 end
