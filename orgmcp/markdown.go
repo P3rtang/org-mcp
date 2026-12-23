@@ -73,8 +73,18 @@ func (of *OrgFile) renderMarkdown(builder *strings.Builder, depth int, writer Co
 	}
 }
 
+// markdownWriterFor derives the content writer from the item's own
+// source format. Item-level RenderMarkdown entry points used to pass
+// a zero MarkdownWriter{} (Source = Org), so Markdown-sourced items
+// got Org->Markdown style conversion applied to already-Markdown
+// content: **bold** rendered as ****bold**** on every CONTENT read,
+// doubling again on each write-back round trip.
+func markdownWriterFor(item Render) MarkdownWriter {
+	return MarkdownWriter{Source: item.FileType()}
+}
+
 func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
-	h.renderMarkdown(builder, depth, MarkdownWriter{})
+	h.renderMarkdown(builder, depth, markdownWriterFor(h))
 }
 
 func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
@@ -137,7 +147,7 @@ func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 }
 
 func (b *Bullet) RenderMarkdown(builder *strings.Builder, depth int) {
-	b.renderMarkdown(builder, depth, MarkdownWriter{})
+	b.renderMarkdown(builder, depth, markdownWriterFor(b))
 }
 
 func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
@@ -170,7 +180,7 @@ func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 }
 
 func (t *PlainText) RenderMarkdown(builder *strings.Builder, depth int) {
-	t.renderMarkdown(builder, depth, MarkdownWriter{})
+	t.renderMarkdown(builder, depth, markdownWriterFor(t))
 }
 
 func (t *PlainText) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
