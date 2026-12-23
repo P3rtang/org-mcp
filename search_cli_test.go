@@ -296,6 +296,50 @@ func verifySearchMissingEmbeddingsJSON(t *testing.T, _ string, stdout, _ string,
 	}
 }
 
+func setupDirectoryWithInvalidFiles(t *testing.T, workspace string) searchCLIOptions {
+	t.Helper()
+	prepareSingleMarkdownWorkspace(t, workspace, "# Good header <!-- ID: good1 -->\n\nAlpha content.\n")
+	for _, name := range []string{"duplicate_one.md", "duplicate_two.md"} {
+		source := "# A <!-- ID: 55555555 -->\n\n# B <!-- ID: 55555555 -->\n"
+		if err := os.WriteFile(filepath.Join(workspace, name), []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return searchCLIOptions{query: "alpha", paths: []string{workspace}, limit: 10}
+}
+
+func verifyDirectoryWithInvalidFiles(t *testing.T, _ string, stdout, _ string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("directory search should continue past invalid files: %v", err)
+	}
+	response := decodeSearchResponse(t, stdout)
+	if len(response.Results) == 0 {
+		t.Fatal("valid file results missing after skipped invalid files")
+	}
+	foundGood := false
+	for _, result := range response.Results {
+		if result.RelativePath == "alpha.md" {
+			foundGood = true
+			break
+		}
+	}
+	if !foundGood {
+		t.Errorf("valid file missing from results: %+v", response.Results)
+	}
+	if len(response.Warnings) != 2 {
+		t.Fatalf("warnings = %v, want 2 skipped-file warnings", response.Warnings)
+	}
+	for _, warning := range response.Warnings {
+		if !strings.HasPrefix(warning, "Skipped ") ||
+			!strings.Contains(warning, "(continuing with remaining files)") ||
+			strings.Contains(warning, "ERROR |") ||
+			strings.Contains(warning, "*orgmcp.") {
+			t.Errorf("unfriendly skipped-file warning: %q", warning)
+		}
+	}
+}
+
 func verifySearchMissingEmbeddingsTable(t *testing.T, _ string, stdout, stderr string, err error) {
 	t.Helper()
 	if err != nil {
@@ -355,6 +399,12 @@ func TestSearchCLIOutputFormats(t *testing.T) {
 				return searchCLIOptions{query: "anything", paths: []string{"missing.md"}, limit: 10}
 			},
 			verify: verifySearchMissingEmbeddingsTable,
+		},
+		{
+			caseName: "directory search skips invalid duplicate-id files and continues",
+			format:   searchFormatJSON,
+			setup:    setupDirectoryWithInvalidFiles,
+			verify:   verifyDirectoryWithInvalidFiles,
 		},
 	}
 	for _, tc := range cases {
