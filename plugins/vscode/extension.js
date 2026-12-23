@@ -11,6 +11,10 @@ function isSupportedFile(filePath) {
   return SUPPORTED_EXTENSIONS.has(path.extname(filePath).toLowerCase());
 }
 
+function isLoadWarning(warning) {
+  return /^skipped\b/i.test(String(warning || '').trim());
+}
+
 class BasketSearchProvider {
   constructor() {
     this.view = null;
@@ -23,6 +27,7 @@ class BasketSearchProvider {
       query: '',
       results: [],
       warnings: [],
+      loadWarnings: [],
       status: '',
       error: '',
       busy: false,
@@ -94,6 +99,8 @@ class BasketSearchProvider {
     if (added > 0) {
       this.state.status = `Added ${added} file${added === 1 ? '' : 's'} to basket.`;
       this.state.error = '';
+      this.state.warnings = [];
+      this.state.loadWarnings = [];
       this.postState();
       const config = vscode.workspace.getConfiguration('orgMcpSearch');
       if (config.get('autoIndexOnAdd', true)) {
@@ -107,6 +114,8 @@ class BasketSearchProvider {
 
   removePath(filePath) {
     this.basket = this.basket.filter((item) => item !== filePath);
+    this.state.warnings = [];
+    this.state.loadWarnings = [];
     this.state.status = 'Removed file from basket.';
     this.postState();
   }
@@ -114,6 +123,8 @@ class BasketSearchProvider {
   clearBasket() {
     this.basket = [];
     this.state.results = [];
+    this.state.warnings = [];
+    this.state.loadWarnings = [];
     this.state.status = 'Basket cleared.';
     this.postState();
   }
@@ -271,11 +282,15 @@ class BasketSearchProvider {
       );
       const parsed = JSON.parse(stdout);
       const results = Array.isArray(parsed.results) ? parsed.results : [];
+      const rawWarnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
+      const skippedWarnings = rawWarnings.filter(isLoadWarning);
+      const searchWarnings = rawWarnings.filter((warning) => !isLoadWarning(warning));
       const suffix = results.length === 1 ? '' : 'es';
       this.state = {
         ...this.state,
         results,
-        warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+        warnings: searchWarnings,
+        loadWarnings: skippedWarnings.length > 0 ? skippedWarnings : this.state.loadWarnings,
         status: results.length === 0
           ? 'No matching items.'
           : `Showing top ${results.length} match${suffix} (${embeddingMethod}).`,
@@ -321,11 +336,13 @@ class BasketSearchProvider {
       const files = Array.isArray(parsed.files) ? parsed.files : [];
       const generated = files.reduce((sum, file) => sum + (Number(file.generated) || 0), 0);
       const reused = files.reduce((sum, file) => sum + (Number(file.reused) || 0), 0);
+      const warnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
       this.state = {
         ...this.state,
         indexing: false,
         status: `Indexed ${files.length} file(s): ${generated} generated, ${reused} reused.`,
-        warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+        warnings,
+        loadWarnings: warnings,
         error: '',
       };
     } catch (error) {
@@ -417,9 +434,13 @@ class BasketSearchProvider {
   .search-options input, .search-options select { width: 100%; min-width: 0; box-sizing: border-box; }
   input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
   input[type="number"], select { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 3px 4px; }
+  .status-line { display: flex; align-items: center; gap: 6px; }
+  .status-line .status { flex: 1; min-width: 0; }
   .status { color: var(--vscode-descriptionForeground); margin: 6px 0; }
   .error { color: var(--vscode-errorForeground); white-space: pre-wrap; margin: 6px 0; }
   .warnings { color: var(--vscode-editorWarningForeground); white-space: pre-wrap; margin: 6px 0; font-size: 0.95em; }
+  .warning-info { padding: 1px 6px; font-size: 0.9em; }
+  [hidden] { display: none !important; }
   .result-item { cursor: pointer; }
   .result-item:hover { background: var(--vscode-list-hoverBackground); }
   .result-head { display: flex; gap: 6px; align-items: baseline; }
@@ -459,7 +480,11 @@ class BasketSearchProvider {
       <input id="query" type="text" placeholder="Ask your Org/Markdown docs..." />
       <button id="search">Search</button>
     </div>
-    <div id="status" class="status"></div>
+    <div class="status-line">
+      <div id="status" class="status"></div>
+      <button id="warningInfo" class="secondary warning-info" hidden title="Show indexing warnings">ⓘ <span id="warningCount">0</span></button>
+    </div>
+    <div id="loadWarnings" class="warnings" hidden></div>
     <div id="error" class="error"></div>
     <div id="warnings" class="warnings"></div>
   </div>
@@ -473,12 +498,16 @@ class BasketSearchProvider {
     const statusEl = document.getElementById('status');
     const errorEl = document.getElementById('error');
     const warningsEl = document.getElementById('warnings');
+    const loadWarningsEl = document.getElementById('loadWarnings');
+    const warningInfoEl = document.getElementById('warningInfo');
+    const warningCountEl = document.getElementById('warningCount');
     const resultsEl = document.getElementById('results');
     const queryEl = document.getElementById('query');
     const topKEl = document.getElementById('topK');
     const embeddingMethodEl = document.getElementById('embeddingMethod');
     let inputsInitialized = false;
-    let currentState = { basket: [], results: [], warnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1' };
+    let warningsOpen = false;
+    let currentState = { basket: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1' };
 
     function button(label, className, onClick) {
       const el = document.createElement('button');
@@ -559,6 +588,12 @@ class BasketSearchProvider {
       statusEl.textContent = currentState.status || '';
       errorEl.textContent = currentState.error || '';
       warningsEl.textContent = (currentState.warnings || []).map((w) => 'Warning: ' + w).join('\\n');
+      const loadWarnings = Array.isArray(currentState.loadWarnings) ? currentState.loadWarnings : [];
+      warningInfoEl.hidden = loadWarnings.length === 0;
+      warningInfoEl.title = loadWarnings.length === 1 ? '1 indexing warning' : loadWarnings.length + ' indexing warnings';
+      warningCountEl.textContent = String(loadWarnings.length);
+      loadWarningsEl.hidden = !(warningsOpen && loadWarnings.length > 0);
+      loadWarningsEl.textContent = loadWarnings.map((w) => 'Warning: ' + w).join('\\n');
       document.getElementById('indexBasket').disabled = currentState.indexing || currentState.busy;
       document.getElementById('search').disabled = currentState.busy || currentState.indexing;
       document.getElementById('addFiles').disabled = currentState.busy || currentState.indexing;
@@ -583,6 +618,10 @@ class BasketSearchProvider {
     document.getElementById('addCurrent').addEventListener('click', () => vscode.postMessage({ type: 'addCurrent' }));
     document.getElementById('indexBasket').addEventListener('click', () => vscode.postMessage({ type: 'index' }));
     document.getElementById('clearBasket').addEventListener('click', () => vscode.postMessage({ type: 'clear' }));
+    warningInfoEl.addEventListener('click', () => {
+      warningsOpen = !warningsOpen;
+      render();
+    });
     document.getElementById('search').addEventListener('click', submitSearch);
     topKEl.addEventListener('wheel', (event) => {
       if (topKEl.disabled || event.deltaY === 0) {

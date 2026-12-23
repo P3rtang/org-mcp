@@ -9,6 +9,23 @@ local config = {
 
 local basket = {}
 local selected = {}
+local load_warnings = {}
+
+local function is_load_warning(warning)
+  return tostring(warning or ""):match("^%s*[Ss]kipped%s") ~= nil
+end
+
+local function split_load_warnings(warnings)
+  local load, other = {}, {}
+  for _, warning in ipairs(warnings or {}) do
+    if is_load_warning(warning) then
+      load[#load + 1] = warning
+    else
+      other[#other + 1] = warning
+    end
+  end
+  return load, other
+end
 
 local function is_supported(path)
   local ext = path and path:match("%.([^./\\]+)$")
@@ -354,7 +371,16 @@ end
 function M.clear_basket()
   basket = {}
   selected = {}
+  load_warnings = {}
   notify("basket cleared")
+end
+
+function M.show_warnings()
+  if #load_warnings == 0 then
+    notify("no indexing warnings")
+    return
+  end
+  notify(table.concat(load_warnings, "\n"), vim.log.levels.WARN)
 end
 
 function M.add_current()
@@ -422,8 +448,9 @@ function M.index_basket()
     reused = reused + (tonumber(file.reused) or 0)
   end
   notify(string.format("indexed %d file(s): %d generated, %d reused", #files, generated, reused))
-  if decoded.warnings and #decoded.warnings > 0 then
-    notify(table.concat(decoded.warnings, "\n"), vim.log.levels.WARN)
+  load_warnings = decoded.warnings or {}
+  if #load_warnings > 0 then
+    notify(table.concat(load_warnings, "\n") .. "\n(see :OrgMcpWarnings)", vim.log.levels.WARN)
   end
 end
 
@@ -479,8 +506,12 @@ function M.search(query, overrides)
     notify(tostring(decoded), vim.log.levels.ERROR)
     return
   end
-  if decoded.warnings and #decoded.warnings > 0 then
-    notify(table.concat(decoded.warnings, "\n"), vim.log.levels.WARN)
+  local skipped_warnings, search_warnings = split_load_warnings(decoded.warnings)
+  if #skipped_warnings > 0 then
+    load_warnings = skipped_warnings
+  end
+  if #search_warnings > 0 then
+    notify(table.concat(search_warnings, "\n"), vim.log.levels.WARN)
   end
   local results = decoded.results or {}
   if #results == 0 then
@@ -661,6 +692,9 @@ function M.setup(opts)
   command("OrgMcpIndex", function()
     M.index_basket()
   end, "Generate/update embeddings for the Org MCP basket")
+  command("OrgMcpWarnings", function()
+    M.show_warnings()
+  end, "Show indexing warnings for the Org MCP basket")
   command("OrgMcpTopK", function(args)
     local function apply(value)
       local limit = tonumber(vim.trim(value or ""))
