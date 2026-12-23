@@ -120,8 +120,8 @@ local function toggle_in_basket(path)
 end
 
 -- list_directory returns browser entries for dir: a selectable current-dir
--- entry ('.'), an optional parent entry ('..'), then directories (skipping
--- hidden/node_modules) and supported files.
+-- entry ('.'), then directories (skipping hidden/node_modules) and supported
+-- files, with the optional parent entry ('..') last.
 local function list_directory(dir)
   local entries = {}
   local current = normalize(dir)
@@ -130,14 +130,6 @@ local function list_directory(dir)
       kind = "directory",
       name = ".",
       path = current,
-    }
-  end
-  local parent = vim.fn.fnamemodify(dir, ":h")
-  if parent ~= "" and parent ~= dir then
-    entries[#entries + 1] = {
-      kind = "parent",
-      name = "..",
-      path = parent,
     }
   end
   local dirs, files = {}, {}
@@ -163,6 +155,14 @@ local function list_directory(dir)
   end
   for _, entry in ipairs(files) do
     entries[#entries + 1] = entry
+  end
+  local parent = vim.fn.fnamemodify(dir, ":h")
+  if parent ~= "" and parent ~= dir then
+    entries[#entries + 1] = {
+      kind = "parent",
+      name = "..",
+      path = parent,
+    }
   end
   return entries
 end
@@ -339,6 +339,7 @@ function M.open_basket_picker(on_close)
 
   picker = t.pickers.new({}, {
     prompt_title = "Org MCP basket browser - Tab toggle, Enter open/toggle, C-h parent, Esc close",
+    default_selection_index = 2,
     finder = make_finder(current_dir),
     sorter = t.conf.generic_sorter({}),
     previewer = make_previewer("Selected basket", function()
