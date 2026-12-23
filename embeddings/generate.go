@@ -39,10 +39,10 @@ func SplitMethodKey(key string) (string, string) {
 	return key, ItemMethod
 }
 
-// SearchMethodDepth1 scores items by the max over their item and
-// depth1 rows; SearchMethodNode scores only the item rows (the
-// item's own content). Callers choose per search; depth1 is the
-// default.
+// SearchMethodDepth1 searches only items with children, scoring each
+// by the max over its item and depth1 rows; SearchMethodNode scores
+// every item's own content (item rows only). Callers choose per
+// search; depth1 is the default.
 const (
 	SearchMethodDepth1 = "depth1"
 	SearchMethodNode   = "node"
@@ -63,18 +63,36 @@ func ParseSearchMethod(s string) (string, bool) {
 
 // FilterBySearchMethod restricts a loaded embeddings map to the
 // rows a search method scores with: node keeps item rows only,
-// depth1 keeps everything (scoring max-combines per item).
+// depth1 keeps both rows for items with children (items that have a
+// depth1 row), dropping leaf item rows. Unknown modes keep everything.
 func FilterBySearchMethod(loaded map[string]Embedding, method string) map[string]Embedding {
-	if method != SearchMethodNode {
+	switch method {
+	case SearchMethodNode:
+		filtered := make(map[string]Embedding, len(loaded))
+		for key, vec := range loaded {
+			if _, m := SplitMethodKey(key); m == ItemMethod {
+				filtered[key] = vec
+			}
+		}
+		return filtered
+	case "", SearchMethodDepth1:
+		parents := make(map[string]bool)
+		for key := range loaded {
+			if uid, m := SplitMethodKey(key); m == Depth1Method {
+				parents[uid] = true
+			}
+		}
+		filtered := make(map[string]Embedding, len(loaded))
+		for key, vec := range loaded {
+			uid, _ := SplitMethodKey(key)
+			if parents[uid] {
+				filtered[key] = vec
+			}
+		}
+		return filtered
+	default:
 		return loaded
 	}
-	filtered := make(map[string]Embedding, len(loaded))
-	for key, vec := range loaded {
-		if _, m := SplitMethodKey(key); m == ItemMethod {
-			filtered[key] = vec
-		}
-	}
-	return filtered
 }
 
 // Embedding is one embedded text. It is a slice, not a fixed-size array, so

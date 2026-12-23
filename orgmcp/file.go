@@ -526,6 +526,30 @@ func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[s
 	return scores
 }
 
+// ScoreEmbeddingsForMethod scores loaded embeddings using search-method
+// semantics: node scores every item by its own content; depth1 (the
+// default) returns only actual items with children, scoring each by the
+// max over its own and direct-child context rows.
+func (of *OrgFile) ScoreEmbeddingsForMethod(queryEmbed embeddings.Embedding, loaded map[string]embeddings.Embedding, method string) []SearchScore {
+	if method == embeddings.SearchMethodNode {
+		return of.ScoreEmbeddings(queryEmbed, embeddings.FilterBySearchMethod(loaded, method))
+	}
+	parents := make(map[string]bool)
+	for uid, item := range of.items {
+		if item != nil && len(item.Children()) > 0 {
+			parents[uid.String()] = true
+		}
+	}
+	filtered := make(map[string]embeddings.Embedding, len(loaded))
+	for key, vec := range loaded {
+		uid, _ := embeddings.SplitMethodKey(key)
+		if parents[uid] {
+			filtered[key] = vec
+		}
+	}
+	return of.ScoreEmbeddings(queryEmbed, filtered)
+}
+
 // SortSearchScores orders hits by relevance, highest score first.
 func SortSearchScores(scores []SearchScore) {
 	sort.SliceStable(scores, func(i, j int) bool {
@@ -547,7 +571,7 @@ func (of *OrgFile) VectorSearch(query string, top_n int) ([]SearchScore, error) 
 		return nil, err
 	}
 
-	scores := of.ScoreEmbeddings(query_embed[0], loadedEmbeddings)
+	scores := of.ScoreEmbeddingsForMethod(query_embed[0], loadedEmbeddings, embeddings.SearchMethodDepth1)
 	SortSearchScores(scores)
 
 	if top_n > len(scores) {

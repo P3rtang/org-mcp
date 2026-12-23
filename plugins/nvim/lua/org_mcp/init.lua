@@ -698,9 +698,9 @@ function M.setup(opts)
         prompt = "Embedding strategy: ",
         format_item = function(item)
           if item == "depth1" then
-            return "depth1 (context: item + direct children)"
+            return "depth1 (items with children: own + direct children)"
           end
-          return "node (own content only)"
+          return "node (all items, own content only)"
         end,
       }, function(choice)
         if choice then

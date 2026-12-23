@@ -437,8 +437,8 @@ class BasketSearchProvider {
     <input id="topK" type="number" min="1" step="1" value="10" />
     <label for="embeddingMethod">Strategy</label>
     <select id="embeddingMethod">
-      <option value="depth1">depth1 (context)</option>
-      <option value="node">node (own content)</option>
+      <option value="depth1">depth1 (items with children)</option>
+      <option value="node">node (all items, own content)</option>
     </select>
   </div>
 

@@ -73,8 +73,9 @@ func TestFilterBySearchMethod(t *testing.T) {
 		"b0":                          {5, 6},
 	}
 	cases := []methodFilterCase{
-		{"depth1 keeps all rows", SearchMethodDepth1, []string{"b0", "h1", MethodKey("h1", Depth1Method)}},
+		{"depth1 keeps only items with children rows", SearchMethodDepth1, []string{"h1", MethodKey("h1", Depth1Method)}},
 		{"node keeps item rows only", SearchMethodNode, []string{"b0", "h1"}},
+		{"empty defaults to depth1 filtering", "", []string{"h1", MethodKey("h1", Depth1Method)}},
 		{"unknown mode keeps all rows", "bogus", []string{"b0", "h1", MethodKey("h1", Depth1Method)}},
 	}
 	subject := searchMethodSubject(liveSearchMethod{})

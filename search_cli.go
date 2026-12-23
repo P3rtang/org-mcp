@@ -30,9 +30,10 @@ plugin interface; --json is an alias), and quickfix (file:line:message
 lines suitable for Neovim quickfix/errorformat %f:%l:%m). Warnings are
 included in JSON or printed to stderr in table/quickfix modes.
 
---embedding-method selects how stored rows are scored: depth1 (default;
-max over each item's own row and its direct-child context row) or node
-(item rows only, for exact own-content matches). Both row types are
+--embedding-method selects which items are returned and how they are
+scored: depth1 (default; only actual items with children, scored by the
+max over their own row and direct-child context row) or node (all items,
+including leaves, scored by their own item row only). Both row types are
 generated together by embed/regenerate_embeddings.
 `,
 	Args: cobra.MinimumNArgs(1),

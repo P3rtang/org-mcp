@@ -250,8 +250,7 @@ func SearchPaths(ctx context.Context, query string, entries []string, limit int,
 	}
 	hits := []scoredHit{}
 	for _, sf := range searchable {
-		filteredEmbeds := embeddings.FilterBySearchMethod(sf.embeds, method)
-		for _, score := range sf.of.ScoreEmbeddings(queryEmbed[0], filteredEmbeds) {
+		for _, score := range sf.of.ScoreEmbeddingsForMethod(queryEmbed[0], sf.embeds, method) {
 			item := score.Item()
 			line := sf.of.SourceLine(item)
 			if line <= 0 {

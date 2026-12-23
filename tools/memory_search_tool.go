@@ -22,7 +22,7 @@ type SearchMemoryInput struct {
 	Scope             string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
 	HeaderAggregation string           `json:"header_aggregation,omitempty" jsonschema:"description=Semantic trial option: none (default; plain per-item ranking), max (parent items ranked by best direct-child score), or topk (parents ranked by mean of header_topk best direct-child scores); aggregation modes return only items with children. Only affects queries with a semantic query."`
 	HeaderTopK        int              `json:"header_topk,omitempty" jsonschema:"description=Descendant count for header_aggregation=topk (default 3)."`
-	EmbeddingMethod   string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; parents also match via direct-child context) or node (item rows only; exact own-content matches)."`
+	EmbeddingMethod   string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; only items with children, max over own + direct-child context rows) or node (all items, item rows only; exact own-content matches)."`
 	Path              string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace."`
 	Paths             []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
 	Project           string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`

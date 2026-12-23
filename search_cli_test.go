@@ -356,8 +356,9 @@ func verifySearchMissingEmbeddingsTable(t *testing.T, _ string, stdout, stderr s
 func TestSearchCLIOutputFormats(t *testing.T) {
 	cases := []searchCLIOutputCase{
 		{
-			caseName: "json returns ranked contract with source lines and relative paths",
-			format:   searchFormatJSON,
+			caseName:        "json returns ranked contract with source lines and relative paths",
+			format:          searchFormatJSON,
+			embeddingMethod: "node",
 			setup: func(t *testing.T, workspace string) searchCLIOptions {
 				prepareRankingWorkspace(t, workspace)
 				return searchCLIOptions{
@@ -370,8 +371,9 @@ func TestSearchCLIOutputFormats(t *testing.T) {
 			verify: verifySearchJSONContract,
 		},
 		{
-			caseName: "quickfix emits absolute file line score kind and preview",
-			format:   searchFormatQuickfix,
+			caseName:        "quickfix emits absolute file line score kind and preview",
+			format:          searchFormatQuickfix,
+			embeddingMethod: "node",
 			setup: func(t *testing.T, workspace string) searchCLIOptions {
 				prepareSingleMarkdownWorkspace(t, workspace, "# Alpha header <!-- ID: alpha1 -->\n\nAlpha body.\n")
 				return searchCLIOptions{query: "alpha", paths: []string{"alpha.md"}, limit: 10}
@@ -460,6 +462,7 @@ type searchCLIEmbeddingMethodCase struct {
 	embeddingMethod string
 	minScore        float64
 	maxScore        float64
+	wantLeaves      bool
 }
 
 func (c searchCLIEmbeddingMethodCase) name() string { return c.caseName }
@@ -481,21 +484,33 @@ func (c searchCLIEmbeddingMethodCase) run(t *testing.T) {
 		t.Fatalf("search method %q: %v", c.embeddingMethod, err)
 	}
 	response := decodeSearchResponse(t, stdout)
+	foundParent := false
+	leafCount := 0
 	for _, result := range response.Results {
 		if result.UID == "p1" {
+			foundParent = true
 			if result.Score < c.minScore || result.Score > c.maxScore {
 				t.Errorf("header score = %v, want in [%v, %v]", result.Score, c.minScore, c.maxScore)
 			}
-			return
+			continue
 		}
+		leafCount++
 	}
-	t.Fatalf("header p1 missing from method %q results", c.embeddingMethod)
+	if !foundParent {
+		t.Fatalf("header p1 missing from method %q results", c.embeddingMethod)
+	}
+	if c.wantLeaves && leafCount == 0 {
+		t.Errorf("method %q should include leaf items, got only %+v", c.embeddingMethod, response.Results)
+	}
+	if !c.wantLeaves && leafCount != 0 {
+		t.Errorf("method %q should return only items with children, got %d leaf results: %+v", c.embeddingMethod, leafCount, response.Results)
+	}
 }
 
 func TestSearchCLIEmbeddingMethods(t *testing.T) {
 	cases := []searchCLIEmbeddingMethodCase{
-		{caseName: "depth1 combines item and direct-child context rows", embeddingMethod: "depth1", minScore: 0.99, maxScore: 1.01},
-		{caseName: "node excludes the depth1 context row", embeddingMethod: "node", minScore: -0.01, maxScore: 0.01},
+		{caseName: "depth1 returns only items with children and combines context row", embeddingMethod: "depth1", minScore: 0.99, maxScore: 1.01},
+		{caseName: "node includes leaves and excludes depth1 context row", embeddingMethod: "node", minScore: -0.01, maxScore: 0.01, wantLeaves: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name(), func(t *testing.T) { tc.run(t) })
