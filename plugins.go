@@ -140,7 +140,7 @@ func installPlugin(editor, extensionsDir, dataDir string, output io.Writer) erro
 			return fmt.Errorf("failed to install VS Code extension: %w", err)
 		}
 		fmt.Fprintf(output, "Installed VS Code extension to %s\n", destination)
-		fmt.Fprintln(output, `Reload VS Code (Developer: Reload Window), then open "Org MCP Search" from the activity bar.`)
+		fmt.Fprintln(output, `Quit VS Code completely before installing/updating, then start it again and open "Org MCP Search" from the activity bar.`)
 		return nil
 	case "nvim", "neovim":
 		dataRoot, err := resolveNvimDataDir(dataDir)
@@ -186,6 +186,9 @@ func uninstallPlugin(editor, extensionsDir, dataDir string, output io.Writer) er
 		if err := removeVSCodeExtensionRegistryEntry(filepath.Join(root, "extensions.json")); err != nil {
 			return err
 		}
+		if err := removeVSCodeObsoleteEntry(filepath.Join(root, ".obsolete")); err != nil {
+			return err
+		}
 		if len(removed) == 0 {
 			fmt.Fprintln(output, "VS Code extension was not installed.")
 			return nil
@@ -193,7 +196,7 @@ func uninstallPlugin(editor, extensionsDir, dataDir string, output io.Writer) er
 		for _, path := range removed {
 			fmt.Fprintf(output, "Removed VS Code extension from %s\n", path)
 		}
-		fmt.Fprintln(output, "Reload VS Code (Developer: Reload Window) to finish uninstalling.")
+		fmt.Fprintln(output, "Quit VS Code completely before uninstalling, then start it again to finish.")
 		return nil
 	case "nvim", "neovim":
 		dataRoot, err := resolveNvimDataDir(dataDir)
@@ -263,6 +266,38 @@ func removeVSCodeExtensionRegistryEntry(registryPath string) error {
 	}
 	if err := os.WriteFile(registryPath, updated, 0o644); err != nil {
 		return fmt.Errorf("failed to write %s: %w", registryPath, err)
+	}
+	return nil
+}
+
+func removeVSCodeObsoleteEntry(obsoletePath string) error {
+	raw, err := os.ReadFile(obsoletePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", obsoletePath, err)
+	}
+	entries := map[string]bool{}
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return fmt.Errorf("failed to parse %s: %w", obsoletePath, err)
+	}
+	changed := false
+	for name := range entries {
+		if strings.HasPrefix(name, vsCodeExtensionID+"-") {
+			delete(entries, name)
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	updated, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(obsoletePath, updated, 0o644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", obsoletePath, err)
 	}
 	return nil
 }
