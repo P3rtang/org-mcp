@@ -146,6 +146,31 @@ func TestOptionFieldSchema(t *testing.T) {
 	}
 }
 
+func TestOptionStructFieldSchema(t *testing.T) {
+	type Inner struct {
+		When  string             `json:"when"`
+		Count option.Option[int] `json:"count,omitempty"`
+	}
+	type Outer struct {
+		Filter option.Option[Inner] `json:"filter,omitempty"`
+	}
+
+	schema := GenerateSchema(Outer{})
+	properties := schema["properties"].(map[string]any)
+	filter, ok := properties["filter"].(map[string]any)
+	if !ok {
+		t.Fatal("filter property not found")
+	}
+	if filter["type"] != "object" {
+		t.Fatalf("expected Option[struct] to unwrap to object schema, got %v", filter["type"])
+	}
+	innerProps := filter["properties"].(map[string]any)
+	count := innerProps["count"].(map[string]any)
+	if count["type"] != "integer" {
+		t.Errorf("expected nested Option[int] to have type integer, got %v", count["type"])
+	}
+}
+
 func TestManualRequiredOverride(t *testing.T) {
 	type OverrideInput struct {
 		Name string `json:"name" jsonschema:"required=false"`

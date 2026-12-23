@@ -12,6 +12,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/tools"
 	. "github.com/p3rtang/org-mcp/tools/test/utils"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 const CODE_BLOCK_QUERY_TEST_PATH = "./codeblock_test_query.org"
@@ -78,7 +79,7 @@ func TestQueryItemsCodeBlocks(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "33333333.http_handler",
-						Depth: &DEPTH0,
+						Depth: option.Some(DEPTH0),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -97,7 +98,7 @@ func TestQueryItemsCodeBlocks(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "33333333.http_handler",
-						Depth: &DEPTH0,
+						Depth: option.Some(DEPTH0),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -116,7 +117,7 @@ func TestQueryItemsCodeBlocks(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "44444444.c0",
-						Depth: &DEPTH0,
+						Depth: option.Some(DEPTH0),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -135,7 +136,7 @@ func TestQueryItemsCodeBlocks(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Content: "def greet",
-						Depth:   &DEPTH0,
+						Depth:   option.Some(DEPTH0),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -153,7 +154,7 @@ func TestQueryItemsCodeBlocks(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "33333333",
-						Depth: &DEPTH1,
+						Depth: option.Some(DEPTH1),
 					},
 				},
 				Columns: []*orgmcp.Column{

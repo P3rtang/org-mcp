@@ -13,6 +13,7 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 	. "github.com/p3rtang/org-mcp/tools/test/utils"
+	"github.com/p3rtang/org-mcp/utils/option"
 	"github.com/p3rtang/org-mcp/utils/slice"
 )
 
@@ -43,7 +44,7 @@ func TestViewTool(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "1",
-						Depth: &depth,
+						Depth: option.Some(depth),
 					},
 				},
 			},
@@ -54,8 +55,8 @@ func TestViewTool(t *testing.T) {
 			input: tools.ViewInput{
 				Items: []tools.ViewItem{
 					{
-						Status: &Todo,
-						Depth:  &depth,
+						Status: option.Some(Todo),
+						Depth:  option.Some(depth),
 					},
 				},
 			},
@@ -67,7 +68,7 @@ func TestViewTool(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "3",
-						Depth: &depth,
+						Depth: option.Some(depth),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -84,7 +85,7 @@ func TestViewTool(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "3",
-						Depth: &depth2,
+						Depth: option.Some(depth2),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -99,7 +100,7 @@ func TestViewTool(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Content: "with status",
-						Depth:   &depth,
+						Depth:   option.Some(depth),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -113,10 +114,10 @@ func TestViewTool(t *testing.T) {
 			input: tools.ViewInput{
 				Items: []tools.ViewItem{
 					{
-						Date: &tools.DateFilter{
+						Date: option.Some(tools.DateFilter{
 							Match: orgmcp.DeadlineValue,
-						},
-						Depth: &depth,
+						}),
+						Depth: option.Some(depth),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -130,11 +131,11 @@ func TestViewTool(t *testing.T) {
 			input: tools.ViewInput{
 				Items: []tools.ViewItem{
 					{
-						Date: &tools.DateFilter{
+						Date: option.Some(tools.DateFilter{
 							Match:      orgmcp.DeadlineValue,
 							ShowClosed: true,
-						},
-						Depth: &depth,
+						}),
+						Depth: option.Some(depth),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -148,12 +149,12 @@ func TestViewTool(t *testing.T) {
 			input: tools.ViewInput{
 				Items: []tools.ViewItem{
 					{
-						Date: &tools.DateFilter{
+						Date: option.Some(tools.DateFilter{
 							Match: orgmcp.DeadlineValue,
-							Date:  &startDate,
-							Range: &twoDaysRange,
-						},
-						Depth: &depth,
+							Date:  option.Some(startDate),
+							Range: option.Some(twoDaysRange),
+						}),
+						Depth: option.Some(depth),
 					},
 				},
 				Columns: []*orgmcp.Column{
@@ -168,7 +169,7 @@ func TestViewTool(t *testing.T) {
 				Items: []tools.ViewItem{
 					{
 						Uid:   "95718920",
-						Depth: &depth,
+						Depth: option.Some(depth),
 					},
 				},
 				Columns: slice.Ref(orgmcp.AllColumns),

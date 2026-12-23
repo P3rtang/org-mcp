@@ -11,6 +11,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/tools"
 	. "github.com/p3rtang/org-mcp/tools/test/utils"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 func TestAutoClosed(t *testing.T) {
@@ -45,7 +46,7 @@ func TestAutoClosed(t *testing.T) {
 						}),
 					},
 				},
-				ShowAffected: &showAffected,
+				ShowAffected: option.Some(showAffected),
 				Columns: []*orgmcp.Column{
 					&orgmcp.ColUidValue, &orgmcp.ColStatusValue, &orgmcp.ColClosedValue,
 				},
@@ -64,7 +65,7 @@ func TestAutoClosed(t *testing.T) {
 						}),
 					},
 				},
-				ShowAffected: &showAffected,
+				ShowAffected: option.Some(showAffected),
 				Columns: []*orgmcp.Column{
 					&orgmcp.ColUidValue, &orgmcp.ColStatusValue, &orgmcp.ColClosedValue,
 				},
@@ -83,7 +84,7 @@ func TestAutoClosed(t *testing.T) {
 						}),
 					},
 				},
-				ShowAffected: &showAffected,
+				ShowAffected: option.Some(showAffected),
 				Columns: []*orgmcp.Column{
 					&orgmcp.ColUidValue, &orgmcp.ColStatusValue, &orgmcp.ColClosedValue,
 				},

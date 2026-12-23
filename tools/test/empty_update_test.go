@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp"
 	orgmcp_types "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 )
@@ -21,6 +22,31 @@ import (
 type emptyUpdateSubject interface {
 	bullet(t *testing.T, path, payload string) string
 	header(t *testing.T, path, payload string) string
+	// text and codeblock payloads carry a %s uid placeholder,
+	// filled with the discovered uid of the first item of the
+	// given type under the fixture header.
+	text(t *testing.T, path, payload string) string
+	codeblock(t *testing.T, path, payload string) string
+}
+
+func findTypedUID(t *testing.T, path, typeName string) string {
+	t.Helper()
+	resp, err := tools.ViewTool.Callback(context.Background(), tools.ViewInput{
+		Path:    path,
+		Items:   []tools.ViewItem{{Uid: "11111111"}},
+		Columns: tools.ColumnList{&orgmcp.ColUidValue, &orgmcp.ColTypeValue},
+	}, mcp.FuncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(joinResp(resp)), "\n")[1:] {
+		uid, typ, found := strings.Cut(line, ",")
+		if found && typ == typeName {
+			return uid
+		}
+	}
+	t.Fatalf("no %s item under fixture header in %q", typeName, joinResp(resp))
+	return ""
 }
 
 type liveEmptyUpdate struct{}
@@ -65,10 +91,53 @@ func (liveEmptyUpdate) header(t *testing.T, path, payload string) string {
 	return joinResp(resp)
 }
 
+func (liveEmptyUpdate) text(t *testing.T, path, payload string) string {
+	t.Helper()
+	payload = fmt.Sprintf(payload, findTypedUID(t, path, "text"))
+	raw, err := json.Marshal(map[string]any{
+		"path":  path,
+		"texts": []any{json.RawMessage(payload)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input tools.TextInputSchema
+	if err := json.Unmarshal(raw, &input); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tools.TextTool.Callback(context.Background(), input, mcp.FuncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return joinResp(resp)
+}
+
+func (liveEmptyUpdate) codeblock(t *testing.T, path, payload string) string {
+	t.Helper()
+	payload = fmt.Sprintf(payload, findTypedUID(t, path, "codeblock"))
+	raw, err := json.Marshal(map[string]any{
+		"path":  path,
+		"items": []any{json.RawMessage(payload)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input tools.ManageCodeBlockInput
+	if err := json.Unmarshal(raw, &input); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tools.ManageCodeBlockTool.Callback(context.Background(), input, mcp.FuncOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return joinResp(resp)
+}
+
 type emptyUpdateCase struct {
 	caseName    string
-	tool        string // "bullet" or "header"
+	tool        string // "bullet", "header", "text" or "codeblock"
 	payload     string
+	fixture     string // empty means emptyUpdateFixture
 	wantResp    []string
 	wantFile    []string
 	wantFileNot []string
@@ -77,6 +146,10 @@ type emptyUpdateCase struct {
 func (c emptyUpdateCase) name() string { return c.caseName }
 
 const emptyUpdateFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - [ ] old bullet text\n"
+
+const emptyTextFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  plain text body\n"
+
+const emptyCodeBlockFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  #+BEGIN_SRC go\n  code line\n  #+END_SRC\n"
 
 func TestEmptyUpdateContent(t *testing.T) {
 	cases := []emptyUpdateCase{
@@ -121,11 +194,61 @@ func TestEmptyUpdateContent(t *testing.T) {
 			payload:  `{"method":"update","uid":"11111111","content":"Brand new title"}`,
 			wantFile: []string{"* TODO Brand new title"},
 		},
+		{
+			caseName: "text explicit empty content errors and preserves text",
+			tool:     "text",
+			payload:  `{"method":"update","uid":"%s","content":""}`,
+			fixture:  emptyTextFixture,
+			wantResp: []string{fmt.Sprintf(orgmcp_types.EMPTY_UPDATE_CONTENT, "text element")},
+			wantFile: []string{"plain text body"},
+		},
+		{
+			caseName: "text omitted content succeeds and preserves text",
+			tool:     "text",
+			payload:  `{"method":"update","uid":"%s"}`,
+			fixture:  emptyTextFixture,
+			wantFile: []string{"plain text body"},
+		},
+		{
+			caseName:    "text explicit new content applies",
+			tool:        "text",
+			payload:     `{"method":"update","uid":"%s","content":"new text body"}`,
+			fixture:     emptyTextFixture,
+			wantFile:    []string{"new text body"},
+			wantFileNot: []string{"plain text body"},
+		},
+		{
+			caseName: "codeblock explicit empty content errors and preserves lines",
+			tool:     "codeblock",
+			payload:  `{"method":"update","uid":"%s","content":""}`,
+			fixture:  emptyCodeBlockFixture,
+			wantResp: []string{fmt.Sprintf(orgmcp_types.EMPTY_UPDATE_CONTENT, "code block")},
+			wantFile: []string{"code line"},
+		},
+		{
+			caseName: "codeblock omitted content succeeds and preserves lines",
+			tool:     "codeblock",
+			payload:  `{"method":"update","uid":"%s"}`,
+			fixture:  emptyCodeBlockFixture,
+			wantFile: []string{"code line"},
+		},
+		{
+			caseName:    "codeblock explicit new content applies",
+			tool:        "codeblock",
+			payload:     `{"method":"update","uid":"%s","content":"replaced lines"}`,
+			fixture:     emptyCodeBlockFixture,
+			wantFile:    []string{"replaced lines"},
+			wantFileNot: []string{"code line"},
+		},
 	}
 	subject := emptyUpdateSubject(liveEmptyUpdate{})
 	for _, tc := range cases {
 		t.Run(tc.name(), func(t *testing.T) {
-			dir := writeOrgTree(t, map[string]string{"tasks.org": emptyUpdateFixture})
+			fixture := tc.fixture
+			if fixture == "" {
+				fixture = emptyUpdateFixture
+			}
+			dir := writeOrgTree(t, map[string]string{"tasks.org": fixture})
 			path := filepath.Join(dir, "tasks.org")
 			var resp string
 			switch tc.tool {
@@ -133,6 +256,10 @@ func TestEmptyUpdateContent(t *testing.T) {
 				resp = subject.bullet(t, path, tc.payload)
 			case "header":
 				resp = subject.header(t, path, tc.payload)
+			case "text":
+				resp = subject.text(t, path, tc.payload)
+			case "codeblock":
+				resp = subject.codeblock(t, path, tc.payload)
 			default:
 				t.Fatalf("unknown tool %q", tc.tool)
 			}

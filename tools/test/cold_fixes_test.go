@@ -13,6 +13,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 // coldCase is the interface the cold-test regression cases run
@@ -135,7 +136,7 @@ func TestColdFixes(t *testing.T) {
 			input: func(path string) tools.ViewInput {
 				return tools.ViewInput{
 					Path:    path,
-					Items:   []tools.ViewItem{{Uid: "111", Depth: intPtr(0)}},
+					Items:   []tools.ViewItem{{Uid: "111", Depth: option.Some(0)}},
 					Columns: tools.ColumnList{&orgmcp.ColUidValue, &orgmcp.ColTagsValue, &orgmcp.ColProjectValue},
 				}
 			},
@@ -149,7 +150,7 @@ func TestColdFixes(t *testing.T) {
 			input: func(path string) tools.ViewInput {
 				return tools.ViewInput{
 					Path:    path,
-					Items:   []tools.ViewItem{{Date: &tools.DateFilter{Match: "SCHEDULED", Date: &day, Range: &zero}, Depth: intPtr(0)}},
+					Items:   []tools.ViewItem{{Date: option.Some(tools.DateFilter{Match: "SCHEDULED", Date: option.Some(day), Range: option.Some(zero)}), Depth: option.Some(0)}},
 					Columns: tools.ColumnList{&orgmcp.ColUidValue},
 				}
 			},
@@ -162,7 +163,7 @@ func TestColdFixes(t *testing.T) {
 			input: func(path string) tools.ViewInput {
 				return tools.ViewInput{
 					Path:  path,
-					Items: []tools.ViewItem{{Date: &tools.DateFilter{Match: "BOGUS", Date: &day}, Depth: intPtr(0)}},
+					Items: []tools.ViewItem{{Date: option.Some(tools.DateFilter{Match: "BOGUS", Date: option.Some(day)}), Depth: option.Some(0)}},
 				}
 			},
 			wantErr: fmt.Sprintf(INVALID_SCHEDULE_KEYWORD, "BOGUS"),
@@ -174,7 +175,7 @@ func TestColdFixes(t *testing.T) {
 			input: func(path string) tools.ViewInput {
 				return tools.ViewInput{
 					Path:    path,
-					Items:   []tools.ViewItem{{Content: "flush task", Depth: intPtr(2)}},
+					Items:   []tools.ViewItem{{Content: "flush task", Depth: option.Some(2)}},
 					Columns: tools.ColumnList{&orgmcp.ColUidValue, &orgmcp.ColTypeValue},
 				}
 			},

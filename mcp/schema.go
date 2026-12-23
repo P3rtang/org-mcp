@@ -139,7 +139,26 @@ func GenerateSchema(v any) map[string]any {
 	return generateTypeSchema(t)
 }
 
+// optionElemType returns T when t is an instantiated
+// option.Option[T]. reflect exposes no type-argument accessor,
+// but the concrete struct type carries T as its unexported
+// `value` field, whose type reflection can read.
+func optionElemType(t reflect.Type) (reflect.Type, bool) {
+	if t.Kind() != reflect.Struct || t.NumField() != 2 || t.PkgPath() != "github.com/p3rtang/org-mcp/utils/option" || (t.Name() != "Option" && !strings.HasPrefix(t.Name(), "Option[")) {
+		return nil, false
+	}
+	field, ok := t.FieldByName("value")
+	if !ok {
+		return nil, false
+	}
+	return field.Type, true
+}
+
 func generateTypeSchema(t reflect.Type) map[string]any {
+	if elem, ok := optionElemType(t); ok {
+		return generateTypeSchema(elem)
+	}
+
 	if t.Implements(reflect.TypeOf((*DefinedSchema)(nil)).Elem()) {
 		instance := reflect.New(t).Interface().(DefinedSchema)
 		return instance.GetSchema()
