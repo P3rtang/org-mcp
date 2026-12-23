@@ -4,6 +4,7 @@ local config = {
   binary = "org-mcp",
   limit = 10,
   embedding_method = "depth1",
+  auto_index = true,
 }
 
 local basket = {}
@@ -80,13 +81,13 @@ end
 local function toggle_in_basket(path)
   local abs = normalize(path)
   if not abs then
-    return
+    return false
   end
   if selected[abs] then
     remove_from_basket(abs)
-  else
-    add_to_basket(abs)
+    return false
   end
+  return add_to_basket(abs)
 end
 
 local function find_supported_files(root)
@@ -218,6 +219,8 @@ function M.open_basket_picker()
     }
   end
 
+  local pending_index = false
+
   t.pickers.new({}, {
     prompt_title = "Org MCP basket - Tab toggles selection, Enter confirms",
     finder = t.finders.new_table({
@@ -245,7 +248,9 @@ function M.open_basket_picker()
         if not path then
           return
         end
-        toggle_in_basket(path)
+        if toggle_in_basket(path) then
+          pending_index = true
+        end
         local picker = t.action_state.get_current_picker(prompt_bufnr)
         if picker then
           if picker.refresh then
@@ -259,6 +264,12 @@ function M.open_basket_picker()
 
       local function close()
         t.actions.close(prompt_bufnr)
+        if pending_index and config.auto_index ~= false then
+          pending_index = false
+          vim.defer_fn(function()
+            M.index_basket()
+          end, 10)
+        end
       end
 
       map("i", "<Tab>", toggle)
@@ -298,6 +309,11 @@ function M.add_current()
   end
   if add_to_basket(name) then
     notify("added " .. display_path(normalize(name)))
+    if config.auto_index ~= false then
+      vim.defer_fn(function()
+        M.index_basket()
+      end, 10)
+    end
   else
     notify("already in basket")
   end
