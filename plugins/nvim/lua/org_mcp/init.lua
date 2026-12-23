@@ -11,6 +11,33 @@ local config = {
 local basket = {}
 local selected = {}
 local load_warnings = {}
+local search_cache = {}
+local last_search_query = nil
+local max_search_cache_entries = 32
+
+local function clear_search_cache()
+  search_cache = {}
+end
+
+local function search_cache_key(query, options)
+  return table.concat({
+    query,
+    tostring(options.limit),
+    options.embedding_method,
+    options.rerank and "rerank" or "norerank",
+  }, "\0")
+end
+
+local function search_cache_put(key, value)
+  local count = 0
+  for _ in pairs(search_cache) do
+    count = count + 1
+  end
+  if count >= max_search_cache_entries then
+    search_cache = {}
+  end
+  search_cache[key] = value
+end
 
 local function is_load_warning(warning)
   return tostring(warning or ""):match("^%s*[Ss]kipped%s") ~= nil
@@ -115,6 +142,7 @@ local function add_to_basket(path)
   selected[abs] = true
   basket[#basket + 1] = abs
   table.sort(basket)
+  clear_search_cache()
   return true
 end
 
@@ -130,6 +158,7 @@ local function remove_from_basket(path)
       break
     end
   end
+  clear_search_cache()
   return true
 end
 
@@ -435,6 +464,8 @@ function M.clear_basket()
   basket = {}
   selected = {}
   load_warnings = {}
+  search_cache = {}
+  last_search_query = nil
   notify("basket cleared")
 end
 
@@ -511,6 +542,7 @@ function M.index_basket()
     reused = reused + (tonumber(file.reused) or 0)
   end
   notify(string.format("indexed %d file(s): %d generated, %d reused", #files, generated, reused))
+  search_cache = {}
   load_warnings = decoded.warnings or {}
   if #load_warnings > 0 then
     notify(table.concat(load_warnings, "\n") .. "\n(see :OrgMcpWarnings)", vim.log.levels.WARN)
@@ -574,6 +606,12 @@ function M.search(query, overrides)
     end
     local options = resolve_search_options(overrides)
     local initial_query = vim.trim(query or "")
+    if initial_query == "" and last_search_query then
+      local cached = search_cache[search_cache_key(last_search_query, options)]
+      if cached then
+        initial_query = last_search_query
+      end
+    end
     local last_query = nil
     local current_reranked = false
     local picker
@@ -678,6 +716,17 @@ function M.search(query, overrides)
       if search_query == "" then
         return
       end
+      local cache_key = search_cache_key(search_query, options)
+      local cached = search_cache[cache_key]
+      if cached then
+        last_query = search_query
+        last_search_query = search_query
+        refresh_results(cached.results, cached.reranked)
+        if #cached.results == 0 then
+          notify("no matching items")
+        end
+        return
+      end
       if busy_title then
         set_title(busy_title)
         pcall(vim.cmd, "redraw")
@@ -701,8 +750,11 @@ function M.search(query, overrides)
         notify(table.concat(search_warnings, "\n"), vim.log.levels.WARN)
       end
       last_query = search_query
+      last_search_query = search_query
       local results = decoded.results or {}
-      refresh_results(results, decoded.reranked == true)
+      local reranked = decoded.reranked == true
+      search_cache_put(cache_key, { results = results, reranked = reranked })
+      refresh_results(results, reranked)
       if #results == 0 then
         notify("no matching items")
       end
