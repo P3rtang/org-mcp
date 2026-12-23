@@ -80,6 +80,8 @@ Install the bundled plugins with the CLI:
 ```bash
 ./org-mcp plugin install vscode      # ~/.vscode/extensions (override with --extensions-dir)
 ./org-mcp plugin install nvim        # stdpath('data')/site/pack/... (override with --data-dir)
+./org-mcp plugin uninstall vscode    # remove extension dir + extensions.json entry
+./org-mcp plugin uninstall nvim      # remove the installed start package
 ```
 
 Both plugins keep the selected file basket in memory and call the stateless `org-mcp search`/`embed` CLI with the basket paths on stdin.
