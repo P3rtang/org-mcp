@@ -239,6 +239,10 @@ func (s *Server) handleInitialize(id any, params json.RawMessage) {
 	}
 	if abs, err := filepath.Abs(s.workspace); err == nil {
 		sqlite.SetProjectNameOverride(filepath.Base(abs))
+		// Workspace .env (VS Code launches the server with cwd =
+		// install dir, so the startup load may have missed it).
+		// Existing environment variables win.
+		LoadDotEnvFile(abs)
 	}
 	s.autoRefreshEmbeddings()
 
