@@ -643,6 +643,9 @@ function M.search(query, overrides)
       finder = make_finder({}),
       sorter = t.sorters.empty(),
       previewer = make_previewer("Result snippet", function(entry)
+        if not entry then
+          return { "(no result)" }
+        end
         local result = entry.value or {}
         local header
         if current_reranked then
