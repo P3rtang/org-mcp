@@ -1,12 +1,16 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	orgmcp_types "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
 func TestRunExportDispatchesMarkdownInput(t *testing.T) {
@@ -52,6 +56,90 @@ func TestRunExportRejectsUnknownFormat(t *testing.T) {
 	}
 	if err := runExport(context.Background(), input, "", "bogus", io.Discard); err == nil {
 		t.Fatal("expected unknown export format to error")
+	}
+}
+
+// exportDetailSubject is the interface under test: exporting a
+// file at a detail level, capturing stdout.
+type exportDetailSubject interface {
+	export(input, detail string) (string, error)
+}
+
+type exportDetailRunner struct{}
+
+func (exportDetailRunner) export(input, detail string) (string, error) {
+	var out bytes.Buffer
+	err := runExportWithDetail(context.Background(), input, "", "markdown", detail, &out)
+	return out.String(), err
+}
+
+type exportDetailCase struct {
+	caseName string
+	detail   string
+	contains []string
+	notIn    []string
+	wantErr  string
+}
+
+func (c exportDetailCase) name() string { return c.caseName }
+
+func (c exportDetailCase) run(t *testing.T, input string) {
+	t.Helper()
+	content, err := exportDetailSubject(exportDetailRunner{}).export(input, c.detail)
+	if c.wantErr != "" {
+		if err == nil || err.Error() != c.wantErr {
+			t.Fatalf("export detail %q: got err %v, want %q", c.detail, err, c.wantErr)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("export detail %q: %v", c.detail, err)
+	}
+	for _, want := range c.contains {
+		if !strings.Contains(content, want) {
+			t.Errorf("export detail %q lost %q:\n%s", c.detail, want, content)
+		}
+	}
+	for _, unwanted := range c.notIn {
+		if strings.Contains(content, unwanted) {
+			t.Errorf("export detail %q kept tracking %q:\n%s", c.detail, unwanted, content)
+		}
+	}
+}
+
+func TestRunExportDetailLevels(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "tasks.org")
+	source := "* TODO Head\n  :PROPERTIES:\n  :ID: 42424242\n  :END:\n  Body paragraph stays.\n"
+	if err := os.WriteFile(input, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []exportDetailCase{
+		{
+			caseName: "full keeps tracking",
+			detail:   "full",
+			contains: []string{"<!-- ID: 42424242", "Body paragraph stays."},
+		},
+		{
+			caseName: "clean strips tracking",
+			detail:   "clean",
+			contains: []string{"Body paragraph stays."},
+			notIn:    []string{"<!-- ID:", "42424242"},
+		},
+		{
+			caseName: "empty detail defaults to full",
+			detail:   "",
+			contains: []string{"<!-- ID: 42424242"},
+		},
+		{
+			caseName: "invalid detail errors via catalogue",
+			detail:   "bogus",
+			wantErr:  fmt.Sprintf(orgmcp_types.INVALID_EXPORT_DETAIL, "bogus"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name(), func(t *testing.T) { tc.run(t, input) })
 	}
 }
 

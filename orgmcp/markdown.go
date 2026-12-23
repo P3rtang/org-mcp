@@ -9,21 +9,9 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
-type markdownContentRenderer interface {
-	renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter)
-}
-
-func renderMarkdownChild(child Render, builder *strings.Builder, depth int, writer ContentWriter) {
-	if renderer, ok := child.(markdownContentRenderer); ok {
-		renderer.renderMarkdown(builder, depth, writer)
-		return
-	}
-	child.RenderMarkdown(builder, depth)
-}
-
-func renderMarkdownChildren(children []Render, builder *strings.Builder, depth int, writer ContentWriter) {
+func renderMarkdownChildren(children []Render, builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	for i, child := range children {
-		renderMarkdownChild(child, builder, depth, writer)
+		child.RenderMarkdownWithWriter(builder, depth, writer)
 		if i >= len(children)-1 {
 			continue
 		}
@@ -47,10 +35,19 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 }
 
 func (of *OrgFile) RenderMarkdown(builder *strings.Builder, depth int) {
-	of.renderMarkdown(builder, depth, MarkdownWriter{Source: of.fileType})
+	of.RenderMarkdownDetail(builder, depth, MarkdownDetailFull)
 }
 
-func (of *OrgFile) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
+// RenderMarkdownDetail renders the file as Markdown at the given
+// detail level: Full keeps tracking comments (write-back), Clean
+// strips them (export). This is the single Markdown rendering
+// path — export and write-back differ only in the writer/detail
+// they pass through it.
+func (of *OrgFile) RenderMarkdownDetail(builder *strings.Builder, depth int, detail MarkdownDetail) {
+	of.RenderMarkdownWithWriter(builder, depth, MarkdownWriter{Source: of.fileType, DetailLevel: detail})
+}
+
+func (of *OrgFile) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	if depth == 0 {
 		return
 	}
@@ -69,7 +66,7 @@ func (of *OrgFile) renderMarkdown(builder *strings.Builder, depth int, writer Co
 	renderMarkdownChildren(content, builder, depth-1, writer)
 
 	for _, child := range headers {
-		renderMarkdownChild(child, builder, depth-1, writer)
+		child.RenderMarkdownWithWriter(builder, depth-1, writer)
 	}
 }
 
@@ -84,10 +81,10 @@ func markdownWriterFor(item Render) MarkdownWriter {
 }
 
 func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
-	h.renderMarkdown(builder, depth, markdownWriterFor(h))
+	h.RenderMarkdownWithWriter(builder, depth, markdownWriterFor(h))
 }
 
-func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
+func (h *Header) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	if h.level > 1 {
 		builder.WriteRune('\n')
 	}
@@ -114,15 +111,17 @@ func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 		builder.WriteRune(' ')
 	})
 
-	h.properties.RenderMarkdown(builder)
+	if writer.KeepTracking() {
+		h.properties.RenderMarkdown(builder)
 
-	h.schedule.Then(func(s Schedule) {
-		var scheduleBuilder strings.Builder
-		s.Render(&scheduleBuilder)
-		if line := strings.TrimSpace(scheduleBuilder.String()); line != "" {
-			fmt.Fprintf(builder, "<!-- %s -->\n", line)
-		}
-	})
+		h.schedule.Then(func(s Schedule) {
+			var scheduleBuilder strings.Builder
+			s.Render(&scheduleBuilder)
+			if line := strings.TrimSpace(scheduleBuilder.String()); line != "" {
+				fmt.Fprintf(builder, "<!-- %s -->\n", line)
+			}
+		})
+	}
 
 	if depth == 0 {
 		return
@@ -142,15 +141,15 @@ func (h *Header) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 	renderMarkdownChildren(content, builder, depth-1, writer)
 
 	for _, child := range headers {
-		renderMarkdownChild(child, builder, depth-1, writer)
+		child.RenderMarkdownWithWriter(builder, depth-1, writer)
 	}
 }
 
 func (b *Bullet) RenderMarkdown(builder *strings.Builder, depth int) {
-	b.renderMarkdown(builder, depth, markdownWriterFor(b))
+	b.RenderMarkdownWithWriter(builder, depth, markdownWriterFor(b))
 }
 
-func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
+func (b *Bullet) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	indent := 0
 	if parent, ok := b.parent.Split(); ok {
 		indent = parent.MarkdownChildIndent()
@@ -180,10 +179,10 @@ func (b *Bullet) renderMarkdown(builder *strings.Builder, depth int, writer Cont
 }
 
 func (t *PlainText) RenderMarkdown(builder *strings.Builder, depth int) {
-	t.renderMarkdown(builder, depth, markdownWriterFor(t))
+	t.RenderMarkdownWithWriter(builder, depth, markdownWriterFor(t))
 }
 
-func (t *PlainText) renderMarkdown(builder *strings.Builder, depth int, writer ContentWriter) {
+func (t *PlainText) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	indent := t.indent
 	if parent, ok := t.parent.Split(); ok {
 		if parentIndent := parent.MarkdownChildIndent(); parentIndent > 0 {

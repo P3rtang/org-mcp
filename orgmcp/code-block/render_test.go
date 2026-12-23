@@ -56,14 +56,16 @@ func (m *mockParent) CheckProgress() option.Option[Progress] { return option.Non
 func (m *mockParent) TagList() TagList                       { return nil }
 func (m *mockParent) Render(*strings.Builder, int)           {}
 func (m *mockParent) RenderMarkdown(*strings.Builder, int)   {}
-func (m *mockParent) Preview(int) string                     { return "" }
-func (m *mockParent) AddChildren(...Render) error            { return nil }
-func (m *mockParent) RemoveChildren(...Uid) error            { return nil }
-func (m *mockParent) Children() []Render                     { return nil }
-func (m *mockParent) ChildrenRec(int) []Render               { return nil }
-func (m *mockParent) Insert(int, Render) error               { return nil }
-func (m *mockParent) Move(MoveOperation) error               { return nil }
-func (m *mockParent) SetParent(Render) error                 { return nil }
+func (m *mockParent) RenderMarkdownWithWriter(*strings.Builder, int, MarkdownContentWriter) {
+}
+func (m *mockParent) Preview(int) string          { return "" }
+func (m *mockParent) AddChildren(...Render) error { return nil }
+func (m *mockParent) RemoveChildren(...Uid) error { return nil }
+func (m *mockParent) Children() []Render          { return nil }
+func (m *mockParent) ChildrenRec(int) []Render    { return nil }
+func (m *mockParent) Insert(int, Render) error    { return nil }
+func (m *mockParent) Move(MoveOperation) error    { return nil }
+func (m *mockParent) SetParent(Render) error      { return nil }
 
 func TestRenderCodeBlock(t *testing.T) {
 	tests := []renderCodeBlockTest{

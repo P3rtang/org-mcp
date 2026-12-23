@@ -3,6 +3,8 @@ package table
 import (
 	"fmt"
 	"strings"
+
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
 func (t *Table) Render(
@@ -76,6 +78,10 @@ func markdownAlignmentDelimiter(alignment string) string {
 }
 
 func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
+	t.RenderMarkdownWithWriter(builder, depth, FullMarkdownWriter{})
+}
+
+func (t *Table) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	rows := t.markdownRows()
 	if len(rows) == 0 {
 		return
@@ -86,11 +92,13 @@ func (t *Table) RenderMarkdown(builder *strings.Builder, depth int) {
 	}
 	indent := strings.Repeat(" ", indentWidth)
 	metadata := []string{}
-	if name := t.uid.String(); name != "" {
-		metadata = append(metadata, "#+NAME: "+escapeMarkdownTableMetadata(name))
-	}
-	if t.types != "" {
-		metadata = append(metadata, "#+TYPE: "+escapeMarkdownTableMetadata(t.types))
+	if writer.KeepTracking() {
+		if name := t.uid.String(); name != "" {
+			metadata = append(metadata, "#+NAME: "+escapeMarkdownTableMetadata(name))
+		}
+		if t.types != "" {
+			metadata = append(metadata, "#+TYPE: "+escapeMarkdownTableMetadata(t.types))
+		}
 	}
 	if len(metadata) > 0 {
 		fmt.Fprintf(builder, "%s<!-- %s -->\n", indent, strings.Join(metadata, "; "))

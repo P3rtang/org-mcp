@@ -25,6 +25,7 @@ func init() {
 	exportCmd.Flags().StringP("input", "i", ".tasks.org", "Input Org file")
 	exportCmd.Flags().StringP("output", "o", "", "Output Markdown file, will default to stdout.")
 	exportCmd.Flags().StringP("format", "f", "markdown", "Output format")
+	exportCmd.Flags().String("detail", "full", "Markdown detail level: full keeps tracking comments (IDs, properties, schedules, block names), clean strips them")
 	rootCmd.AddCommand(&exportCmd)
 
 	embedCommand.Flags().StringP("input", "i", ".tasks.org", "Input Org file")
@@ -104,6 +105,7 @@ it defaults to .tasks.org. If no output file is provided, output goes to stdout.
 		input, _ := cmd.Flags().GetString("input")
 		output, _ := cmd.Flags().GetString("output")
 		format, _ := cmd.Flags().GetString("format")
+		detail, _ := cmd.Flags().GetString("detail")
 		workspace, _ := cmd.Root().PersistentFlags().GetString("workspace")
 		if workspace != "" {
 			if input != "" && !filepath.IsAbs(input) {
@@ -114,9 +116,13 @@ it defaults to .tasks.org. If no output file is provided, output goes to stdout.
 			}
 		}
 
-		if err := runExport(ctx, input, output, format, os.Stdout); err != nil {
+		if err := runExportWithDetail(ctx, input, output, format, detail, os.Stdout); err != nil {
 			logger.Error(err.Error())
-			fmt.Fprintf(os.Stderr, "ERROR | %v\n", err)
+			if msg := err.Error(); strings.HasPrefix(msg, "ERROR |") {
+				fmt.Fprintln(os.Stderr, msg)
+			} else {
+				fmt.Fprintf(os.Stderr, "ERROR | %v\n", err)
+			}
 			os.Exit(1)
 		}
 	},
@@ -127,6 +133,14 @@ it defaults to .tasks.org. If no output file is provided, output goes to stdout.
 // from output opening prevents in-place export (-i file.md -o file.md) from
 // truncating the source before it has been read.
 func runExport(ctx context.Context, inputPath, outputPath, format string, stdout io.Writer) error {
+	return runExportWithDetail(ctx, inputPath, outputPath, format, "full", stdout)
+}
+
+func runExportWithDetail(ctx context.Context, inputPath, outputPath, format string, detail string, stdout io.Writer) error {
+	markdownDetail, ok := orgmcp_types.ParseMarkdownDetail(detail)
+	if !ok {
+		return fmt.Errorf(orgmcp_types.INVALID_EXPORT_DETAIL, detail)
+	}
 	if strings.TrimSpace(inputPath) == "" {
 		inputPath = ".tasks.org"
 	}
@@ -163,7 +177,7 @@ func runExport(ctx context.Context, inputPath, outputPath, format string, stdout
 	builder := strings.Builder{}
 	switch format {
 	case "markdown":
-		orgFile.RenderMarkdown(&builder, -1)
+		orgFile.RenderMarkdownDetail(&builder, -1, markdownDetail)
 	case "table":
 		builder.WriteString(orgmcp.PrintTable(orgFile.ChildrenRec(-1), orgmcp.AllColumns))
 	}

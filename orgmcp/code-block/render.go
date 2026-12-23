@@ -3,6 +3,8 @@ package codeblock
 import (
 	"fmt"
 	"strings"
+
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
 func (c *CodeBlock) Render(builder *strings.Builder, depth int) {
@@ -58,6 +60,10 @@ func markdownFenceFor(content, language string) string {
 }
 
 func (c *CodeBlock) RenderMarkdown(builder *strings.Builder, depth int) {
+	c.RenderMarkdownWithWriter(builder, depth, FullMarkdownWriter{})
+}
+
+func (c *CodeBlock) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	indentWidth := 0
 	if c.parent != nil {
 		indentWidth = c.parent.MarkdownChildIndent()
@@ -66,9 +72,11 @@ func (c *CodeBlock) RenderMarkdown(builder *strings.Builder, depth int) {
 	language := c.lang.UnwrapOrDefault()
 	fence := markdownFenceFor(c.content, language)
 
-	c.name.Then(func(s string) {
-		fmt.Fprintf(builder, "%s<!-- #+NAME: %s -->\n", indent, escapeMarkdownBlockMetadata(s))
-	})
+	if writer.KeepTracking() {
+		c.name.Then(func(s string) {
+			fmt.Fprintf(builder, "%s<!-- #+NAME: %s -->\n", indent, escapeMarkdownBlockMetadata(s))
+		})
+	}
 	fmt.Fprintf(builder, "%s%s%s\n", indent, fence, language)
 	if c.content != "" {
 		content := strings.TrimSuffix(c.content, "\n")
