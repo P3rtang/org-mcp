@@ -6,17 +6,21 @@ import (
 )
 
 // ScoreAggregator ranks scored candidates, optionally boosting
-// headers by their descendants' scores. Mode "" or "none" is the
-// plain per-item ranking (the long-standing behaviour). "max"
-// scores a header by its best descendant score; "topk" by the
-// mean of its k best descendant scores (k<=0 means 3) — bounded
-// dilution for long sections, unlike a plain mean. A header's
-// final score is the max of its own embedding score (when it has
-// one) and its aggregated descendant score; headers without any
-// embedding surface purely through descendants. Descendant scores
-// bubble through every header ancestor. Ties keep candidate
-// (document) order. All aggregation state lives in the struct;
-// callers only construct it and ask for the ranking.
+// headers by their direct children's scores. Mode "" or "none"
+// is the plain per-item ranking (the long-standing behaviour).
+// "max" scores a header by its best direct-child score; "topk"
+// by the mean of its k best direct-child scores (k<=0 means 3) —
+// bounded dilution for long sections, unlike a plain mean. A
+// header's final score is the max of its own embedding score
+// (when it has one) and its aggregated direct-child score;
+// headers without any embedding surface purely through children.
+// Only direct children contribute (using their own embedding
+// scores): scores never bubble through multiple ancestors, so
+// one finding can lift at most its parent header — blind trials
+// showed recursive bubbling filled results with tied ancestors.
+// Ties keep candidate (document) order. All aggregation state
+// lives in the struct; callers only construct it and ask for the
+// ranking.
 type ScoreAggregator struct {
 	candidates []Hit
 	mode       string
@@ -27,7 +31,7 @@ type ScoreAggregator struct {
 
 // NewScoreAggregator builds an aggregator over the candidates
 // (hits with Score/HasScore already populated for embedded items)
-// and precomputes descendant scores per header.
+// and precomputes direct-child scores per header.
 func NewScoreAggregator(candidates []Hit, mode string, k int) *ScoreAggregator {
 	if mode == "topk" && k <= 0 {
 		k = 3
@@ -54,35 +58,25 @@ func (a *ScoreAggregator) enabled() bool {
 
 func (a *ScoreAggregator) collectDescendantScores() {
 	for _, c := range a.candidates {
-		if !c.HasScore {
+		if !c.HasScore || c.ParentUid == "" || c.ParentUid == "0" {
 			continue
 		}
-		visited := map[string]bool{}
-		for parent := c.ParentUid; parent != "" && parent != "0"; {
-			key := c.File + "\x00" + parent
-			if visited[key] {
-				break
-			}
-			visited[key] = true
-			idx, ok := a.byKey[key]
-			if !ok {
-				break
-			}
-			if a.candidates[idx].Type == "header" {
-				a.descScores[key] = append(a.descScores[key], c.Score)
-			}
-			parent = a.candidates[idx].ParentUid
+		key := c.File + "\x00" + c.ParentUid
+		idx, ok := a.byKey[key]
+		if !ok || a.candidates[idx].Type != "header" {
+			continue
 		}
+		a.descScores[key] = append(a.descScores[key], c.Score)
 	}
 }
 
-// aggregateValue reduces one header's descendant scores under the
+// aggregateValue reduces one header's direct-child scores under the
 // configured mode.
 func (a *ScoreAggregator) aggregateValue(scores []float64) float64 {
 	if a.mode == "max" {
 		return slices.Max(scores)
 	}
-	// topk: mean of the k highest descendant scores.
+	// topk: mean of the k highest direct-child scores.
 	sorted := slices.Clone(scores)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i] > sorted[j] })
 	k := a.k
@@ -97,7 +91,7 @@ func (a *ScoreAggregator) aggregateValue(scores []float64) float64 {
 }
 
 // boostedScore returns a candidate's final score: its own
-// embedding score, raised to the aggregated descendant score for
+// embedding score, raised to the aggregated direct-child score for
 // headers when that is higher.
 func (a *ScoreAggregator) boostedScore(c Hit) (float64, bool) {
 	score, has := c.Score, c.HasScore

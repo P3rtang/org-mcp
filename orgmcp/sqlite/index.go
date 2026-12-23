@@ -526,8 +526,8 @@ type Query struct {
 
 	// Aggregate selects optional header score aggregation for
 	// semantic queries: ""/"none" keeps the plain per-item
-	// ranking; "max" scores a header by its best descendant;
-	// "topk" by the mean of its AggregateK best descendant
+	// ranking; "max" scores a header by its best direct child;
+	// "topk" by the mean of its AggregateK best direct-child
 	// scores (default 3). Trial feature — the default stays
 	// "none" until trials pick a permanent setting.
 	Aggregate  string
