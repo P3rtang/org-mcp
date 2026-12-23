@@ -84,8 +84,6 @@ Install the bundled plugins with the CLI:
 ./org-mcp plugin uninstall nvim      # remove the installed start package
 ```
 
-Quit VS Code completely before running `plugin install`/`plugin uninstall` for VS Code; editing the extensions directory while VS Code is live can leave it restarting or marking the extension obsolete.
-
 Both plugins keep the selected file basket in memory and call the stateless `org-mcp search`/`embed` CLI with the basket paths on stdin.
 
 - **VS Code:** reload the window and open **Org MCP Search** in the activity bar. The sidebar lets you add files, add the current file, generate embeddings, choose **Top K** and **Strategy** (`depth1` context vs `node` own-content), search the basket, and click results to jump to the matching line. Adding files generates/updates embeddings automatically; **Generate Embeddings** runs it explicitly for the whole basket. Settings: `orgMcpSearch.binaryPath`, `orgMcpSearch.limit`, `orgMcpSearch.embeddingMethod`, `orgMcpSearch.autoIndexOnAdd` (default `true`).
