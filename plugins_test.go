@@ -92,6 +92,32 @@ func verifyVSCodePluginInstall(t *testing.T, installDir, output string) {
 	if _, err := os.Stat(filepath.Join(destination, "media", "org-mcp.svg")); err != nil {
 		t.Fatalf("activity bar icon missing: %v", err)
 	}
+	registryRaw, err := os.ReadFile(filepath.Join(installDir, "extensions.json"))
+	if err != nil {
+		t.Fatalf("extensions.json missing after install: %v", err)
+	}
+	var registry []struct {
+		Identifier struct {
+			ID string `json:"id"`
+		} `json:"identifier"`
+		Version          string `json:"version"`
+		RelativeLocation string `json:"relativeLocation"`
+	}
+	if err := json.Unmarshal(registryRaw, &registry); err != nil {
+		t.Fatalf("invalid extensions.json after install: %v", err)
+	}
+	foundRegistered := false
+	for _, entry := range registry {
+		if entry.Identifier.ID == vsCodeExtensionID {
+			foundRegistered = true
+			if entry.Version != pluginVersion || entry.RelativeLocation != filepath.Base(destination) {
+				t.Errorf("unexpected extension registry entry: %+v", entry)
+			}
+		}
+	}
+	if !foundRegistered {
+		t.Errorf("extension not registered in extensions.json: %s", registryRaw)
+	}
 	obsoletePath := filepath.Join(installDir, ".obsolete")
 	if raw, err := os.ReadFile(obsoletePath); err == nil {
 		var outdated map[string]bool
@@ -262,6 +288,9 @@ func TestInstallPlugin(t *testing.T) {
 			setup: func(t *testing.T, installDir string) {
 				t.Helper()
 				if err := os.WriteFile(filepath.Join(installDir, ".obsolete"), []byte(`{"p3rtang.org-mcp-search-0.1.0":true}`), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(installDir, "extensions.json"), []byte(`[{"identifier":{"id":"other.extension"},"version":"1.0.0","relativeLocation":"other.extension-1.0.0"}]`), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			},

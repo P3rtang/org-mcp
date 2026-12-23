@@ -202,6 +202,9 @@ func installPlugin(editor, extensionsDir, dataDir string, output io.Writer) erro
 		if err := removeVSCodeObsoleteEntry(filepath.Join(root, ".obsolete")); err != nil {
 			return err
 		}
+		if err := registerVSCodeExtension(filepath.Join(root, "extensions.json"), destination); err != nil {
+			return err
+		}
 		fmt.Fprintf(output, "Installed VS Code extension to %s\n", destination)
 		fmt.Fprintln(output, `Quit VS Code completely before installing/updating, then start it again and open "Org MCP Search" from the activity bar.`)
 		return nil
@@ -323,6 +326,49 @@ func removeVSCodeExtensionRegistryEntry(registryPath string) error {
 	if len(kept) == len(entries) {
 		return nil
 	}
+	updated, err := json.Marshal(kept)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(registryPath, updated, 0o644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", registryPath, err)
+	}
+	return nil
+}
+
+func registerVSCodeExtension(registryPath, destination string) error {
+	entries := []json.RawMessage{}
+	if raw, err := os.ReadFile(registryPath); err == nil {
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			return fmt.Errorf("failed to parse %s: %w", registryPath, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("failed to read %s: %w", registryPath, err)
+	}
+	entry := map[string]any{
+		"identifier":       map[string]any{"id": vsCodeExtensionID},
+		"version":          pluginVersion,
+		"location":         map[string]any{"$mid": 1, "path": destination, "scheme": "file"},
+		"relativeLocation": filepath.Base(destination),
+	}
+	entryRaw, err := json.Marshal(entry)
+	if err != nil {
+		return err
+	}
+	kept := make([]json.RawMessage, 0, len(entries)+1)
+	for _, existing := range entries {
+		var metadata struct {
+			Identifier struct {
+				ID string `json:"id"`
+			} `json:"identifier"`
+		}
+		_ = json.Unmarshal(existing, &metadata)
+		if metadata.Identifier.ID == vsCodeExtensionID {
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	kept = append(kept, entryRaw)
 	updated, err := json.Marshal(kept)
 	if err != nil {
 		return err
