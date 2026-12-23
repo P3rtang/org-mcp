@@ -47,6 +47,7 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 				return
 			}
 
+			startLine := r.LineNumber()
 			if len(strings.TrimSpace(string(line))) == 0 {
 				r.Discard()
 				continue
@@ -70,7 +71,7 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 					currentHeader = header
 					currentContent = map[int]Render{}
 					contentIndex, contentIndent = 0, 0
-					if !yield(ParsedItem{Item: header, Parent: parent}, nil) {
+					if !yield(ParsedItem{Item: header, Parent: parent, Line: startLine}, nil) {
 						return
 					}
 				}
@@ -92,7 +93,7 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 						parent = currentHeader
 					}
 					currentContent[contentIndex] = item
-					if !yield(ParsedItem{Item: item, Parent: parent}, nil) {
+					if !yield(ParsedItem{Item: item, Parent: parent, Line: startLine}, nil) {
 						return
 					}
 				}

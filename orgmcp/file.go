@@ -54,6 +54,7 @@ type OrgFile struct {
 
 	items       map[Uid]Render
 	locationMap map[Uid]int
+	lines       map[Render]int
 }
 
 // Enforce that OrgFile implements the Render interface at compile time
@@ -100,6 +101,15 @@ func (of *OrgFile) SetProject(project string) {
 }
 
 func (of *OrgFile) MarkdownChildIndent() int { return 0 }
+
+// SourceLine returns the 1-based source line where item begins, or 0 when the
+// line was not recorded (e.g. an item built programmatically).
+func (of *OrgFile) SourceLine(item Render) int {
+	if of == nil || item == nil {
+		return 0
+	}
+	return of.lines[item]
+}
 
 // EmbeddingStats reports what a GenerateEmbeddings run did: how many items
 // there are in total, how many reused their previously computed vector, and

@@ -41,41 +41,49 @@ type markdownBulletFrame struct {
 	bullet *Bullet
 }
 
+type markdownSourceLine struct {
+	text   string
+	number int
+}
+
 func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 	return func(yield func(ParsedItem, error) bool) {
-		var pending []string
+		var pending []markdownSourceLine
 		firstLine := true
-		readLine := func() (string, bool, error) {
+		readLine := func() (markdownSourceLine, bool, error) {
 			if len(pending) > 0 {
 				line := pending[0]
 				pending = pending[1:]
 				return line, true, nil
 			}
 
+			currentNumber := r.LineNumber()
 			bytes, err := r.ReadBytes('\n')
 			if len(bytes) > 0 {
 				raw := strings.TrimRight(string(bytes), "\r\n")
 				parts := strings.Split(raw, "\r")
 				line := parts[0]
 				if len(parts) > 1 {
-					pending = append(parts[1:], pending...)
+					for idx, part := range parts[1:] {
+						pending = append(pending, markdownSourceLine{text: part, number: currentNumber + idx + 1})
+					}
 				}
 				if firstLine {
 					line = strings.TrimPrefix(line, "\ufeff")
 					firstLine = false
 				}
-				return line, true, nil
+				return markdownSourceLine{text: line, number: currentNumber}, true, nil
 			}
 			if err == io.EOF {
-				return "", false, nil
+				return markdownSourceLine{}, false, nil
 			}
 			if err != nil {
-				return "", false, err
+				return markdownSourceLine{}, false, err
 			}
-			return "", false, nil
+			return markdownSourceLine{}, false, nil
 		}
-		unreadLine := func(line string) {
-			pending = append([]string{line}, pending...)
+		unreadLine := func(line markdownSourceLine) {
+			pending = append([]markdownSourceLine{line}, pending...)
 		}
 
 		// YAML front matter is a file preamble, not Markdown content. Keep it
@@ -85,8 +93,9 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			yield(ParsedItem{}, err)
 			return
 		} else if more {
-			if strings.TrimSpace(first) == "---" {
-				frontMatter := []string{first}
+			if strings.TrimSpace(first.text) == "---" {
+				frontMatterLines := []markdownSourceLine{first}
+				frontMatterText := []string{first.text}
 				closed := false
 				for {
 					next, nextMore, err := readLine()
@@ -97,23 +106,24 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					if !nextMore {
 						break
 					}
-					frontMatter = append(frontMatter, next)
-					delimiter := strings.TrimSpace(next)
+					frontMatterLines = append(frontMatterLines, next)
+					frontMatterText = append(frontMatterText, next.text)
+					delimiter := strings.TrimSpace(next.text)
 					if delimiter == "---" || delimiter == "..." {
 						closed = true
 						break
 					}
 				}
 				if closed {
-					preamble := &PlainText{content: strings.Join(frontMatter, "\n"), indent: 0}
-					if !yield(ParsedItem{Item: preamble, Parent: nil}, nil) {
+					preamble := &PlainText{content: strings.Join(frontMatterText, "\n"), indent: 0}
+					if !yield(ParsedItem{Item: preamble, Parent: nil, Line: first.number}, nil) {
 						return
 					}
 				} else {
-					pending = append(frontMatter, pending...)
+					pending = append(frontMatterLines, pending...)
 				}
 			} else {
-				pending = append([]string{first}, pending...)
+				pending = append([]markdownSourceLine{first}, pending...)
 			}
 		}
 
@@ -185,7 +195,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			if !more {
 				return nil, false, nil
 			}
-			delimiterCells := parseMarkdownTableRow(next)
+			delimiterCells := parseMarkdownTableRow(next.text)
 			if len(delimiterCells) != len(headerCells) || !isMarkdownTableSeparator(delimiterCells) {
 				unreadLine(next)
 				return nil, false, nil
@@ -200,11 +210,11 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				if !more {
 					break
 				}
-				if !hasUnescapedMarkdownPipe(next) || strings.TrimSpace(next) == "" {
+				if !hasUnescapedMarkdownPipe(next.text) || strings.TrimSpace(next.text) == "" {
 					unreadLine(next)
 					break
 				}
-				rows = append(rows, normalizeMarkdownRow(parseMarkdownTableRow(next), len(headerCells)))
+				rows = append(rows, normalizeMarkdownRow(parseMarkdownTableRow(next.text), len(headerCells)))
 			}
 			tbl, ok := newMarkdownTable(rows, delimiterCells)
 			if !ok {
@@ -232,7 +242,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 		}
 
 		for {
-			line, ok, err := readLine()
+			sourceLine, ok, err := readLine()
 			if err != nil {
 				yield(ParsedItem{}, err)
 				return
@@ -240,6 +250,8 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			if !ok {
 				return
 			}
+			line := sourceLine.text
+			lineNo := sourceLine.number
 
 			trimmed := strings.TrimSpace(line)
 			if trimmed == "" {
@@ -261,7 +273,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					if parent == nil && currentHeader != nil {
 						parent = currentHeader
 					}
-					if !yield(ParsedItem{Item: &BlankLine{}, Parent: parent}, nil) {
+					if !yield(ParsedItem{Item: &BlankLine{}, Parent: parent, Line: lineNo}, nil) {
 						return
 					}
 				}
@@ -323,7 +335,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				currentHeader = &header
 				bulletStack = nil
 
-				if !yield(ParsedItem{Item: &header, Parent: parent}, nil) {
+				if !yield(ParsedItem{Item: &header, Parent: parent, Line: lineNo}, nil) {
 					return
 				}
 				continue
@@ -353,10 +365,10 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					if !more {
 						break
 					}
-					if isMarkdownFenceClose(strings.TrimSpace(next), marker) {
+					if isMarkdownFenceClose(strings.TrimSpace(next.text), marker) {
 						break
 					}
-					contentLine := stripMarkdownIndent(next, indent)
+					contentLine := stripMarkdownIndent(next.text, indent)
 					content.WriteString(contentLine)
 					content.WriteRune('\n')
 				}
@@ -370,7 +382,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					lang = option.Some(language)
 				}
 				block := codeblock.NewCodeBlock(content.String(), name, lang)
-				if !yield(ParsedItem{Item: &block, Parent: parent}, nil) {
+				if !yield(ParsedItem{Item: &block, Parent: parent, Line: lineNo}, nil) {
 					return
 				}
 				continue
@@ -386,7 +398,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 					if !more {
 						break
 					}
-					line += "\n" + next
+					line += "\n" + next.text
 				}
 				cleaned, comments := extractMarkdownMetadataComments(line)
 				if len(comments) > 0 {
@@ -422,7 +434,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				parent := containerFor(indent)
 				bulletStack = append(bulletStack, markdownBulletFrame{indent: indent, bullet: bullet})
 				lastListLine = true
-				if !yield(ParsedItem{Item: bullet, Parent: parent}, nil) {
+				if !yield(ParsedItem{Item: bullet, Parent: parent, Line: lineNo}, nil) {
 					return
 				}
 				continue
@@ -435,7 +447,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				} else if ok {
 					lastListLine = false
 					parent := containerFor(indent)
-					if !yield(ParsedItem{Item: tbl, Parent: parent}, nil) {
+					if !yield(ParsedItem{Item: tbl, Parent: parent, Line: lineNo}, nil) {
 						return
 					}
 					continue
@@ -453,7 +465,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			lastListLine = parentIsBullet
 			textContent, wasLiteral := unescapeMarkdownLiteralLine(trimmed)
 			text := &PlainText{content: textContent, indent: indent, literal: wasLiteral}
-			if !yield(ParsedItem{Item: text, Parent: parent}, nil) {
+			if !yield(ParsedItem{Item: text, Parent: parent, Line: lineNo}, nil) {
 				return
 			}
 		}

@@ -1,0 +1,513 @@
+'use strict';
+
+const vscode = require('vscode');
+const { spawn } = require('child_process');
+const path = require('path');
+
+const SUPPORTED_EXTENSIONS = new Set(['.org', '.md', '.markdown']);
+
+function isSupportedFile(filePath) {
+  return SUPPORTED_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
+class BasketSearchProvider {
+  constructor() {
+    this.view = null;
+    this.basket = []; // absolute paths, in-memory only for this extension session
+    this.state = {
+      query: '',
+      results: [],
+      warnings: [],
+      status: '',
+      error: '',
+      busy: false,
+      indexing: false,
+    };
+  }
+
+  resolveWebviewView(webviewView) {
+    this.view = webviewView;
+    webviewView.webview.options = { enableScripts: true };
+    webviewView.webview.html = this.getHtml(webviewView.webview);
+    webviewView.webview.onDidReceiveMessage((message) => this.handleMessage(message));
+    this.postState();
+  }
+
+  displayPath(filePath) {
+    const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath));
+    if (folder) {
+      const relative = path.relative(folder.uri.fsPath, filePath);
+      if (relative && !relative.startsWith('..')) {
+        return relative;
+      }
+    }
+    return filePath;
+  }
+
+  postState() {
+    if (!this.view) {
+      return;
+    }
+    this.view.webview.postMessage({
+      type: 'state',
+      state: {
+        ...this.state,
+        basket: this.basket.map((filePath) => ({
+          path: filePath,
+          display: this.displayPath(filePath),
+        })),
+      },
+    });
+  }
+
+  addPaths(paths) {
+    let added = 0;
+    for (const filePath of paths) {
+      if (!filePath || !isSupportedFile(filePath)) {
+        continue;
+      }
+      const normalized = path.resolve(filePath);
+      if (!this.basket.includes(normalized)) {
+        this.basket.push(normalized);
+        added += 1;
+      }
+    }
+    if (added > 0) {
+      this.state.status = `Added ${added} file${added === 1 ? '' : 's'} to basket.`;
+      this.state.error = '';
+    }
+    this.postState();
+  }
+
+  removePath(filePath) {
+    this.basket = this.basket.filter((item) => item !== filePath);
+    this.state.status = 'Removed file from basket.';
+    this.postState();
+  }
+
+  clearBasket() {
+    this.basket = [];
+    this.state.results = [];
+    this.state.status = 'Basket cleared.';
+    this.postState();
+  }
+
+  async pickFiles() {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      openLabel: 'Add to Basket',
+      filters: { 'Org / Markdown': ['org', 'md', 'markdown'] },
+    });
+    if (!uris || uris.length === 0) {
+      return;
+    }
+    this.addPaths(uris.map((uri) => uri.fsPath));
+  }
+
+  addCurrentFile() {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor) {
+      vscode.window.showWarningMessage('Org MCP Search: no active editor.');
+      return;
+    }
+    const filePath = editor.document.uri.fsPath;
+    if (!isSupportedFile(filePath)) {
+      vscode.window.showWarningMessage('Org MCP Search: active file is not .org, .md, or .markdown.');
+      return;
+    }
+    this.addPaths([filePath]);
+  }
+
+  runCLI(args, stdinText) {
+    const config = vscode.workspace.getConfiguration('orgMcpSearch');
+    const binary = config.get('binaryPath', 'org-mcp');
+    const firstFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
+    const cwd = firstFolder ? firstFolder.uri.fsPath : undefined;
+
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn(binary, args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      } catch (error) {
+        reject(new Error(`Failed to start ${binary}: ${error.message}`));
+        return;
+      }
+      let stdout = '';
+      let stderr = '';
+      if (child.stdin) {
+        child.stdin.on('error', () => {
+          // The child may close stdin early; the exit code/stdout still decide
+          // whether the command succeeded.
+        });
+      }
+      child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+      child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+      child.on('error', (error) => {
+        reject(new Error(`Failed to run ${binary}: ${error.message}`));
+      });
+      child.on('close', (code) => {
+        if (code !== 0) {
+          const detail = (stderr || stdout).trim();
+          reject(new Error(detail || `${binary} exited with code ${code}`));
+          return;
+        }
+        resolve({ stdout, stderr });
+      });
+      if (stdinText !== undefined) {
+        child.stdin.end(stdinText);
+      } else {
+        child.stdin.end();
+      }
+    });
+  }
+
+  async search(query) {
+    const trimmed = (query || '').trim();
+    if (!trimmed) {
+      this.state.error = 'Enter a search query.';
+      this.postState();
+      return;
+    }
+    if (this.basket.length === 0) {
+      this.state.error = 'Basket is empty. Add some Org/Markdown files first.';
+      this.postState();
+      return;
+    }
+    const config = vscode.workspace.getConfiguration('orgMcpSearch');
+    const limit = Math.max(1, Number(config.get('limit', 10)) || 10);
+    const embeddingMethod = config.get('embeddingMethod', 'depth1');
+    this.state = {
+      ...this.state,
+      query: trimmed,
+      results: [],
+      warnings: [],
+      status: 'Searching basket...',
+      error: '',
+      busy: true,
+    };
+    this.postState();
+
+    try {
+      const { stdout } = await this.runCLI(
+        [
+          'search',
+          '--format', 'json',
+          '--limit', String(limit),
+          '--embedding-method', String(embeddingMethod),
+          '--paths-from', '-',
+          trimmed,
+        ],
+        this.basket.join('\n') + '\n'
+      );
+      const parsed = JSON.parse(stdout);
+      this.state = {
+        ...this.state,
+        results: Array.isArray(parsed.results) ? parsed.results : [],
+        warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+        status: `Found ${Array.isArray(parsed.results) ? parsed.results.length : 0} result(s).`,
+        error: '',
+        busy: false,
+      };
+    } catch (error) {
+      this.state = {
+        ...this.state,
+        busy: false,
+        status: '',
+        error: error.message || String(error),
+      };
+    }
+    this.postState();
+  }
+
+  async indexBasket() {
+    if (this.basket.length === 0) {
+      this.state.error = 'Basket is empty. Add some Org/Markdown files first.';
+      this.postState();
+      return;
+    }
+    this.state = {
+      ...this.state,
+      indexing: true,
+      status: `Embedding ${this.basket.length} file(s)...`,
+      error: '',
+    };
+    this.postState();
+
+    try {
+      const { stdout } = await this.runCLI(
+        ['embed', '--json', '--paths-from', '-'],
+        this.basket.join('\n') + '\n'
+      );
+      const parsed = JSON.parse(stdout);
+      const files = Array.isArray(parsed.files) ? parsed.files : [];
+      const generated = files.reduce((sum, file) => sum + (Number(file.generated) || 0), 0);
+      const reused = files.reduce((sum, file) => sum + (Number(file.reused) || 0), 0);
+      this.state = {
+        ...this.state,
+        indexing: false,
+        status: `Indexed ${files.length} file(s): ${generated} generated, ${reused} reused.`,
+        warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+        error: '',
+      };
+    } catch (error) {
+      this.state = {
+        ...this.state,
+        indexing: false,
+        status: '',
+        error: error.message || String(error),
+      };
+    }
+    this.postState();
+  }
+
+  async openResult(result) {
+    if (!result || !result.file) {
+      return;
+    }
+    const uri = vscode.Uri.file(result.file);
+    const document = await vscode.workspace.openTextDocument(uri);
+    const line = Math.max(0, (Number(result.line) || 1) - 1);
+    await vscode.window.showTextDocument(document, {
+      selection: new vscode.Range(line, 0, line, 0),
+      viewColumn: vscode.ViewColumn.One,
+    });
+  }
+
+  handleMessage(message) {
+    if (!message || typeof message.type !== 'string') {
+      return;
+    }
+    switch (message.type) {
+      case 'addFiles':
+        this.pickFiles();
+        break;
+      case 'addCurrent':
+        this.addCurrentFile();
+        break;
+      case 'remove':
+        this.removePath(message.path);
+        break;
+      case 'clear':
+        this.clearBasket();
+        break;
+      case 'index':
+        this.indexBasket();
+        break;
+      case 'search':
+        this.search(message.query);
+        break;
+      case 'open':
+        this.openResult(message.result);
+        break;
+      default:
+        break;
+    }
+  }
+
+  getHtml(webview) {
+    const nonce = String(Math.random()).slice(2) + String(Date.now());
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body { font-family: var(--vscode-font-family); font-size: var(--vscode-font-size); color: var(--vscode-foreground); padding: 8px; }
+  button { background: var(--vscode-button-background); color: var(--vscode-button-foreground); border: 0; padding: 4px 8px; cursor: pointer; border-radius: 2px; }
+  button:hover { background: var(--vscode-button-hoverBackground); }
+  button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .section { margin: 10px 0; }
+  .section-title { font-weight: 600; margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+  .basket-item, .result-item { border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 6px; margin-bottom: 4px; }
+  .basket-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+  .path { overflow-wrap: anywhere; }
+  .remove { padding: 1px 6px; }
+  .search-row { display: flex; gap: 6px; }
+  input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
+  .status { color: var(--vscode-descriptionForeground); margin: 6px 0; }
+  .error { color: var(--vscode-errorForeground); white-space: pre-wrap; margin: 6px 0; }
+  .warnings { color: var(--vscode-editorWarningForeground); white-space: pre-wrap; margin: 6px 0; font-size: 0.95em; }
+  .result-item { cursor: pointer; }
+  .result-item:hover { background: var(--vscode-list-hoverBackground); }
+  .result-head { display: flex; gap: 6px; align-items: baseline; }
+  .score { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
+  .kind { color: var(--vscode-textLink-foreground); }
+  .result-location { overflow-wrap: anywhere; color: var(--vscode-descriptionForeground); font-size: 0.95em; }
+  .result-preview { margin-top: 3px; overflow-wrap: anywhere; }
+  pre.snippet { margin: 4px 0 0; white-space: pre-wrap; font-family: var(--vscode-editor-font-family); font-size: 0.9em; color: var(--vscode-descriptionForeground); max-height: 120px; overflow: auto; }
+  .empty { color: var(--vscode-descriptionForeground); font-style: italic; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button id="addFiles">Add Files...</button>
+    <button id="addCurrent" class="secondary">Add Current File</button>
+    <button id="indexBasket" class="secondary">Index Basket</button>
+  </div>
+
+  <div class="section">
+    <div class="section-title"><span>Basket <span id="basketCount">0</span></span><button id="clearBasket" class="secondary">Clear</button></div>
+    <div id="basket"></div>
+  </div>
+
+  <div class="section">
+    <div class="search-row">
+      <input id="query" type="text" placeholder="Ask your Org/Markdown docs..." />
+      <button id="search">Search</button>
+    </div>
+    <div id="status" class="status"></div>
+    <div id="error" class="error"></div>
+    <div id="warnings" class="warnings"></div>
+  </div>
+
+  <div id="results"></div>
+
+  <script nonce="${nonce}">
+    const vscode = acquireVsCodeApi();
+    const basketEl = document.getElementById('basket');
+    const basketCountEl = document.getElementById('basketCount');
+    const statusEl = document.getElementById('status');
+    const errorEl = document.getElementById('error');
+    const warningsEl = document.getElementById('warnings');
+    const resultsEl = document.getElementById('results');
+    const queryEl = document.getElementById('query');
+    let currentState = { basket: [], results: [], warnings: [], status: '', error: '', busy: false, indexing: false };
+
+    function button(label, className, onClick) {
+      const el = document.createElement('button');
+      el.textContent = label;
+      if (className) el.className = className;
+      el.addEventListener('click', onClick);
+      return el;
+    }
+
+    function renderBasket() {
+      basketEl.innerHTML = '';
+      basketCountEl.textContent = String(currentState.basket.length);
+      if (currentState.basket.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No files selected.';
+        basketEl.appendChild(empty);
+        return;
+      }
+      for (const item of currentState.basket) {
+        const row = document.createElement('div');
+        row.className = 'basket-item basket-row';
+        const name = document.createElement('span');
+        name.className = 'path';
+        name.textContent = item.display || item.path;
+        name.title = item.path;
+        const remove = button('Remove', 'secondary remove', () => vscode.postMessage({ type: 'remove', path: item.path }));
+        row.appendChild(name);
+        row.appendChild(remove);
+        basketEl.appendChild(row);
+      }
+    }
+
+    function renderResults() {
+      resultsEl.innerHTML = '';
+      for (const result of currentState.results) {
+        const card = document.createElement('div');
+        card.className = 'result-item';
+        card.addEventListener('click', () => vscode.postMessage({ type: 'open', result }));
+        const head = document.createElement('div');
+        head.className = 'result-head';
+        const score = document.createElement('span');
+        score.className = 'score';
+        score.textContent = Number(result.score || 0).toFixed(4);
+        const kind = document.createElement('span');
+        kind.className = 'kind';
+        kind.textContent = '[' + (result.kind || '') + ']';
+        head.appendChild(score);
+        head.appendChild(kind);
+        const loc = document.createElement('div');
+        loc.className = 'result-location';
+        loc.textContent = (result.relative_path || result.file || '') + ':' + (result.line || 1);
+        const preview = document.createElement('div');
+        preview.className = 'result-preview';
+        preview.textContent = result.preview || '';
+        card.appendChild(head);
+        card.appendChild(loc);
+        card.appendChild(preview);
+        if (result.snippet) {
+          const pre = document.createElement('pre');
+          pre.className = 'snippet';
+          pre.textContent = result.snippet;
+          card.appendChild(pre);
+        }
+        resultsEl.appendChild(card);
+      }
+      if (currentState.results.length === 0 && currentState.query && !currentState.busy && !currentState.error) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No results.';
+        resultsEl.appendChild(empty);
+      }
+    }
+
+    function render() {
+      renderBasket();
+      renderResults();
+      statusEl.textContent = currentState.status || '';
+      errorEl.textContent = currentState.error || '';
+      warningsEl.textContent = (currentState.warnings || []).map((w) => 'Warning: ' + w).join('\\n');
+      document.getElementById('indexBasket').disabled = currentState.indexing || currentState.busy;
+      document.getElementById('search').disabled = currentState.busy || currentState.indexing;
+      document.getElementById('addFiles').disabled = currentState.busy || currentState.indexing;
+      document.getElementById('addCurrent').disabled = currentState.busy || currentState.indexing;
+      queryEl.disabled = currentState.busy || currentState.indexing;
+    }
+
+    document.getElementById('addFiles').addEventListener('click', () => vscode.postMessage({ type: 'addFiles' }));
+    document.getElementById('addCurrent').addEventListener('click', () => vscode.postMessage({ type: 'addCurrent' }));
+    document.getElementById('indexBasket').addEventListener('click', () => vscode.postMessage({ type: 'index' }));
+    document.getElementById('clearBasket').addEventListener('click', () => vscode.postMessage({ type: 'clear' }));
+    document.getElementById('search').addEventListener('click', () => vscode.postMessage({ type: 'search', query: queryEl.value }));
+    queryEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        vscode.postMessage({ type: 'search', query: queryEl.value });
+      }
+    });
+
+    window.addEventListener('message', (event) => {
+      const message = event.data;
+      if (message && message.type === 'state') {
+        currentState = message.state;
+        if (currentState.query && !queryEl.value) {
+          queryEl.value = currentState.query;
+        }
+        render();
+      }
+    });
+  </script>
+</body>
+</html>`;
+  }
+}
+
+function activate(context) {
+  const provider = new BasketSearchProvider();
+  context.subscriptions.push(
+    vscode.window.registerWebviewViewProvider('orgMcpSearch.view', provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    })
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand('orgMcpSearch.addFiles', () => provider.pickFiles()),
+    vscode.commands.registerCommand('orgMcpSearch.addCurrentFile', () => provider.addCurrentFile()),
+    vscode.commands.registerCommand('orgMcpSearch.searchBasket', async () => {
+      const query = await vscode.window.showInputBox({ prompt: 'Org MCP semantic search query' });
+      if (query !== undefined) {
+        await provider.search(query);
+      }
+    })
+  );
+}
+
+function deactivate() {}
+
+module.exports = { activate, deactivate };
