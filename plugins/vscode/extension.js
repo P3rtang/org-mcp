@@ -14,6 +14,7 @@ class BasketSearchProvider {
   constructor() {
     this.view = null;
     this.basket = []; // absolute paths, in-memory only for this extension session
+    this.indexAgain = false;
     const config = vscode.workspace.getConfiguration('orgMcpSearch');
     const defaultLimit = Math.max(1, Number(config.get('limit', 10)) || 10);
     const defaultMethod = config.get('embeddingMethod', 'depth1') === 'node' ? 'node' : 'depth1';
@@ -130,7 +131,7 @@ class BasketSearchProvider {
     this.addPaths([filePath]);
   }
 
-  runCLI(args, stdinText) {
+  runCLI(args, stdinText, timeoutMs = 120000) {
     const config = vscode.workspace.getConfiguration('orgMcpSearch');
     const binary = config.get('binaryPath', 'org-mcp');
     const firstFolder = vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders[0];
@@ -146,6 +147,27 @@ class BasketSearchProvider {
       }
       let stdout = '';
       let stderr = '';
+      let settled = false;
+      const finish = (error, value) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        if (error) {
+          reject(error);
+        } else {
+          resolve(value);
+        }
+      };
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGTERM');
+        } catch (_) {
+          // Ignore kill errors; the timeout error below is what matters.
+        }
+        finish(new Error(`${binary} ${args[0] || ''} timed out after ${Math.round(timeoutMs / 1000)}s`));
+      }, timeoutMs);
       if (child.stdin) {
         child.stdin.on('error', () => {
           // The child may close stdin early; the exit code/stdout still decide
@@ -155,15 +177,15 @@ class BasketSearchProvider {
       child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
       child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
       child.on('error', (error) => {
-        reject(new Error(`Failed to run ${binary}: ${error.message}`));
+        finish(new Error(`Failed to run ${binary}: ${error.message}`));
       });
       child.on('close', (code) => {
         if (code !== 0) {
           const detail = (stderr || stdout).trim();
-          reject(new Error(detail || `${binary} exited with code ${code}`));
+          finish(new Error(detail || `${binary} exited with code ${code}`));
           return;
         }
-        resolve({ stdout, stderr });
+        finish(null, { stdout, stderr });
       });
       if (stdinText !== undefined) {
         child.stdin.end(stdinText);
@@ -182,6 +204,11 @@ class BasketSearchProvider {
     }
     if (this.basket.length === 0) {
       this.state.error = 'Basket is empty. Add some Org/Markdown files first.';
+      this.postState();
+      return;
+    }
+    if (this.state.indexing) {
+      this.state.error = 'Embedding generation is still running; wait for it to finish.';
       this.postState();
       return;
     }
@@ -246,6 +273,10 @@ class BasketSearchProvider {
       this.postState();
       return;
     }
+    if (this.state.indexing) {
+      this.indexAgain = true;
+      return;
+    }
     this.state = {
       ...this.state,
       indexing: true,
@@ -257,7 +288,8 @@ class BasketSearchProvider {
     try {
       const { stdout } = await this.runCLI(
         ['embed', '--json', '--paths-from', '-'],
-        this.basket.join('\n') + '\n'
+        this.basket.join('\n') + '\n',
+        600000
       );
       const parsed = JSON.parse(stdout);
       const files = Array.isArray(parsed.files) ? parsed.files : [];
@@ -279,6 +311,10 @@ class BasketSearchProvider {
       };
     }
     this.postState();
+    if (this.indexAgain) {
+      this.indexAgain = false;
+      this.indexBasket();
+    }
   }
 
   async openResult(result) {
