@@ -8,3 +8,6 @@
 
 # Logging files
 **/*.log
+
+# Local org-mcp config overrides (.env.example stays tracked as the template)
+/.env
