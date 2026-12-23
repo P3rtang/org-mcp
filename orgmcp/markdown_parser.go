@@ -121,6 +121,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 		var currentHeader *Header
 		var bulletStack []markdownBulletFrame
 		lastListLine := false
+		prevBlank := false
 
 		var pendingBlockName string
 		var hasPendingBlockName bool
@@ -243,8 +244,31 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			trimmed := strings.TrimSpace(line)
 			if trimmed == "" {
 				lastListLine = false
+				// Blank lines are data (one BlankLine item per run;
+				// repeats collapse — canonical layout on write is
+				// intended). The parent is resolved without
+				// popping the bullet stack, so a loose list keeps
+				// its nesting after the blank.
+				if !prevBlank {
+					indent := markdownIndent(line)
+					var parent Render
+					for i := len(bulletStack) - 1; i >= 0; i-- {
+						if bulletStack[i].indent < indent {
+							parent = bulletStack[i].bullet
+							break
+						}
+					}
+					if parent == nil && currentHeader != nil {
+						parent = currentHeader
+					}
+					if !yield(ParsedItem{Item: &BlankLine{}, Parent: parent}, nil) {
+						return
+					}
+				}
+				prevBlank = true
 				continue
 			}
+			prevBlank = false
 
 			indent := markdownIndent(line)
 			topLevelIndentedCode := len(bulletStack) == 0 && indent >= 4

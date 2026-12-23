@@ -163,6 +163,12 @@ func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
 		if uid.String() == "0" || item == nil {
 			continue
 		}
+		if _, isBlank := item.(*BlankLine); isBlank {
+			// Blank lines carry no content: keep them out of the
+			// search index (their "blank" type also has no index
+			// category).
+			continue
+		}
 		snapshots = append(snapshots, ItemSnapshot{Item: item, Location: of.locationMap[uid]})
 	}
 	return snapshots
@@ -189,6 +195,9 @@ func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
 		if uid == "0" {
 			// The OrgFile root is not a searchable item; embedding it
 			// pollutes results with an empty row ranked by noise.
+			continue
+		}
+		if _, isBlank := r.(*BlankLine); isBlank {
 			continue
 		}
 		content := RenderedContent(r)
@@ -409,6 +418,9 @@ func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[s
 		}
 		item, ok := of.items[NewUid(uid)]
 		if !ok || item == nil || len(embed) != len(queryEmbed) {
+			continue
+		}
+		if _, isBlank := item.(*BlankLine); isBlank {
 			continue
 		}
 		scores = append(scores, SearchScore{

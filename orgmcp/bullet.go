@@ -140,7 +140,7 @@ func NewBullet(parent Render, status BulletStatus) *Bullet {
 	}
 
 	bullet := &Bullet{
-		index:    len(parent.Children()),
+		index:    CountNonBlankSiblings(parent),
 		parent:   o.Some(parent),
 		prefix:   prefix,
 		checkbox: status,
@@ -266,7 +266,7 @@ func (b *Bullet) SetParent(render Render) error {
 		return nil
 	}
 
-	b.index = len(render.Children())
+	b.index = CountNonBlankSiblings(render)
 	b.parent = option.Some(render)
 
 	return nil
