@@ -15,7 +15,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -524,14 +523,25 @@ type Query struct {
 	TopN     int
 	Paths    []string
 	Projects []string
+
+	// Aggregate selects optional header score aggregation for
+	// semantic queries: ""/"none" keeps the plain per-item
+	// ranking; "max" scores a header by its best descendant;
+	// "topk" by the mean of its AggregateK best descendant
+	// scores (default 3). Trial feature — the default stays
+	// "none" until trials pick a permanent setting.
+	Aggregate  string
+	AggregateK int
 }
 
 type Hit struct {
-	File     string
-	Project  string
-	Uid      string
-	Score    float64
-	HasScore bool
+	File      string
+	Project   string
+	Uid       string
+	ParentUid string
+	Type      string
+	Score     float64
+	HasScore  bool
 }
 
 type Result struct {
@@ -611,7 +621,7 @@ func (ix *Index) Search(q Query) (Result, error) {
 
 	hits := make([]Hit, 0, len(candidates))
 	for _, c := range candidates {
-		hits = append(hits, Hit{File: c.FilePath, Uid: c.Uid, Project: c.Project})
+		hits = append(hits, Hit{File: c.FilePath, Uid: c.Uid, ParentUid: c.ParentUid, Type: c.Type, Project: c.Project})
 	}
 	result.Candidates = len(hits)
 
@@ -639,7 +649,6 @@ func (ix *Index) Search(q Query) (Result, error) {
 		return result, err
 	}
 
-	scored := make([]Hit, 0, len(vectors))
 	for i := range hits {
 		vec, ok := vectors[hitKey(hits[i])]
 		if !ok || len(vec) != len(queryEmbed[0]) {
@@ -647,9 +656,8 @@ func (ix *Index) Search(q Query) (Result, error) {
 		}
 		hits[i].Score = embeddings.Similarity(queryEmbed[0], vec)
 		hits[i].HasScore = true
-		scored = append(scored, hits[i])
 	}
-	sort.SliceStable(scored, func(i, j int) bool { return scored[i].Score > scored[j].Score })
+	scored := NewScoreAggregator(hits, q.Aggregate, q.AggregateK).Rank()
 	if q.TopN > 0 && q.TopN < len(scored) {
 		scored = scored[:q.TopN]
 	}

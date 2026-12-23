@@ -104,7 +104,7 @@ SELECT file_path, uid, vector FROM embeddings WHERE model = sqlc.arg(model);
 -- and tag filtering is all-tags-match via a distinct count over the
 -- item's tags restricted to the requested set.
 -- name: SearchCandidates :many
-SELECT items.file_path, items.uid, files.project
+SELECT items.file_path, items.uid, items.parent_uid, items.type, files.project
 FROM items
 JOIN files ON files.path = items.file_path
 WHERE files.missing = 0
