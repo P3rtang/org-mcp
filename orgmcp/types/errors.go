@@ -30,4 +30,5 @@ const (
 	MIGRATE_ROLLBACK_FAILED   = "ERROR | org-mcp migrate-index: failed to roll back migration: %v"
 	EMBED_PARSE_FAILED        = "ERROR | org-mcp embed: failed to parse %s: %v"
 	EMBED_GENERATE_FAILED     = "ERROR | org-mcp embed: failed to generate embeddings for %s: %v"
+	INVALID_EXPORT_DETAIL     = "ERROR | org-mcp export: invalid detail `%s`; expected full or clean"
 )

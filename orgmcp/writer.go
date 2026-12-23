@@ -2,6 +2,8 @@ package orgmcp
 
 import (
 	"strings"
+
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
 // ContentWriter writes item text content for an output syntax.
@@ -19,8 +21,22 @@ func (OrgWriter) WriteContent(builder *strings.Builder, content string) {
 // MarkdownWriter writes content for Markdown output. Content parsed from an
 // Org source has Org inline styles converted to Markdown; content that already
 // came from Markdown is emitted verbatim so repeated write-backs are stable.
+// Detail selects how much tracking metadata renders carry (see
+// MarkdownDetail); the zero value is Full, matching write-back.
 type MarkdownWriter struct {
-	Source FileType
+	Source      FileType
+	DetailLevel MarkdownDetail
+}
+
+// KeepTracking reports whether this writer's detail level keeps
+// tracking comments (header properties/schedule, block names).
+func (w MarkdownWriter) KeepTracking() bool {
+	return w.DetailLevel.KeepTracking()
+}
+
+// Detail returns this writer's tracking detail level.
+func (w MarkdownWriter) Detail() MarkdownDetail {
+	return w.DetailLevel
 }
 
 func (w MarkdownWriter) WriteContent(builder *strings.Builder, content string) {

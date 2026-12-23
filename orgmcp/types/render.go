@@ -62,9 +62,39 @@ type RenderOrg interface {
 	Render(builder *strings.Builder, depth int)
 }
 
+// MarkdownContentWriter writes item text content for Markdown
+// output and carries the render's tracking detail. The concrete
+// writer lives with the Org renderer (orgmcp.MarkdownWriter);
+// leaf packages (table, codeblock) depend only on this interface.
+// KeepTracking reports whether tracking comments (IDs, block
+// names, schedules) are emitted at the writer's detail level.
+type MarkdownContentWriter interface {
+	WriteContent(builder *strings.Builder, content string)
+	KeepTracking() bool
+	Detail() MarkdownDetail
+}
+
+// FullMarkdownWriter is the verbatim, full-detail writer used by
+// leaf items' plain RenderMarkdown entry points.
+type FullMarkdownWriter struct{}
+
+func (FullMarkdownWriter) WriteContent(builder *strings.Builder, content string) {
+	builder.WriteString(content)
+}
+
+func (FullMarkdownWriter) KeepTracking() bool { return true }
+
+func (FullMarkdownWriter) Detail() MarkdownDetail { return MarkdownDetailFull }
+
 type RenderMarkdown interface {
 	RenderBase
 	RenderMarkdown(builder *strings.Builder, depth int)
+	// RenderMarkdownWithWriter renders the item as Markdown through
+	// the given writer. Parent renderers dispatch through this
+	// method polymorphically — each item type handles its own
+	// content conversion and tracking detail — instead of callers
+	// type-asserting on concrete items.
+	RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter)
 }
 
 type Render interface {
