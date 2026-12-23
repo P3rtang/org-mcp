@@ -6,10 +6,18 @@ import (
 	"log/slog"
 	"os"
 
+	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/utils/logging"
 )
 
 func main() {
+	// Optional .env in the working directory (real environment
+	// variables win); the server additionally loads the client's
+	// workspace .env at initialize time.
+	if cwd, err := os.Getwd(); err == nil {
+		mcp.LoadDotEnvFile(cwd)
+	}
+
 	logger := slog.New(&logging.OrgMcpLogHandler{})
 	logger.Info("Starting org-mcp server")
 
