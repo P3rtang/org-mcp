@@ -206,7 +206,7 @@ func (q *Queries) MarkFileMissing(ctx context.Context, path string) error {
 }
 
 const searchCandidates = `-- name: SearchCandidates :many
-SELECT items.file_path, items.uid, files.project
+SELECT items.file_path, items.uid, items.parent_uid, items.type, files.project
 FROM items
 JOIN files ON files.path = items.file_path
 WHERE files.missing = 0
@@ -248,9 +248,11 @@ type SearchCandidatesParams struct {
 }
 
 type SearchCandidatesRow struct {
-	FilePath string
-	Uid      string
-	Project  string
+	FilePath  string
+	Uid       string
+	ParentUid string
+	Type      string
+	Project   string
 }
 
 // Candidate selection for Search. One static query with plain
@@ -281,7 +283,13 @@ func (q *Queries) SearchCandidates(ctx context.Context, arg SearchCandidatesPara
 	var items []SearchCandidatesRow
 	for rows.Next() {
 		var i SearchCandidatesRow
-		if err := rows.Scan(&i.FilePath, &i.Uid, &i.Project); err != nil {
+		if err := rows.Scan(
+			&i.FilePath,
+			&i.Uid,
+			&i.ParentUid,
+			&i.Type,
+			&i.Project,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

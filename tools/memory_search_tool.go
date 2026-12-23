@@ -14,26 +14,37 @@ import (
 )
 
 type SearchMemoryInput struct {
-	Query    string           `json:"query,omitempty" jsonschema:"description=Optional semantic query; ranks candidates by similarity (needs embeddings) and adds SCORE."`
-	Tags     []string         `json:"tags,omitempty" jsonschema:"description=All must match (inherited tags count); filtered before scoring."`
-	Status   string           `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive); e.g. TODO or DONE."`
-	Contains string           `json:"contains,omitempty" jsonschema:"description=Case-insensitive substring in preview/content."`
-	TopN     int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 10)."`
-	Scope    string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
-	Path     string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace."`
-	Paths    []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
-	Project  string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
-	Columns  []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE; PROJECT; UID; PREVIEW; TAGS; STATUS; PATH]. FILE and PROJECT always present."`
+	Query             string           `json:"query,omitempty" jsonschema:"description=Optional semantic query; ranks candidates by similarity (needs embeddings) and adds SCORE."`
+	Tags              []string         `json:"tags,omitempty" jsonschema:"description=All must match (inherited tags count); filtered before scoring."`
+	Status            string           `json:"status,omitempty" jsonschema:"description=Status filter (case-insensitive); e.g. TODO or DONE."`
+	Contains          string           `json:"contains,omitempty" jsonschema:"description=Case-insensitive substring in preview/content."`
+	TopN              int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 10)."`
+	Scope             string           `json:"scope,omitempty" jsonschema:"description=all (default: every indexed file); path (path/paths only); or project (one project label)."`
+	HeaderAggregation string           `json:"header_aggregation,omitempty" jsonschema:"description=Semantic trial option: none (default; plain per-item ranking), max (headers ranked by best descendant score), or topk (headers ranked by mean of header_topk best descendant scores). Only affects queries with a semantic query."`
+	HeaderTopK        int              `json:"header_topk,omitempty" jsonschema:"description=Descendant count for header_aggregation=topk (default 3)."`
+	Path              string           `json:"path,omitempty" jsonschema:"description=scope=path only: Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); relative paths resolve against the server workspace."`
+	Paths             []string         `json:"paths,omitempty" jsonschema:"description=scope=path only: files/directories (wins over path)."`
+	Project           string           `json:"project,omitempty" jsonschema:"description=scope=project only: project label (server cwd basename when registered; default this server's)."`
+	Columns           []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [FILE; PROJECT; UID; PREVIEW; TAGS; STATUS; PATH]. FILE and PROJECT always present."`
 }
 
 var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 	Name:        "search_memory",
-	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). Embeddings are created only by regenerate_embeddings; items changed since then have no current embedding and are excluded from ranking with a warning. A file never touched by org-mcp is unknown until e.g. query_items reads it.",
+	Description: "Search every org file in the central SQLite index (all files this server has ever loaded/written) without naming paths; FILE+PROJECT columns always present — pass FILE as path to manage_* tools. The index is refreshed against disk first (hand edits reparsed, missing files excluded with warning). Filter by tags (all match), status, contained text; optional query ranks by vector similarity (SCORE added). header_aggregation (none default|max|topk with header_topk) optionally ranks headers by aggregated descendant scores for semantic queries. Embeddings are created only by regenerate_embeddings; items changed since then have no current embedding and are excluded from ranking with a warning (headers can still surface via descendants when aggregation is on). A file never touched by org-mcp is unknown until e.g. query_items reads it.",
 	Callback: func(ctx context.Context, input SearchMemoryInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching the index, so bad input is diagnosed
 		// as such even when the index is disabled/empty.
 		if input.TopN < 0 {
 			return nil, fmt.Errorf(TOP_N_NEGATIVE, input.TopN, 10)
+		}
+		headerAggregation := strings.ToLower(strings.TrimSpace(input.HeaderAggregation))
+		switch headerAggregation {
+		case "", "none", "max", "topk":
+		default:
+			return nil, fmt.Errorf(INVALID_HEADER_AGGREGATION, input.HeaderAggregation)
+		}
+		if input.HeaderTopK < 0 {
+			return nil, fmt.Errorf(HEADER_TOPK_NEGATIVE, input.HeaderTopK)
 		}
 		if strings.TrimSpace(input.Query) == "" && input.Query != "" {
 			return nil, fmt.Errorf("query must not be blank; omit it entirely for an unranked search")
@@ -79,13 +90,15 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		}
 
 		result, err := ix.Search(sqlite.Query{
-			Tags:     input.Tags,
-			Status:   input.Status,
-			Contains: input.Contains,
-			Query:    input.Query,
-			TopN:     topN,
-			Paths:    scopePaths,
-			Projects: scopeProjects,
+			Tags:       input.Tags,
+			Status:     input.Status,
+			Contains:   input.Contains,
+			Query:      input.Query,
+			TopN:       topN,
+			Paths:      scopePaths,
+			Projects:   scopeProjects,
+			Aggregate:  headerAggregation,
+			AggregateK: input.HeaderTopK,
 		})
 		if err != nil {
 			return nil, err
