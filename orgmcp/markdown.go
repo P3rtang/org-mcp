@@ -108,7 +108,17 @@ func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
 }
 
 func (h *Header) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
-	if h.level > 1 && !markdownFaithful(writer) {
+	if markdownFaithful(writer) {
+		// Canonical heading spacing: a heading is always preceded
+		// by a blank line unless the output so far is empty or
+		// already blank-terminated (a parsed BlankLine item).
+		// This covers headings inserted by tools — appended at
+		// the end of their parent's subtree — which have no
+		// preceding BlankLine item in the tree.
+		if rendered := builder.String(); rendered != "" && !strings.HasSuffix(rendered, "\n\n") {
+			builder.WriteRune('\n')
+		}
+	} else if h.level > 1 {
 		builder.WriteRune('\n')
 	}
 
