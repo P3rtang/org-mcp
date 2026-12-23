@@ -382,8 +382,8 @@ class BasketSearchProvider {
   .basket-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
   .path { overflow-wrap: anywhere; }
   .remove { padding: 1px 6px; }
-  .search-row { display: flex; gap: 6px; }
-  .search-options { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; margin-top: 8px; font-size: 0.95em; }
+  .search-row { display: flex; gap: 6px; margin-top: 8px; }
+  .search-options { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; font-size: 0.95em; }
   .search-options label { text-align: left; white-space: nowrap; }
   .search-options input, .search-options select { width: 100%; min-width: 0; box-sizing: border-box; }
   input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
@@ -415,10 +415,6 @@ class BasketSearchProvider {
   </div>
 
   <div class="section">
-    <div class="search-row">
-      <input id="query" type="text" placeholder="Ask your Org/Markdown docs..." />
-      <button id="search">Search</button>
-    </div>
     <div class="search-options">
       <label for="topK">Top K</label>
       <input id="topK" type="number" min="1" step="1" value="10" />
@@ -427,6 +423,10 @@ class BasketSearchProvider {
         <option value="depth1">depth1 (context)</option>
         <option value="node">node (own content)</option>
       </select>
+    </div>
+    <div class="search-row">
+      <input id="query" type="text" placeholder="Ask your Org/Markdown docs..." />
+      <button id="search">Search</button>
     </div>
     <div id="status" class="status"></div>
     <div id="error" class="error"></div>
@@ -551,6 +551,14 @@ class BasketSearchProvider {
     document.getElementById('indexBasket').addEventListener('click', () => vscode.postMessage({ type: 'index' }));
     document.getElementById('clearBasket').addEventListener('click', () => vscode.postMessage({ type: 'clear' }));
     document.getElementById('search').addEventListener('click', submitSearch);
+    topKEl.addEventListener('wheel', (event) => {
+      if (topKEl.disabled || event.deltaY === 0) {
+        return;
+      }
+      event.preventDefault();
+      const current = Math.max(1, Number.parseInt(topKEl.value, 10) || 1);
+      topKEl.value = String(Math.max(1, current + (event.deltaY < 0 ? 1 : -1)));
+    }, { passive: false });
     queryEl.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         submitSearch();
