@@ -15,6 +15,7 @@ import (
 // instructions printed to stdout.
 type pluginInstallSubject interface {
 	install(editor, extensionsDir, dataDir string) (string, error)
+	uninstall(editor, extensionsDir, dataDir string) (string, error)
 }
 
 type livePluginInstaller struct{}
@@ -22,6 +23,12 @@ type livePluginInstaller struct{}
 func (livePluginInstaller) install(editor, extensionsDir, dataDir string) (string, error) {
 	var output bytes.Buffer
 	err := installPlugin(editor, extensionsDir, dataDir, &output)
+	return output.String(), err
+}
+
+func (livePluginInstaller) uninstall(editor, extensionsDir, dataDir string) (string, error) {
+	var output bytes.Buffer
+	err := uninstallPlugin(editor, extensionsDir, dataDir, &output)
 	return output.String(), err
 }
 
@@ -104,6 +111,117 @@ func verifyNvimPluginInstall(t *testing.T, installDir, output string) {
 	}
 	if !strings.Contains(output, "telescope.nvim") || !strings.Contains(output, ":OrgMcpBasket") {
 		t.Errorf("install output missing instructions: %q", output)
+	}
+}
+
+type pluginUninstallCase struct {
+	caseName string
+	editor   string
+	setup    func(t *testing.T, installDir string)
+	wantErr  bool
+	verify   func(t *testing.T, installDir, output string)
+}
+
+func (c pluginUninstallCase) name() string { return c.caseName }
+
+func (c pluginUninstallCase) run(t *testing.T) {
+	t.Helper()
+	installDir := t.TempDir()
+	if c.setup != nil {
+		c.setup(t, installDir)
+	}
+	extensionsDir, dataDir := "", ""
+	switch c.editor {
+	case "vscode":
+		extensionsDir = installDir
+	case "nvim":
+		dataDir = installDir
+	}
+	output, err := pluginInstallSubject(livePluginInstaller{}).uninstall(c.editor, extensionsDir, dataDir)
+	if c.wantErr {
+		if err == nil {
+			t.Fatal("expected uninstall error")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("uninstallPlugin(%q): %v", c.editor, err)
+	}
+	if c.verify != nil {
+		c.verify(t, installDir, output)
+	}
+}
+
+func TestUninstallPlugin(t *testing.T) {
+	cases := []pluginUninstallCase{
+		{
+			caseName: "vscode uninstall removes extension directory and registry entry while preserving other extensions",
+			editor:   "vscode",
+			setup: func(t *testing.T, installDir string) {
+				t.Helper()
+				extensionDir := filepath.Join(installDir, vsCodeExtensionID+"-"+pluginVersion)
+				if err := os.MkdirAll(extensionDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				registry := `[{"identifier":{"id":"other.extension"},"version":"1.0.0"},{"identifier":{"id":"p3rtang.org-mcp-search"},"version":"0.1.0","relativeLocation":"p3rtang.org-mcp-search-0.1.0"}]`
+				if err := os.WriteFile(filepath.Join(installDir, "extensions.json"), []byte(registry), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+			verify: func(t *testing.T, installDir, output string) {
+				t.Helper()
+				if _, err := os.Stat(filepath.Join(installDir, vsCodeExtensionID+"-"+pluginVersion)); !os.IsNotExist(err) {
+					t.Errorf("extension directory still exists")
+				}
+				raw, err := os.ReadFile(filepath.Join(installDir, "extensions.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var entries []struct {
+					Identifier struct {
+						ID string `json:"id"`
+					} `json:"identifier"`
+				}
+				if err := json.Unmarshal(raw, &entries); err != nil {
+					t.Fatalf("invalid extensions.json after uninstall: %v", err)
+				}
+				if len(entries) != 1 || entries[0].Identifier.ID != "other.extension" {
+					t.Errorf("unexpected registry entries after uninstall: %+v", entries)
+				}
+				if !strings.Contains(output, "Removed VS Code extension") {
+					t.Errorf("uninstall output missing confirmation: %q", output)
+				}
+			},
+		},
+		{
+			caseName: "nvim uninstall removes start package",
+			editor:   "nvim",
+			setup: func(t *testing.T, installDir string) {
+				t.Helper()
+				var output bytes.Buffer
+				if err := installPlugin("nvim", "", installDir, &output); err != nil {
+					t.Fatal(err)
+				}
+			},
+			verify: func(t *testing.T, installDir, output string) {
+				t.Helper()
+				destination := filepath.Join(installDir, "site", "pack", "org-mcp", "start", "org-mcp")
+				if _, err := os.Stat(destination); !os.IsNotExist(err) {
+					t.Errorf("nvim plugin directory still exists")
+				}
+				if !strings.Contains(output, "Removed Neovim plugin") {
+					t.Errorf("uninstall output missing confirmation: %q", output)
+				}
+			},
+		},
+		{
+			caseName: "unknown editor is rejected",
+			editor:   "emacs",
+			wantErr:  true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name(), func(t *testing.T) { tc.run(t) })
 	}
 }
 
