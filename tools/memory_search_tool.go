@@ -151,6 +151,11 @@ var SearchMemory = mcp.GenericTool[SearchMemoryInput]{
 		}
 
 		resp = append(resp, orgmcp.PrintCsv(rows, cols))
+		for _, hit := range result.Hits {
+			if hit.BoostedBy != "" {
+				resp = append(resp, fmt.Sprintf("Note: %s aggregated from direct child %s (score %.4f).", hit.Uid, hit.BoostedBy, hit.BoostedByScore))
+			}
+		}
 		for _, warning := range warnings {
 			resp = append(resp, warning)
 		}

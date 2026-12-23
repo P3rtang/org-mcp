@@ -30,6 +30,7 @@ type ScoreAggregator struct {
 	byKey      map[string]int
 	hasChild   map[string]bool
 	childScore map[string][]float64
+	bestChild  map[string]Hit
 }
 
 // NewScoreAggregator builds an aggregator over the candidates
@@ -46,6 +47,7 @@ func NewScoreAggregator(candidates []Hit, mode string, k int) *ScoreAggregator {
 		byKey:      make(map[string]int, len(candidates)),
 		hasChild:   map[string]bool{},
 		childScore: map[string][]float64{},
+		bestChild:  map[string]Hit{},
 	}
 	for i, c := range candidates {
 		a.byKey[hitKey(c)] = i
@@ -80,6 +82,9 @@ func (a *ScoreAggregator) collectDirectChildScores() {
 			continue
 		}
 		a.childScore[key] = append(a.childScore[key], c.Score)
+		if best, ok := a.bestChild[key]; !ok || c.Score > best.Score {
+			a.bestChild[key] = c
+		}
 	}
 }
 
@@ -105,15 +110,18 @@ func (a *ScoreAggregator) aggregateValue(scores []float64) float64 {
 
 // boostedScore returns a candidate's final score: its own
 // embedding score, raised to the aggregated direct-child score
-// for parents when that is higher.
-func (a *ScoreAggregator) boostedScore(c Hit) (float64, bool) {
+// for parents when that is higher. When aggregation wins, the
+// best contributing direct child is returned alongside so the
+// result can show what lifted the parent.
+func (a *ScoreAggregator) boostedScore(c Hit) (float64, bool, Hit, bool) {
 	score, has := c.Score, c.HasScore
-	if scores, ok := a.childScore[hitKey(c)]; ok && len(scores) > 0 {
+	key := hitKey(c)
+	if scores, ok := a.childScore[key]; ok && len(scores) > 0 {
 		if agg := a.aggregateValue(scores); !has || agg > score {
-			score, has = agg, true
+			return agg, true, a.bestChild[key], true
 		}
 	}
-	return score, has
+	return score, has, Hit{}, false
 }
 
 // Rank returns the scored candidates (own or boosted scores) in
@@ -125,11 +133,15 @@ func (a *ScoreAggregator) Rank() []Hit {
 		if a.enabled() && !a.hasChild[hitKey(c)] {
 			continue
 		}
-		score, has := a.boostedScore(c)
+		score, has, best, boosted := a.boostedScore(c)
 		if !has {
 			continue
 		}
 		c.Score, c.HasScore = score, true
+		if boosted {
+			c.BoostedBy = best.Uid
+			c.BoostedByScore = best.Score
+		}
 		scored = append(scored, c)
 	}
 	sort.SliceStable(scored, func(i, j int) bool { return scored[i].Score > scored[j].Score })

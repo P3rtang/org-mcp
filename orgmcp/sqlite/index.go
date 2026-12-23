@@ -542,6 +542,12 @@ type Hit struct {
 	Type      string
 	Score     float64
 	HasScore  bool
+
+	// BoostedBy is the direct child whose score most contributed
+	// to this hit's aggregated score (aggregation modes only);
+	// empty when the hit's score is its own.
+	BoostedBy      string
+	BoostedByScore float64
 }
 
 type Result struct {
