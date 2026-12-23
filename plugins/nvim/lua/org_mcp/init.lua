@@ -77,6 +77,32 @@ local function display_path(path)
   return path
 end
 
+local function truncate_display_left(text, max_width)
+  if max_width <= 0 then
+    return ""
+  end
+  if vim.fn.strdisplaywidth(text) <= max_width then
+    return text
+  end
+  if max_width == 1 then
+    return "…"
+  end
+  local ellipsis = "…"
+  local budget = max_width - vim.fn.strdisplaywidth(ellipsis)
+  local chars = vim.fn.split(text, "\\zs")
+  local kept = {}
+  local used = 0
+  for i = #chars, 1, -1 do
+    local width = vim.fn.strdisplaywidth(chars[i])
+    if used + width > budget then
+      break
+    end
+    used = used + width
+    table.insert(kept, 1, chars[i])
+  end
+  return ellipsis .. table.concat(kept)
+end
+
 local function notify(message, level)
   vim.notify("org-mcp: " .. message, level or vim.log.levels.INFO)
 end
@@ -574,11 +600,21 @@ function M.search(query, overrides)
     end
 
     local function make_finder(results)
+      local left_width
+      if picker and picker.results_win and vim.api.nvim_win_is_valid(picker.results_win) then
+        left_width = vim.api.nvim_win_get_width(picker.results_win)
+      else
+        left_width = math.floor((vim.o.columns or 120) * 0.9 * 0.6)
+      end
+      local location_limit = math.max(8, math.floor(left_width * 0.25))
       local max_location_width = 0
       local max_score_width = 0
       for _, result in ipairs(results) do
         local location = result.relative_path ~= "" and result.relative_path or result.file or ""
-        local location_text = string.format("%s:%d", location, tonumber(result.line) or 1)
+        local location_text = truncate_display_left(
+          string.format("%s:%d", location, tonumber(result.line) or 1),
+          location_limit
+        )
         max_location_width = math.max(max_location_width, vim.fn.strdisplaywidth(location_text))
         if not current_reranked then
           local score_text = string.format("%.4f", tonumber(result.score) or 0)
@@ -589,7 +625,10 @@ function M.search(query, overrides)
         results = results,
         entry_maker = function(result)
           local location = result.relative_path ~= "" and result.relative_path or result.file
-          local location_text = string.format("%s:%d", location or "", tonumber(result.line) or 1)
+          local location_text = truncate_display_left(
+            string.format("%s:%d", location or "", tonumber(result.line) or 1),
+            location_limit
+          )
           local location_pad = string.rep(" ", math.max(0, max_location_width - vim.fn.strdisplaywidth(location_text)))
           local display
           if current_reranked then
