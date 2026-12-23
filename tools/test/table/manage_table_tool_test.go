@@ -70,8 +70,8 @@ func TestManageTableOperations(t *testing.T) {
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.AddTableRow{Method: "add", Uid: NewUid("55555555.table_manage_test"), Row: 0, Cells: []string{"Grace", "DONE", "60", "extra"}})},
 			},
-			expectedResp:  []string{"Grace,DONE,60\nAlice,TODO,10"},
-			expectedTable: "Name,Status,Value\nGrace,DONE,60\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
+			expectedResp:  []string{fmt.Sprintf(TOO_MANY_CELLS, 4, NewUid("55555555.table_manage_test"), 3)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
 		},
 		{
 			name: "UpdateFirstRow",

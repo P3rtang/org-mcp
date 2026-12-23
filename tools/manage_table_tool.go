@@ -5,6 +5,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
@@ -221,8 +222,25 @@ func validateCells(cells []string) error {
 	return nil
 }
 
+// validateCellCount rejects rows carrying more cells than the
+// table has columns: the extras cannot render (the header row
+// defines the width) and would be silently lost on write-back.
+func validateCellCount(uid Uid, cells []string, t *table.Table) error {
+	if n := len(t.GetHeader().Items()); len(cells) > n {
+		return fmt.Errorf(TOO_MANY_CELLS, len(cells), uid, n)
+	}
+
+	return nil
+}
+
 func (c *CreateTable) Apply(ctx context.Context) (res TableApplyResult) {
 	if res.err = validateCells(c.Header); res.err != nil {
+		return
+	}
+	// An empty/all-blank header renders as stray pipe lines
+	// that do not re-parse as a table.
+	if len(c.Header) == 0 || !slices.ContainsFunc(c.Header, func(cell string) bool { return strings.TrimSpace(cell) != "" }) {
+		res.err = fmt.Errorf(EMPTY_TABLE_HEADER)
 		return
 	}
 	var parent Render
@@ -303,6 +321,17 @@ func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 		return
 	}
 
+	if res.err = validateCellCount(a.Uid, a.Cells, t); res.err != nil {
+		return
+	}
+
+	// Inserting at row == content-row count appends; anything
+	// beyond would silently clamp to the end in AddRow.
+	if contentLen := len(t.ContentRows(false)); a.Row > contentLen {
+		res.err = fmt.Errorf(ROW_INSERT_OUT_OF_RANGE, a.Row, a.Uid, contentLen, contentLen)
+		return
+	}
+
 	row := table.NewContentRow(a.Cells)
 	t.AddRow(a.Row, &row)
 
@@ -329,6 +358,10 @@ func (u *UpdateTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 
 	t, res.err = getTable(ctx, u.Uid)
 	if res.err != nil {
+		return
+	}
+
+	if res.err = validateCellCount(u.Uid, u.Cells, t); res.err != nil {
 		return
 	}
 
@@ -427,7 +460,7 @@ func (r *RemoveTableColumn) Apply(ctx context.Context) (res TableApplyResult) {
 
 var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 	Name:        "manage_table",
-	Description: "Add/update/remove table rows (add/update/remove), columns (add_col/update_col/remove_col), or create a table (create). uid is the TABLE uid except for create, which takes the HEADER uid plus name (#+NAME: line; table uid = parent_uid.name; duplicate name under that header errors) and cells (new header row). Row 0 is the first content row below the header; negative rows error. add/add_col out-of-range appends (actual index reported); update/remove/update_col out-of-range errors. Ops run sequentially in one call, one result chunk each." + batchBestEffortNote + " Check per-op errors, don't assume all succeeded. Row indices are live within the call (inserting or removing rows re-numbers later rows immediately), so address removals bottom-up.",
+	Description: "Add/update/remove table rows (add/update/remove), columns (add_col/update_col/remove_col), or create a table (create). uid is the TABLE uid except for create, which takes the HEADER uid plus name (#+NAME: line; table uid = parent_uid.name; duplicate name under that header errors) and cells (new header row). Row 0 is the first content row below the header; negative rows error. add inserts at row (row equal to the content-row count appends; beyond errors); add_col inserts at col (col equal to the column count appends; beyond errors); update/remove/update_col out-of-range errors. Column names must be non-empty and unique; a row may carry at most as many cells as the table has columns. Ops run sequentially in one call, one result chunk each." + batchBestEffortNote + " Check per-op errors, don't assume all succeeded. Row indices are live within the call (inserting or removing rows re-numbers later rows immediately), so address removals bottom-up.",
 	Callback: func(ctx context.Context, input ManageTableInput, options mcp.FuncOptions) (resp []any, err error) {
 		path := options.ResolvePath(input.Path)
 

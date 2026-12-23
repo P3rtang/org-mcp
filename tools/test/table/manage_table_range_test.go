@@ -37,9 +37,17 @@ func TestManageTableRowRangeSemantics(t *testing.T) {
 		emptyTable    bool
 	}{
 		{
-			name: "AddRowPastEndAppendsAtEnd",
+			name: "AddRowPastEndErrors",
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.AddTableRow{Method: "add", Uid: NewUid("55555555.table_manage_test"), Row: 99, Cells: []string{"Dave", "NEXT", "40"}})},
+			},
+			expectedResp:  []string{fmt.Sprintf(ROW_INSERT_OUT_OF_RANGE, 99, NewUid("55555555.table_manage_test"), 3, 3)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
+		},
+		{
+			name: "AddRowAtEndAppends",
+			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
+				{Value: tools.NewManageTableInputUnion(tools.AddTableRow{Method: "add", Uid: NewUid("55555555.table_manage_test"), Row: 3, Cells: []string{"Dave", "NEXT", "40"}})},
 			},
 			expectedResp:  []string{"Dave,NEXT,40"},
 			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30\nDave,NEXT,40",
@@ -133,9 +141,17 @@ func TestManageTableColumnRangeSemantics(t *testing.T) {
 		expectedTable string
 	}{
 		{
-			name: "AddColOutOfRangeAppendsAtEnd",
+			name: "AddColOutOfRangeErrors",
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.AddTableColumn{Method: "add_col", Uid: NewUid("55555555.table_manage_test"), Col: 99, Name: "New"})},
+			},
+			expectedResp:  []string{fmt.Sprintf(COLUMN_OUT_OF_RANGE, &table.Table{}, NewUid("55555555.table_manage_test"), 3, 99)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
+		},
+		{
+			name: "AddColAtEndAppends",
+			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
+				{Value: tools.NewManageTableInputUnion(tools.AddTableColumn{Method: "add_col", Uid: NewUid("55555555.table_manage_test"), Col: 3, Name: "New"})},
 			},
 			expectedResp:  []string{"New"},
 			expectedTable: "Name,Status,Value,New\nAlice,TODO,10,\nBob,DONE,20,\nCarol,TODO,30,",
