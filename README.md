@@ -88,7 +88,7 @@ Both plugins keep the selected file basket in memory and call the stateless `org
 
 - **VS Code:** reload the window and open **Org MCP Search** in the activity bar. The sidebar lets you add files or whole folders (folders are searched recursively for `.org`/`.md`/`.markdown`), add the current file, generate embeddings, choose **Top K** and **Strategy** (`depth1` context vs `node` own-content), search the basket, and click results to jump to the matching line. Adding entries generates/updates embeddings automatically; **Generate Embeddings** runs it explicitly for the whole basket. Settings: `orgMcpSearch.binaryPath`, `orgMcpSearch.limit`, `orgMcpSearch.embeddingMethod`, `orgMcpSearch.autoIndexOnAdd` (default `true`).
 - **Neovim:** requires `telescope.nvim`. After restarting Neovim:
-  - `:OrgMcpBasket` — two-pane-style Telescope picker (file list on the left, selected basket preview on the right; `<Tab>` toggles, `<Enter>` confirms)
+  - `:OrgMcpBasket` — file-browser-style Telescope picker (directories/files left, current directory + selected basket preview right; `<Tab>` toggles file or directory in basket, `<Enter>` enters/toggles, `<C-h>` parent, `<Esc>` closes)
   - `:OrgMcpBasketAdd` / `:OrgMcpBasketAddDir [dir]` / `:OrgMcpBasketList` / `:OrgMcpBasketClear` (`AddDir` adds a directory for recursive `.org`/`.md`/`.markdown` search)
   - `:OrgMcpIndex` — generate/update embeddings for the basket (also runs automatically when files are added via the picker or `:OrgMcpBasketAdd`; disable with `setup({ auto_index = false })`)
   - `:OrgMcpTopK [n]` — set/query the default Top K results (session default from `setup({ limit = 10 })`)
