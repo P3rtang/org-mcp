@@ -19,6 +19,14 @@ local function is_supported(path)
   return ext == "org" or ext == "md" or ext == "markdown"
 end
 
+local function is_directory(path)
+  return path ~= nil and path ~= "" and vim.fn.isdirectory(path) == 1
+end
+
+local function is_supported_basket_entry(path)
+  return is_supported(path) or is_directory(path)
+end
+
 local function normalize(path)
   if not path or path == "" then
     return nil
@@ -54,7 +62,7 @@ end
 
 local function add_to_basket(path)
   local abs = normalize(path)
-  if not abs or not is_supported(abs) or selected[abs] then
+  if not abs or not is_supported_basket_entry(abs) or selected[abs] then
     return false
   end
   selected[abs] = true
@@ -319,6 +327,30 @@ function M.add_current()
   end
 end
 
+function M.add_dir(dir)
+  if not dir or vim.trim(dir) == "" then
+    dir = vim.fn.inputdir("Org MCP directory: ", vim.fn.getcwd(), "dir")
+  end
+  if not dir or vim.trim(dir) == "" then
+    return
+  end
+  local abs = normalize(vim.trim(dir))
+  if not abs or not is_directory(abs) then
+    notify("not a directory: " .. tostring(dir), vim.log.levels.WARN)
+    return
+  end
+  if add_to_basket(abs) then
+    notify("added directory " .. display_path(abs))
+    if config.auto_index ~= false then
+      vim.defer_fn(function()
+        M.index_basket()
+      end, 10)
+    end
+  else
+    notify("already in basket")
+  end
+end
+
 function M.index_basket()
   if #basket == 0 then
     notify("basket is empty; use :OrgMcpBasket or :OrgMcpBasketAdd first", vim.log.levels.WARN)
@@ -572,6 +604,9 @@ function M.setup(opts)
   command("OrgMcpBasketAdd", function()
     M.add_current()
   end, "Add the current buffer to the Org MCP basket")
+  command("OrgMcpBasketAddDir", function(args)
+    M.add_dir(args.args)
+  end, "Add a directory (recursive .org/.md/.markdown search) to the Org MCP basket", "?")
   command("OrgMcpBasketClear", function()
     M.clear_basket()
   end, "Clear the Org MCP basket")

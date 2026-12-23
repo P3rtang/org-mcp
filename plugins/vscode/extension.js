@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const { spawn } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 
 const SUPPORTED_EXTENSIONS = new Set(['.org', '.md', '.markdown']);
@@ -43,7 +44,10 @@ class BasketSearchProvider {
     const folder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(filePath));
     if (folder) {
       const relative = path.relative(folder.uri.fsPath, filePath);
-      if (relative && !relative.startsWith('..')) {
+      if (!relative) {
+        return '.';
+      }
+      if (!relative.startsWith('..')) {
         return relative;
       }
     }
@@ -69,7 +73,16 @@ class BasketSearchProvider {
   addPaths(paths) {
     let added = 0;
     for (const filePath of paths) {
-      if (!filePath || !isSupportedFile(filePath)) {
+      if (!filePath) {
+        continue;
+      }
+      let isDirectory = false;
+      try {
+        isDirectory = fs.statSync(filePath).isDirectory();
+      } catch (_) {
+        continue;
+      }
+      if (!isDirectory && !isSupportedFile(filePath)) {
         continue;
       }
       const normalized = path.resolve(filePath);
@@ -110,6 +123,19 @@ class BasketSearchProvider {
       canSelectMany: true,
       openLabel: 'Add to Basket',
       filters: { 'Org / Markdown': ['org', 'md', 'markdown'] },
+    });
+    if (!uris || uris.length === 0) {
+      return;
+    }
+    this.addPaths(uris.map((uri) => uri.fsPath));
+  }
+
+  async pickFolder() {
+    const uris = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      canSelectFolders: true,
+      canSelectFiles: false,
+      openLabel: 'Add Folder to Basket',
     });
     if (!uris || uris.length === 0) {
       return;
@@ -338,6 +364,9 @@ class BasketSearchProvider {
       case 'addFiles':
         this.pickFiles();
         break;
+      case 'addFolder':
+        this.pickFolder();
+        break;
       case 'addCurrent':
         this.addCurrentFile();
         break;
@@ -415,6 +444,7 @@ class BasketSearchProvider {
 
   <div class="toolbar">
     <button id="addFiles">Add Files...</button>
+    <button id="addFolder" class="secondary">Add Folder...</button>
     <button id="addCurrent" class="secondary">Add Current File</button>
     <button id="indexBasket" class="secondary" title="Generate/update embeddings for all basket files">Generate Embeddings</button>
   </div>
@@ -532,6 +562,7 @@ class BasketSearchProvider {
       document.getElementById('indexBasket').disabled = currentState.indexing || currentState.busy;
       document.getElementById('search').disabled = currentState.busy || currentState.indexing;
       document.getElementById('addFiles').disabled = currentState.busy || currentState.indexing;
+      document.getElementById('addFolder').disabled = currentState.busy || currentState.indexing;
       document.getElementById('addCurrent').disabled = currentState.busy || currentState.indexing;
       queryEl.disabled = currentState.busy || currentState.indexing;
       topKEl.disabled = currentState.busy || currentState.indexing;
@@ -548,6 +579,7 @@ class BasketSearchProvider {
     }
 
     document.getElementById('addFiles').addEventListener('click', () => vscode.postMessage({ type: 'addFiles' }));
+    document.getElementById('addFolder').addEventListener('click', () => vscode.postMessage({ type: 'addFolder' }));
     document.getElementById('addCurrent').addEventListener('click', () => vscode.postMessage({ type: 'addCurrent' }));
     document.getElementById('indexBasket').addEventListener('click', () => vscode.postMessage({ type: 'index' }));
     document.getElementById('clearBasket').addEventListener('click', () => vscode.postMessage({ type: 'clear' }));
@@ -600,6 +632,7 @@ function activate(context) {
   );
   context.subscriptions.push(
     vscode.commands.registerCommand('orgMcpSearch.addFiles', () => provider.pickFiles()),
+    vscode.commands.registerCommand('orgMcpSearch.addFolder', () => provider.pickFolder()),
     vscode.commands.registerCommand('orgMcpSearch.addCurrentFile', () => provider.addCurrentFile()),
     vscode.commands.registerCommand('orgMcpSearch.searchBasket', async () => {
       const query = await vscode.window.showInputBox({ prompt: 'Org MCP semantic search query' });

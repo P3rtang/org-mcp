@@ -15,6 +15,7 @@
     "onView:orgMcpSearch.view",
     "onCommand:orgMcpSearch.addCurrentFile",
     "onCommand:orgMcpSearch.addFiles",
+    "onCommand:orgMcpSearch.addFolder",
     "onCommand:orgMcpSearch.searchBasket"
   ],
   "main": "./extension.js",
@@ -45,6 +46,10 @@
       {
         "command": "orgMcpSearch.addFiles",
         "title": "Org MCP: Add Files to Basket"
+      },
+      {
+        "command": "orgMcpSearch.addFolder",
+        "title": "Org MCP: Add Folder to Basket"
       },
       {
         "command": "orgMcpSearch.searchBasket",
