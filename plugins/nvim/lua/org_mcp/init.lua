@@ -98,29 +98,43 @@ local function toggle_in_basket(path)
   return add_to_basket(abs)
 end
 
-local function find_supported_files(root)
-  local files = {}
-  local function walk(dir)
-    local ok, iter = pcall(vim.fs.dir, dir)
-    if not ok or type(iter) ~= "function" then
-      return
-    end
+-- list_directory returns browser entries for dir: an optional parent entry,
+-- then directories (skipping hidden/node_modules) and supported files.
+local function list_directory(dir)
+  local entries = {}
+  local parent = vim.fn.fnamemodify(dir, ":h")
+  if parent ~= "" and parent ~= dir then
+    entries[#entries + 1] = {
+      kind = "parent",
+      name = "..",
+      path = parent,
+    }
+  end
+  local dirs, files = {}, {}
+  local ok, iter = pcall(vim.fs.dir, dir)
+  if ok and type(iter) == "function" then
     for name, kind in iter do
-      if kind == "directory" then
+      local abs = normalize(dir .. "/" .. name)
+      if not abs then
+        -- Skip entries we cannot normalize.
+      elseif kind == "directory" or (kind == "link" and is_directory(abs)) then
         if not name:match("^%.") and name ~= "node_modules" then
-          walk(dir .. "/" .. name)
+          dirs[#dirs + 1] = { kind = "directory", name = name, path = abs }
         end
       elseif kind == "file" and is_supported(name) then
-        local abs = normalize(dir .. "/" .. name)
-        if abs then
-          files[#files + 1] = abs
-        end
+        files[#files + 1] = { kind = "file", name = name, path = abs }
       end
     end
   end
-  walk(root)
-  table.sort(files)
-  return files
+  table.sort(dirs, function(a, b) return a.name:lower() < b.name:lower() end)
+  table.sort(files, function(a, b) return a.name:lower() < b.name:lower() end)
+  for _, entry in ipairs(dirs) do
+    entries[#entries + 1] = entry
+  end
+  for _, entry in ipairs(files) do
+    entries[#entries + 1] = entry
+  end
+  return entries
 end
 
 local function run_cli(args, input)
@@ -192,8 +206,8 @@ local function make_previewer(title, lines_for)
   }
 end
 
-local function basket_preview_lines()
-  local lines = { "Selected basket (" .. #basket .. ")", "" }
+local function basket_preview_lines(current_dir)
+  local lines = { "Current: " .. display_path(current_dir), "", "Selected basket (" .. #basket .. ")", "" }
   if #basket == 0 then
     lines[#lines + 1] = "(empty)"
     return lines
@@ -217,59 +231,86 @@ function M.open_basket_picker()
   if not t then
     return
   end
-  local root = vim.fn.getcwd()
-  local files = find_supported_files(root)
-  local entries = {}
-  for _, abs in ipairs(files) do
-    entries[#entries + 1] = {
-      path = abs,
-      display_path = display_path(abs),
-    }
-  end
-
+  local current_dir = normalize(vim.fn.getcwd())
   local pending_index = false
+  local picker
 
-  t.pickers.new({}, {
-    prompt_title = "Org MCP basket - Tab toggles selection, Enter confirms",
-    finder = t.finders.new_table({
-      results = entries,
+  local function make_finder(dir)
+    return t.finders.new_table({
+      results = list_directory(dir),
       entry_maker = function(entry)
-        local marker = selected[entry.path] and "[x] " or "[ ] "
+        local marker = ""
+        if entry.kind ~= "parent" then
+          marker = selected[entry.path] and "[x] " or "[ ] "
+        end
+        local suffix = entry.kind == "directory" and "/" or ""
         return {
           value = entry,
-          display = marker .. entry.display_path,
-          ordinal = entry.display_path,
+          display = marker .. entry.name .. suffix,
+          ordinal = entry.name .. suffix,
           path = entry.path,
+          kind = entry.kind,
         }
       end,
-    }),
+    })
+  end
+
+  local function refresh_browser(new_dir)
+    if new_dir and new_dir ~= "" then
+      current_dir = normalize(new_dir) or current_dir
+    end
+    if picker then
+      picker:refresh(make_finder(current_dir))
+      if picker.refresh_previewer then
+        pcall(picker.refresh_previewer, picker)
+      end
+    end
+  end
+
+  local function go_parent()
+    local parent = vim.fn.fnamemodify(current_dir, ":h")
+    if parent == "" or parent == current_dir then
+      return
+    end
+    refresh_browser(parent)
+  end
+
+  local function toggle_current()
+    local current = t.action_state.get_selected_entry()
+    if not current or current.kind == "parent" then
+      return
+    end
+    local path = current.path or (current.value and current.value.path)
+    if not path then
+      return
+    end
+    if toggle_in_basket(path) then
+      pending_index = true
+    end
+    refresh_browser(current_dir)
+  end
+
+  local function open_or_toggle()
+    local current = t.action_state.get_selected_entry()
+    if not current then
+      return
+    end
+    if current.kind == "directory" or current.kind == "parent" then
+      refresh_browser(current.path)
+      return
+    end
+    toggle_current()
+  end
+
+  picker = t.pickers.new({}, {
+    prompt_title = "Org MCP basket browser - Tab toggle, Enter open/toggle, C-h parent, Esc close",
+    finder = make_finder(current_dir),
     sorter = t.conf.generic_sorter({}),
-    previewer = make_previewer("Selected basket", basket_preview_lines),
+    previewer = make_previewer("Selected basket", function()
+      return basket_preview_lines(current_dir)
+    end),
     layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
     attach_mappings = function(prompt_bufnr, map)
-      local function toggle()
-        local current = t.action_state.get_selected_entry()
-        if not current then
-          return
-        end
-        local path = current.path or (current.value and current.value.path)
-        if not path then
-          return
-        end
-        if toggle_in_basket(path) then
-          pending_index = true
-        end
-        local picker = t.action_state.get_current_picker(prompt_bufnr)
-        if picker then
-          if picker.refresh then
-            pcall(picker.refresh, picker)
-          end
-          if picker.refresh_previewer then
-            pcall(picker.refresh_previewer, picker)
-          end
-        end
-      end
-
       local function close()
         t.actions.close(prompt_bufnr)
         if pending_index and config.auto_index ~= false then
@@ -280,15 +321,22 @@ function M.open_basket_picker()
         end
       end
 
-      map("i", "<Tab>", toggle)
-      map("n", "<Tab>", toggle)
-      map("i", "<CR>", close)
-      map("n", "<CR>", close)
-      map("i", "<Esc>", close)
-      map("n", "<Esc>", close)
+      map("i", "<Tab>", toggle_current)
+      map("n", "<Tab>", toggle_current)
+      map("i", "<CR>", open_or_toggle)
+      map("n", "<CR>", open_or_toggle)
+      map("i", "<C-h>", go_parent)
+      map("n", "<C-h>", go_parent)
+      map("i", "<Esc>", function()
+        close()
+      end)
+      map("n", "<Esc>", function()
+        close()
+      end)
       return true
     end,
-  }):find()
+  })
+  picker:find()
 end
 
 function M.list_basket()
