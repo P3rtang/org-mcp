@@ -53,12 +53,6 @@ func WriteOrgFileToDisk(ctx context.Context, of *orgmcp.OrgFile, filePath string
 		return
 	}
 
-	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0666)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-
 	builder := strings.Builder{}
 	of.Render(&builder, -1)
 	newContent := builder.String()
@@ -66,6 +60,21 @@ func WriteOrgFileToDisk(ctx context.Context, of *orgmcp.OrgFile, filePath string
 	if !strings.HasSuffix(newContent, "\n") {
 		newContent += "\n"
 	}
+
+	// Canonicalisation is idempotent: when the rendered output is
+	// byte-identical to what is on disk (e.g. a no-op update on an
+	// already-canonical file), skip the rewrite entirely. This
+	// must happen before the truncating open below.
+	if string(oldContent) == newContent {
+		indexOrgFile(of)
+		return "", nil
+	}
+
+	file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_TRUNC|os.O_CREATE, 0666)
+	if err != nil {
+		return
+	}
+	defer file.Close()
 
 	_, err = file.WriteString(newContent)
 	if err != nil {

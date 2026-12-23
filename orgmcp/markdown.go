@@ -9,6 +9,17 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
+// markdownFaithful reports whether the writer renders a
+// Markdown-sourced tree faithfully: blank lines are BlankLine
+// items in the tree and render exactly where they were parsed, so
+// the renderer must not improvise separators. Org-sourced trees
+// (export) carry no BlankLine items and keep the legacy
+// auto-separator behaviour unchanged.
+func markdownFaithful(writer MarkdownContentWriter) bool {
+	w, ok := writer.(MarkdownWriter)
+	return ok && w.Source == MarkdownFileType
+}
+
 func renderMarkdownChildren(children []Render, builder *strings.Builder, depth int, writer MarkdownContentWriter) {
 	for i, child := range children {
 		child.RenderMarkdownWithWriter(builder, depth, writer)
@@ -17,14 +28,26 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 		}
 		_, childIsBullet := child.(*Bullet)
 		_, nextIsBullet := children[i+1].(*Bullet)
+		_, childIsTable := child.(*table.Table)
+		_, nextIsTable := children[i+1].(*table.Table)
+		if markdownFaithful(writer) {
+			// Faithful: spacing comes from BlankLine items. The
+			// one inherent separator kept is between adjacent
+			// tables, which would otherwise merge into one on
+			// reparse.
+			if childIsTable && nextIsTable {
+				builder.WriteRune('\n')
+			}
+			continue
+		}
 		if childIsBullet && nextIsBullet {
 			continue
 		}
-		if _, isTable := child.(*table.Table); isTable {
+		if childIsTable {
 			builder.WriteRune('\n')
 			continue
 		}
-		if _, nextIsTable := children[i+1].(*table.Table); nextIsTable {
+		if nextIsTable {
 			builder.WriteRune('\n')
 			continue
 		}
@@ -85,7 +108,7 @@ func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
 }
 
 func (h *Header) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
-	if h.level > 1 {
+	if h.level > 1 && !markdownFaithful(writer) {
 		builder.WriteRune('\n')
 	}
 
