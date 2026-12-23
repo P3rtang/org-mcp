@@ -25,6 +25,7 @@ type aggregateCase struct {
 	k          int
 	wantUIDs   []string
 	wantScores map[string]float64
+	wantBoost  map[string]string
 }
 
 func (c aggregateCase) name() string { return c.caseName }
@@ -46,6 +47,9 @@ func (c aggregateCase) run(t *testing.T) {
 		gotUIDs[i] = h.Uid
 		if want, ok := c.wantScores[h.Uid]; ok && math.Abs(h.Score-want) > 1e-9 {
 			t.Errorf("hit %s score = %v, want %v", h.Uid, h.Score, want)
+		}
+		if want := c.wantBoost[h.Uid]; h.BoostedBy != want {
+			t.Errorf("hit %s BoostedBy = %q, want %q", h.Uid, h.BoostedBy, want)
 		}
 	}
 	if len(gotUIDs) != len(c.wantUIDs) {
@@ -89,6 +93,7 @@ func TestHeaderAggregation(t *testing.T) {
 			mode:       "max",
 			wantUIDs:   []string{"H1.b1", "H1", "H1.1", "H2"},
 			wantScores: map[string]float64{"H1.b1": 0.95, "H1": 0.9, "H1.1": 0.8, "H2": 0.4},
+			wantBoost:  map[string]string{"H1.b1": "H1.b1.b0", "H1": "H1.b0", "H1.1": "H1.1.b0"},
 		},
 		{
 			caseName:   "topk k=3 means descendant scores with bounded dilution",
@@ -100,6 +105,7 @@ func TestHeaderAggregation(t *testing.T) {
 			// 0.95; H1.1 gets 0.8. Nested scores do not bubble.
 			wantUIDs:   []string{"H1.b1", "H1.1", "H1", "H2"},
 			wantScores: map[string]float64{"H1.b1": 0.95, "H1": (0.9 + 0.5 + 0.1) / 3, "H1.1": 0.8},
+			wantBoost:  map[string]string{"H1.b1": "H1.b1.b0", "H1": "H1.b0", "H1.1": "H1.1.b0"},
 		},
 		{
 			caseName:   "topk k=1 equals max",
@@ -108,6 +114,7 @@ func TestHeaderAggregation(t *testing.T) {
 			k:          1,
 			wantUIDs:   []string{"H1.b1", "H1", "H1.1", "H2"},
 			wantScores: map[string]float64{"H1.b1": 0.95, "H1": 0.9},
+			wantBoost:  map[string]string{"H1.b1": "H1.b1.b0", "H1": "H1.b0", "H1.1": "H1.1.b0"},
 		},
 		{
 			caseName:   "topk default k=3 when k unset",
@@ -116,6 +123,7 @@ func TestHeaderAggregation(t *testing.T) {
 			k:          0,
 			wantUIDs:   []string{"H1.b1", "H1.1", "H1", "H2"},
 			wantScores: map[string]float64{"H1.b1": 0.95, "H1": (0.9 + 0.5 + 0.1) / 3},
+			wantBoost:  map[string]string{"H1.b1": "H1.b1.b0", "H1": "H1.b0", "H1.1": "H1.1.b0"},
 		},
 		{
 			caseName: "parent cycle terminates",
@@ -127,6 +135,7 @@ func TestHeaderAggregation(t *testing.T) {
 			mode:       "max",
 			wantUIDs:   []string{"A", "B"},
 			wantScores: map[string]float64{"A": 0.9, "B": 0.2},
+			wantBoost:  map[string]string{"A": "A.b0"},
 		},
 	}
 	for _, tc := range cases {
