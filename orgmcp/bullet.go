@@ -10,7 +10,7 @@ import (
 	"github.com/p3rtang/org-mcp/utils/reader"
 	"github.com/p3rtang/org-mcp/utils/slice"
 
-	// "os"
+	"os"
 	"slices"
 	"strings"
 )
@@ -80,6 +80,44 @@ const (
 	Plus bulletPrefix = "+"
 )
 
+// configuredBulletPrefix resolves a bullet-marker env var:
+// "star"/"*" and "dash"/"-" force that marker, "keep" keeps the
+// marker a bullet already has (the caller decides the fallback
+// for brand-new bullets), and unset/unknown values fall back to
+// the category default. Bullets parsed from a file always keep
+// their source marker regardless — these settings only affect
+// bullets the tools create or convert.
+func configuredBulletPrefix(envVar string, fallback bulletPrefix) (bulletPrefix, bool) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(envVar))) {
+	case "dash", "-":
+		return Dash, false
+	case "star", "*":
+		return Star, false
+	case "keep":
+		return fallback, true
+	default:
+		return fallback, false
+	}
+}
+
+// plainBulletPrefix is the marker for newly created plain
+// (checkbox=None) bullets. The default Star marker is
+// deliberate: it visually distinguishes plain bullets from
+// checkbox bullets. ORG_MCP_PLAIN_BULLET_MARKER=dash gives
+// uniform Dash markers instead.
+func plainBulletPrefix() bulletPrefix {
+	prefix, _ := configuredBulletPrefix("ORG_MCP_PLAIN_BULLET_MARKER", Star)
+	return prefix
+}
+
+// checkboxBulletPrefix is the marker for newly created or newly
+// checked bullets, from ORG_MCP_CHECKBOX_BULLET_MARKER (default
+// Dash).
+func checkboxBulletPrefix() bulletPrefix {
+	prefix, _ := configuredBulletPrefix("ORG_MCP_CHECKBOX_BULLET_MARKER", Dash)
+	return prefix
+}
+
 type Bullet struct {
 	checkbox BulletStatus
 	content  string
@@ -134,9 +172,9 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 }
 
 func NewBullet(parent Render, status BulletStatus) *Bullet {
-	prefix := Dash
+	prefix := checkboxBulletPrefix()
 	if status == NoCheck {
-		prefix = Star
+		prefix = plainBulletPrefix()
 	}
 
 	bullet := &Bullet{
@@ -333,10 +371,14 @@ func (b *Bullet) MarkdownChildIndent() int {
 func (b *Bullet) SetCheckbox(s BulletStatus) {
 	if s == NoCheck {
 		b.checkbox = NoCheck
-		b.prefix = Star
+		if prefix, keep := configuredBulletPrefix("ORG_MCP_PLAIN_BULLET_MARKER", Star); !keep {
+			b.prefix = prefix
+		}
 	} else {
 		b.checkbox = s
-		b.prefix = Dash
+		if prefix, keep := configuredBulletPrefix("ORG_MCP_CHECKBOX_BULLET_MARKER", Dash); !keep {
+			b.prefix = prefix
+		}
 	}
 }
 
