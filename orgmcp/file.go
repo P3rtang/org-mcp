@@ -136,12 +136,73 @@ func hashContent(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// embeddingParent returns an item's parent when its concrete type exposes
+// one, without widening the Render interface (leaf packages and tests
+// still satisfy Render without having to know about embedding context).
+type embeddingParent interface {
+	ParentRender() Render
+}
+
+func parentRender(r Render) Render {
+	parented, ok := r.(embeddingParent)
+	if !ok {
+		return nil
+	}
+	return parented.ParentRender()
+}
+
+// ancestorHeaderPath returns the ancestor header titles from root to
+// immediate parent, joined as a breadcrumb ("Root / Parent"). OrgFile is
+// not a header and stops the walk; bullet ancestors contribute through
+// their enclosing headers.
+func ancestorHeaderPath(r Render) string {
+	titles := []string{}
+	seen := map[Render]bool{}
+	for parent := parentRender(r); parent != nil && !seen[parent]; parent = parentRender(parent) {
+		seen[parent] = true
+		header, ok := parent.(*Header)
+		if !ok {
+			continue
+		}
+		if title := strings.TrimSpace(header.Content); title != "" {
+			titles = append(titles, title)
+		}
+	}
+	if len(titles) == 0 {
+		return ""
+	}
+	slices.Reverse(titles)
+	return strings.Join(titles, " / ")
+}
+
+func embeddingPathPrefix(r Render) string {
+	path := ancestorHeaderPath(r)
+	if path == "" {
+		return ""
+	}
+	return "Path: " + path + "\n"
+}
+
+// ItemEmbeddingContent renders an item's own content with its ancestor
+// header breadcrumb prepended, so child items retain section context in
+// the embedding vector (e.g. "Parsing" under "Headers").
+func ItemEmbeddingContent(r Render) string {
+	return embeddingPathPrefix(r) + RenderedContent(r)
+}
+
 // ItemContentHash hashes an item's own rendered content (see
 // RenderedContent). Persistence layers outside this package
 // (e.g. the SQLite index) use it to detect content changes
 // without rendering items themselves.
 func ItemContentHash(r Render) string {
 	return hashContent(RenderedContent(r))
+}
+
+// EmbeddingItemContentHash hashes an item's embedding content (own
+// rendered content plus ancestor header breadcrumb), for the item-method
+// embedding row and its staleness checks.
+func EmbeddingItemContentHash(r Render) string {
+	return hashContent(ItemEmbeddingContent(r))
 }
 
 // Depth1ContentHash hashes an item's depth-1 embedding content
@@ -165,16 +226,18 @@ func RenderedContent(r Render) string {
 	return builder.String()
 }
 
-// Depth1Content renders an item's depth-1 content: its own
-// rendered line plus its direct children's own content, so the
-// depth1-method embedding carries immediate context without the
-// cost or dilution of the full subtree. Grandchildren are never
-// included. Stored as a separate row keyed by uid + Depth1Method
-// (see embeddings.MethodKey) for any item with children —
-// headers and bullets with sub-bullets alike; leaf items have
-// no depth1 row (identical to item content).
+// Depth1Content renders an item's depth-1 embedding content: its
+// ancestor header breadcrumb plus its own rendered line and direct
+// children's own content, so the depth1-method embedding carries both
+// section context and immediate child context without the cost or
+// dilution of the full subtree. Grandchildren are never included.
+// Stored as a separate row keyed by uid + Depth1Method (see
+// embeddings.MethodKey) for any item with children — headers and bullets
+// with sub-bullets alike; leaf items have no depth1 row (and use the
+// item embedding content instead).
 func Depth1Content(r Render) string {
 	builder := strings.Builder{}
+	builder.WriteString(embeddingPathPrefix(r))
 	if r.FileType() == MarkdownFileType {
 		r.RenderMarkdown(&builder, 1)
 	} else {
@@ -246,7 +309,7 @@ func (of *OrgFile) GenerateEmbeddingsWithStore(store EmbeddingStore) (EmbeddingS
 		if _, isBlank := r.(*BlankLine); isBlank {
 			continue
 		}
-		content := RenderedContent(r)
+		content := ItemEmbeddingContent(r)
 		contents[uid] = content
 		currentHashes[uid] = hashContent(content)
 		stats.Total++

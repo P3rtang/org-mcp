@@ -347,6 +347,14 @@ func (b *Bullet) ParentUid() Uid {
 	}).UnwrapOr(NewUid(0))
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (b *Bullet) ParentRender() Render {
+	if parent, ok := b.parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
 func (b *Bullet) FileType() FileType {
 	if parent, ok := b.parent.Split(); ok {
 		return parent.FileType()

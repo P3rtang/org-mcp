@@ -27,6 +27,14 @@ func (t *Table) ParentUid() Uid {
 	return t.parent.Uid()
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (t *Table) ParentRender() Render {
+	if t.parent == nil {
+		return nil
+	}
+	return t.parent
+}
+
 func (t *Table) Level() int {
 	return t.parent.Level() + 1
 }

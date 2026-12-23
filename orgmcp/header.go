@@ -438,6 +438,14 @@ func (h *Header) ParentUid() Uid {
 	}).UnwrapOr(NewUid(0))
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (h *Header) ParentRender() Render {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
 // FileType inherits the source format of the owning OrgFile root.
 func (h *Header) FileType() FileType {
 	if parent, ok := h.Parent.Split(); ok {

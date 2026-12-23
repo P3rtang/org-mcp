@@ -260,7 +260,7 @@ func (ix *Index) IndexFile(of *orgmcp.OrgFile) error {
 		}
 		content := orgmcp.RenderedContent(item)
 		hash := orgmcp.ItemContentHash(item)
-		hashes[uid] = hash
+		hashes[uid] = orgmcp.EmbeddingItemContentHash(item)
 		if len(item.Children()) > 0 {
 			hashes[embeddings.MethodKey(uid, embeddings.Depth1Method)] = orgmcp.Depth1ContentHash(item)
 		}
@@ -435,7 +435,7 @@ func (ix *Index) IndexEmbeddings(of *orgmcp.OrgFile) error {
 		if !ok || item == nil {
 			continue
 		}
-		contentHash := orgmcp.ItemContentHash(item)
+		contentHash := orgmcp.EmbeddingItemContentHash(item)
 		if method == embeddings.Depth1Method {
 			contentHash = orgmcp.Depth1ContentHash(item)
 		}

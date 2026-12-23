@@ -134,6 +134,14 @@ func (p *PlainText) ParentUid() Uid {
 	return p.parent.Unwrap().Uid()
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (p *PlainText) ParentRender() Render {
+	if parent, ok := p.parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
 func (p *PlainText) FileType() FileType {
 	if parent, ok := p.parent.Split(); ok {
 		return parent.FileType()

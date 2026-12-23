@@ -11,7 +11,15 @@ func (c *CodeBlock) Uid() Uid {
 	return NewUid(c.parent.Uid().String() + "." + c.name.UnwrapOr(fmt.Sprintf("c%d", c.index)))
 }
 
-func (c *CodeBlock) ParentUid() Uid   { return c.parent.Uid() }
+func (c *CodeBlock) ParentUid() Uid { return c.parent.Uid() }
+
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (c *CodeBlock) ParentRender() Render {
+	if c.parent == nil {
+		return nil
+	}
+	return c.parent
+}
 func (c *CodeBlock) Level() int       { return c.parent.Level() + 1 }
 func (c *CodeBlock) IndentLevel() int { return c.parent.ChildIndentLevel() }
 func (c *CodeBlock) Path() string     { return c.parent.Path() + "/" + c.Uid().String() }
