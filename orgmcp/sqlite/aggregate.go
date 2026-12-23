@@ -6,32 +6,35 @@ import (
 )
 
 // ScoreAggregator ranks scored candidates, optionally boosting
-// headers by their direct children's scores. Mode "" or "none"
-// is the plain per-item ranking (the long-standing behaviour).
-// "max" scores a header by its best direct-child score; "topk"
-// by the mean of its k best direct-child scores (k<=0 means 3) —
-// bounded dilution for long sections, unlike a plain mean. A
-// header's final score is the max of its own embedding score
-// (when it has one) and its aggregated direct-child score;
-// headers without any embedding surface purely through children.
-// Only direct children contribute (using their own embedding
-// scores): scores never bubble through multiple ancestors, so
-// one finding can lift at most its parent header — blind trials
-// showed recursive bubbling filled results with tied ancestors.
-// Ties keep candidate (document) order. All aggregation state
-// lives in the struct; callers only construct it and ask for the
-// ranking.
+// parent items by their direct children's scores. A "parent" is
+// any item with children — headers, but also bullets with
+// sub-bullets — never a fixed type; only direct children
+// contribute, so a finding lifts at most its immediate parent.
+// Mode "" or "none" is the plain per-item ranking (the
+// long-standing behaviour). "max" scores a parent by its best
+// direct-child score; "topk" by the mean of its k best
+// direct-child scores (k<=0 means 3) — bounded dilution for
+// long sections, unlike a plain mean. A parent's final score is
+// the max of its own embedding score (when it has one) and its
+// aggregated direct-child score; parents without any embedding
+// surface purely through children. In aggregation modes only
+// parents are returned: each result slot is a distinct subtree
+// root (located via its best direct children), instead of a
+// leaf item plus its parent competing for slots. Ties keep
+// candidate (document) order. All aggregation state lives in
+// the struct; callers only construct it and ask for the ranking.
 type ScoreAggregator struct {
 	candidates []Hit
 	mode       string
 	k          int
 	byKey      map[string]int
-	descScores map[string][]float64
+	hasChild   map[string]bool
+	childScore map[string][]float64
 }
 
 // NewScoreAggregator builds an aggregator over the candidates
 // (hits with Score/HasScore already populated for embedded items)
-// and precomputes direct-child scores per header.
+// and precomputes direct-child scores per parent item.
 func NewScoreAggregator(candidates []Hit, mode string, k int) *ScoreAggregator {
 	if mode == "topk" && k <= 0 {
 		k = 3
@@ -41,13 +44,22 @@ func NewScoreAggregator(candidates []Hit, mode string, k int) *ScoreAggregator {
 		mode:       mode,
 		k:          k,
 		byKey:      make(map[string]int, len(candidates)),
-		descScores: map[string][]float64{},
+		hasChild:   map[string]bool{},
+		childScore: map[string][]float64{},
 	}
 	for i, c := range candidates {
 		a.byKey[hitKey(c)] = i
 	}
+	for _, c := range candidates {
+		if c.ParentUid == "" || c.ParentUid == "0" {
+			continue
+		}
+		if _, ok := a.byKey[c.File+"\x00"+c.ParentUid]; ok {
+			a.hasChild[c.File+"\x00"+c.ParentUid] = true
+		}
+	}
 	if a.enabled() {
-		a.collectDescendantScores()
+		a.collectDirectChildScores()
 	}
 	return a
 }
@@ -56,22 +68,23 @@ func (a *ScoreAggregator) enabled() bool {
 	return a.mode == "max" || a.mode == "topk"
 }
 
-func (a *ScoreAggregator) collectDescendantScores() {
+// collectDirectChildScores records each scored candidate's own
+// score under its direct parent (any parent item type).
+func (a *ScoreAggregator) collectDirectChildScores() {
 	for _, c := range a.candidates {
 		if !c.HasScore || c.ParentUid == "" || c.ParentUid == "0" {
 			continue
 		}
 		key := c.File + "\x00" + c.ParentUid
-		idx, ok := a.byKey[key]
-		if !ok || a.candidates[idx].Type != "header" {
+		if _, ok := a.byKey[key]; !ok {
 			continue
 		}
-		a.descScores[key] = append(a.descScores[key], c.Score)
+		a.childScore[key] = append(a.childScore[key], c.Score)
 	}
 }
 
-// aggregateValue reduces one header's direct-child scores under the
-// configured mode.
+// aggregateValue reduces one parent's direct-child scores under
+// the configured mode.
 func (a *ScoreAggregator) aggregateValue(scores []float64) float64 {
 	if a.mode == "max" {
 		return slices.Max(scores)
@@ -91,11 +104,11 @@ func (a *ScoreAggregator) aggregateValue(scores []float64) float64 {
 }
 
 // boostedScore returns a candidate's final score: its own
-// embedding score, raised to the aggregated direct-child score for
-// headers when that is higher.
+// embedding score, raised to the aggregated direct-child score
+// for parents when that is higher.
 func (a *ScoreAggregator) boostedScore(c Hit) (float64, bool) {
 	score, has := c.Score, c.HasScore
-	if scores, ok := a.descScores[hitKey(c)]; ok && len(scores) > 0 {
+	if scores, ok := a.childScore[hitKey(c)]; ok && len(scores) > 0 {
 		if agg := a.aggregateValue(scores); !has || agg > score {
 			score, has = agg, true
 		}
@@ -104,10 +117,14 @@ func (a *ScoreAggregator) boostedScore(c Hit) (float64, bool) {
 }
 
 // Rank returns the scored candidates (own or boosted scores) in
-// descending score order, stable for ties.
+// descending score order, stable for ties. In aggregation modes
+// only parent items (items with children) are returned.
 func (a *ScoreAggregator) Rank() []Hit {
 	scored := make([]Hit, 0, len(a.candidates))
 	for _, c := range a.candidates {
+		if a.enabled() && !a.hasChild[hitKey(c)] {
+			continue
+		}
 		score, has := a.boostedScore(c)
 		if !has {
 			continue
