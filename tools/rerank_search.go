@@ -9,7 +9,7 @@ import (
 	"github.com/p3rtang/org-mcp/rerank"
 )
 
-const rerankDocRunes = 1200
+const rerankDocRunes = 800
 
 func rerankDocuments(items []types.Render) []string {
 	docs := make([]string, len(items))

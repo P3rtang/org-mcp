@@ -72,6 +72,7 @@ func TestRerankScore(t *testing.T) {
 			var request struct {
 				Model    string `json:"model"`
 				Stream   bool   `json:"stream"`
+				Options  map[string]any
 				Messages []struct {
 					Role    string `json:"role"`
 					Content string `json:"content"`
@@ -80,7 +81,7 @@ func TestRerankScore(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 				t.Fatal(err)
 			}
-			if request.Model != defaultOllamaModel || request.Stream {
+			if request.Model != defaultOllamaModel || request.Stream || request.Options["num_ctx"] != float64(8192) {
 				t.Errorf("unexpected request: %+v", request)
 			}
 			if len(request.Messages) != 2 || !strings.Contains(request.Messages[1].Content, "[id=1]") {
@@ -109,6 +110,12 @@ func TestRerankScore(t *testing.T) {
 			handler:  ollamaResponse("```json\n{\"scores\":[{\"id\":\"0\",\"score\":10},{\"id\":\"1\",\"score\":100}]}\n```"),
 			docs:     []string{"doc a", "doc b"},
 			want:     []float64{0.1, 1},
+		},
+		{
+			caseName: "ollama nested scores map parse",
+			handler:  ollamaResponse(`{"scores":{"0":20,"1":90}}`),
+			docs:     []string{"doc a", "doc b"},
+			want:     []float64{0.2, 0.9},
 		},
 		{
 			caseName: "ollama missing candidate id errors",
