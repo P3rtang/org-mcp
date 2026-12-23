@@ -177,11 +177,13 @@ func (h HeaderInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 }
 
 type HeaderInputUpdate struct {
-	Method  string   `json:"method" jsonschema:"description=Update an existing header.,enum=update"`
-	Uid     string   `json:"uid" jsonschema:"description=UID of the header to update."`
-	Content string   `json:"content,omitempty" jsonschema:"description=New header content; omit to keep unchanged."`
-	Status  string   `json:"status,omitempty" jsonschema:"description=New status; NONE clears, empty/omit leaves unchanged.,enum=TODO;NEXT;PROG;REVW;DONE;DELG;NONE"`
-	Tags    []string `json:"tags,omitempty" jsonschema:"description=New tags; empty/omit leaves unchanged."`
+	Method string `json:"method" jsonschema:"description=Update an existing header.,enum=update"`
+	Uid    string `json:"uid" jsonschema:"description=UID of the header to update."`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content option.Option[string] `json:"content,omitempty" jsonschema:"description=New header content; omit to keep unchanged; explicit empty string is an error."`
+	Status  string                `json:"status,omitempty" jsonschema:"description=New status; NONE clears, empty/omit leaves unchanged.,enum=TODO;NEXT;PROG;REVW;DONE;DELG;NONE"`
+	Tags    []string              `json:"tags,omitempty" jsonschema:"description=New tags; empty/omit leaves unchanged."`
 }
 
 func (h HeaderInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -193,9 +195,15 @@ func (h HeaderInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 		return
 	}
 
-	if strings.Contains(h.Content, "\n") {
-		res.err = fmt.Errorf(MULTILINE_CONTENT, "Header")
-		return
+	if content, ok := h.Content.Split(); ok {
+		if content == "" {
+			res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "header")
+			return
+		}
+		if strings.Contains(content, "\n") {
+			res.err = fmt.Errorf(MULTILINE_CONTENT, "Header")
+			return
+		}
 	}
 	status, err := normalizeHeaderStatus(h.Status)
 	if err != nil {
@@ -207,9 +215,9 @@ func (h HeaderInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res A
 		return
 	}
 
-	if h.Content != "" {
-		header.SetContent(h.Content)
-	}
+	h.Content.Then(func(content string) {
+		header.SetContent(content)
+	})
 
 	if h.Status != "" {
 		header.SetStatus(orgmcp.HeaderStatus(status))

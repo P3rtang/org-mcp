@@ -13,6 +13,7 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 type BulletInput struct {
@@ -146,11 +147,13 @@ func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res App
 }
 
 type BulletInputUpdate struct {
-	Method   string `json:"method" jsonschema:"description=The action to perform on the bullet point.,enum=update,required=true"`
-	Uid      string `json:"uid" jsonschema:"description=UID of the bullet point to modify.,required=true"`
-	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the bullet."`
-	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
+	Method string `json:"method" jsonschema:"description=The action to perform on the bullet point.,enum=update,required=true"`
+	Uid    string `json:"uid" jsonschema:"description=UID of the bullet point to modify.,required=true"`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content  option.Option[string] `json:"content,omitempty" jsonschema:"description=Text content of the bullet; omit to keep unchanged; explicit empty string is an error."`
+	Checkbox string                `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the bullet.,enum=None;Unchecked;Checked"`
+	Status   string                `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
 }
 
 func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -168,9 +171,15 @@ func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 		return
 	}
 
-	if strings.Contains(b.Content, "\n") {
-		res.err = fmt.Errorf(MULTILINE_CONTENT, "Bullet")
-		return
+	if content, ok := b.Content.Split(); ok {
+		if content == "" {
+			res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "bullet")
+			return
+		}
+		if strings.Contains(content, "\n") {
+			res.err = fmt.Errorf(MULTILINE_CONTENT, "Bullet")
+			return
+		}
 	}
 	// Validate before mutating anything: previously a bad checkbox
 	// value errored after the content had already been changed.
@@ -184,9 +193,9 @@ func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 		}
 	}
 
-	if b.Content != "" {
-		bullet.SetContent(b.Content)
-	}
+	b.Content.Then(func(content string) {
+		bullet.SetContent(content)
+	})
 
 	if checkboxSet {
 		bullet.SetCheckbox(checkboxStatus)
