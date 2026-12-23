@@ -20,12 +20,12 @@ type VectorSearchInput struct {
 	Path            string           `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
 	Paths           []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
 	Columns         []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
-	EmbeddingMethod string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; parents also match via direct-child context) or node (item rows only; exact own-content matches)."`
+	EmbeddingMethod string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; only items with children, max over own + direct-child context rows) or node (all items, item rows only; exact own-content matches)."`
 }
 
 var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 	Name:        "vector_search",
-	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) also matches parents via their depth1 rows (own content plus direct children); embedding_method=node restricts scoring to item rows only. path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without stored embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings are healed in-call before scoring (changed items re-embedded incrementally when stored vectors exist for the current model; ORG_MCP_AUTO_EMBED=off disables healing, then legacy sidecar files warn instead). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
+	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) returns only items with children (headers/bullets that have children), scored by the max of their own row and their depth1 row (own content plus direct children); embedding_method=node scores every item by its own item row only (including leaf items). path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without stored embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings are healed in-call before scoring (changed items re-embedded incrementally when stored vectors exist for the current model; ORG_MCP_AUTO_EMBED=off disables healing, then legacy sidecar files warn instead). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
 	Callback: func(ctx context.Context, input VectorSearchInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching files/embeddings, so a bad call is
 		// diagnosed as bad input rather than masked by e.g. a missing
@@ -99,7 +99,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 
 		var scores []orgmcp.SearchScore
 		for _, sf := range searchable {
-			scores = append(scores, sf.of.ScoreEmbeddings(queryEmbed[0], embeddings.FilterBySearchMethod(sf.embeddings, embeddingMethod))...)
+			scores = append(scores, sf.of.ScoreEmbeddingsForMethod(queryEmbed[0], sf.embeddings, embeddingMethod)...)
 		}
 		orgmcp.SortSearchScores(scores)
 		if input.TopN < len(scores) {

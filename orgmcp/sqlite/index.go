@@ -666,8 +666,10 @@ type Query struct {
 	Aggregate  string
 	AggregateK int
 
-	// EmbeddingMethod selects scoring rows: ""/"depth1" scores
-	// by max(item, depth1); "node" scores item rows only.
+	// EmbeddingMethod selects candidates and scoring rows:
+	// ""/"depth1" returns only items with children, scored by
+	// max(item, depth1); "node" returns all items, scoring item rows
+	// only.
 	EmbeddingMethod string
 }
 
@@ -766,6 +768,20 @@ func (ix *Index) Search(q Query) (Result, error) {
 	for _, c := range candidates {
 		hits = append(hits, Hit{File: c.FilePath, Uid: c.Uid, ParentUid: c.ParentUid, Type: c.Type, Project: c.Project})
 	}
+	aggregationEnabled := q.Aggregate == "max" || q.Aggregate == "topk"
+	if q.Query != "" && q.EmbeddingMethod != embeddings.SearchMethodNode && !aggregationEnabled {
+		parents, err := ix.itemKeysWithChildren(ctx)
+		if err != nil {
+			return result, err
+		}
+		filtered := hits[:0]
+		for _, hit := range hits {
+			if parents[hitKey(hit)] {
+				filtered = append(filtered, hit)
+			}
+		}
+		hits = filtered
+	}
 	result.Candidates = len(hits)
 
 	if q.Query == "" {
@@ -792,7 +808,8 @@ func (ix *Index) Search(q Query) (Result, error) {
 	}
 
 	// Score each candidate by the max over its selected embedding
-	// methods (item only for "node"; item + depth1 otherwise).
+	// methods (item only for "node"; item + depth1 for depth1 mode,
+	// whose candidates were narrowed to items with children above).
 	methods := []string{embeddings.ItemMethod, embeddings.Depth1Method}
 	if q.EmbeddingMethod == embeddings.SearchMethodNode {
 		methods = methods[:1]
@@ -822,6 +839,29 @@ func (ix *Index) Search(q Query) (Result, error) {
 	result.Hits = scored
 
 	return result, nil
+}
+
+// itemKeysWithChildren returns the file/uid keys of items that have at
+// least one child in the indexed item graph. Used by depth1 searches to
+// restrict results to actual parent items.
+func (ix *Index) itemKeysWithChildren(ctx context.Context) (map[string]bool, error) {
+	rows, err := ix.db.QueryContext(ctx, `SELECT DISTINCT file_path, parent_uid FROM items WHERE parent_uid <> '' AND parent_uid <> '0'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	parents := make(map[string]bool)
+	for rows.Next() {
+		var filePath, parentUid string
+		if err := rows.Scan(&filePath, &parentUid); err != nil {
+			return nil, err
+		}
+		parents[filePath+"\x00"+parentUid] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return parents, nil
 }
 
 func hitKey(hit Hit) string {
