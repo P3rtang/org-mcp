@@ -15,6 +15,7 @@ const (
 	INVALID_TAG                = "ERROR | invalid tag `%s`; tags must be non-empty and contain no whitespace, commas or colons"
 	MULTILINE_CONTENT          = "ERROR | %s content must not contain newlines; use manage_text for multi-line body text"
 	EMPTY_CONTENT              = "ERROR | content must not be empty when adding a %s"
+	EMPTY_UPDATE_CONTENT       = "ERROR | content must not be empty when updating a %s; omit the field to keep the current content"
 	INVALID_CHECKBOX           = "ERROR | invalid checkbox value `%s`; expected None, Unchecked or Checked"
 	ITEM_NOT_OF_TYPE           = "ERROR | UID `%s` does not correspond to a %s"
 	INVALID_TABLE_CELL         = "ERROR | table cells must not contain newlines; got cell `%s`"
