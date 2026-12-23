@@ -4,6 +4,7 @@ local config = {
   binary = "org-mcp",
   limit = 10,
   embedding_method = "depth1",
+  rerank = false,
   auto_index = true,
 }
 
@@ -478,19 +479,28 @@ local function resolve_search_options(overrides)
   if method ~= "depth1" and method ~= "node" then
     method = "depth1"
   end
-  return { limit = limit, embedding_method = method }
+  local rerank = overrides.rerank
+  if rerank == nil then
+    rerank = config.rerank
+  end
+  return { limit = limit, embedding_method = method, rerank = rerank == true }
 end
 
 local function search_args(query, format, overrides)
   local options = resolve_search_options(overrides)
-  return {
+  local args = {
     "search",
     "--format", format,
     "--limit", tostring(options.limit),
     "--embedding-method", options.embedding_method,
-    "--paths-from", "-",
-    query,
   }
+  if options.rerank then
+    args[#args + 1] = "--rerank"
+  end
+  args[#args + 1] = "--paths-from"
+  args[#args + 1] = "-"
+  args[#args + 1] = query
+  return args
 end
 
 local function with_nonempty_basket(continue_fn)
@@ -548,11 +558,11 @@ function M.search(query, overrides)
 
     t.pickers.new({}, {
       prompt_title = string.format(
-        "Org MCP: %s [top %d, %s%s] (C-k topK, C-t strategy)",
+        "Org MCP: %s [top %d, %s, rerank %s] (C-k topK, C-t strategy, C-r rerank)",
         query,
         options.limit,
         options.embedding_method,
-        reranked and ", reranked" or ""
+        options.rerank and "on" or "off"
       ),
       finder = t.finders.new_table({
         results = results,
@@ -617,12 +627,17 @@ function M.search(query, overrides)
       end),
     layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
     attach_mappings = function(prompt_bufnr, map)
-      local function rerun_with(new_limit, new_method)
+      local function rerun_with(new_limit, new_method, new_rerank)
         config.limit = new_limit
         config.embedding_method = new_method
+        config.rerank = new_rerank
         t.actions.close(prompt_bufnr)
         vim.defer_fn(function()
-          M.search(query, { limit = new_limit, embedding_method = new_method })
+          M.search(query, {
+            limit = new_limit,
+            embedding_method = new_method,
+            rerank = new_rerank,
+          })
         end, 10)
       end
 
@@ -647,13 +662,17 @@ function M.search(query, overrides)
             notify("top K must be a positive integer", vim.log.levels.WARN)
             return
           end
-          rerun_with(limit, options.embedding_method)
+          rerun_with(limit, options.embedding_method, options.rerank)
         end)
       end
 
       local function toggle_strategy()
         local method = options.embedding_method == "node" and "depth1" or "node"
-        rerun_with(options.limit, method)
+        rerun_with(options.limit, method, options.rerank)
+      end
+
+      local function toggle_rerank()
+        rerun_with(options.limit, options.embedding_method, not options.rerank)
       end
 
       map("i", "<CR>", open_result)
@@ -662,6 +681,8 @@ function M.search(query, overrides)
       map("n", "<C-k>", change_top_k)
       map("i", "<C-t>", toggle_strategy)
       map("n", "<C-t>", toggle_strategy)
+      map("i", "<C-r>", toggle_rerank)
+      map("n", "<C-r>", toggle_rerank)
       return true
     end,
   }):find()
@@ -788,6 +809,36 @@ function M.setup(opts)
       end)
     end
   end, "Set embedding strategy (depth1 or node) for the Org MCP basket search", "?")
+  command("OrgMcpRerank", function(args)
+    local function apply(value)
+      value = vim.trim(value or ""):lower()
+      local enabled
+      if value == "on" or value == "true" or value == "enable" then
+        enabled = true
+      elseif value == "off" or value == "false" or value == "disable" then
+        enabled = false
+      else
+        notify("rerank must be on or off", vim.log.levels.WARN)
+        return
+      end
+      config.rerank = enabled
+      notify("rerank " .. (enabled and "enabled" or "disabled"))
+    end
+    if args.args and vim.trim(args.args) ~= "" then
+      apply(args.args)
+    else
+      vim.ui.select({ "on", "off" }, {
+        prompt = "Rerank search results: ",
+        format_item = function(item)
+          return item == "on" and "on (reorder a wider shortlist)" or "off (embedding order)"
+        end,
+      }, function(choice)
+        if choice then
+          apply(choice)
+        end
+      end)
+    end
+  end, "Enable/disable semantic reranking for Org MCP basket searches", "?")
   command("OrgMcpSearch", function(args)
     M.search(args.args)
   end, "Search the Org MCP basket with Telescope", "*")
