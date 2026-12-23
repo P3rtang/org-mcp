@@ -89,7 +89,9 @@ Both plugins keep the selected file basket in memory and call the stateless `org
   - `:OrgMcpBasket` — two-pane-style Telescope picker (file list on the left, selected basket preview on the right; `<Tab>` toggles, `<Enter>` confirms)
   - `:OrgMcpBasketAdd` / `:OrgMcpBasketList` / `:OrgMcpBasketClear`
   - `:OrgMcpIndex` — generate/update embeddings for the basket (also runs automatically when files are added via the picker or `:OrgMcpBasketAdd`; disable with `setup({ auto_index = false })`)
-  - `:OrgMcpSearch [query]` — Telescope results picker; `<Enter>` opens the file at the matching line
+  - `:OrgMcpTopK [n]` — set/query the default Top K results (session default from `setup({ limit = 10 })`)
+  - `:OrgMcpStrategy [depth1|node]` — set/query the embedding strategy (session default from `setup({ embedding_method = "depth1" })`)
+  - `:OrgMcpSearch [query]` — Telescope results picker; prompt title shows current Top K/strategy; `<Enter>` opens the file at the matching line, `<C-k>` prompts for Top K and reruns, `<C-t>` toggles depth1/node and reruns
   - `:OrgMcpQuickfix [query]` — populate the quickfix list using `--format quickfix`
 
 ### Other CLI commands

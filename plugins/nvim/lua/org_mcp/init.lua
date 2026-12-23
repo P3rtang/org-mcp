@@ -347,21 +347,35 @@ function M.index_basket()
   end
 end
 
-local function search_args(query, format)
+local function resolve_search_options(overrides)
+  overrides = overrides or {}
+  local limit = tonumber(overrides.limit) or tonumber(config.limit) or 10
+  if limit < 1 or math.floor(limit) ~= limit then
+    limit = 10
+  end
+  local method = overrides.embedding_method or config.embedding_method
+  if method ~= "depth1" and method ~= "node" then
+    method = "depth1"
+  end
+  return { limit = limit, embedding_method = method }
+end
+
+local function search_args(query, format, overrides)
+  local options = resolve_search_options(overrides)
   return {
     "search",
     "--format", format,
-    "--limit", tostring(config.limit),
-    "--embedding-method", config.embedding_method,
+    "--limit", tostring(options.limit),
+    "--embedding-method", options.embedding_method,
     "--paths-from", "-",
     query,
   }
 end
 
-function M.search(query)
+function M.search(query, overrides)
   if not query or vim.trim(query) == "" then
     input_query("Org MCP semantic search: ", function(input)
-      M.search(input)
+      M.search(input, overrides)
     end)
     return
   end
@@ -374,7 +388,8 @@ function M.search(query)
   if not t then
     return
   end
-  local ok, output = pcall(run_cli, search_args(query, "json"), table.concat(basket, "\n") .. "\n")
+  local options = resolve_search_options(overrides)
+  local ok, output = pcall(run_cli, search_args(query, "json", options), table.concat(basket, "\n") .. "\n")
   if not ok then
     notify(tostring(output), vim.log.levels.ERROR)
     return
@@ -389,12 +404,17 @@ function M.search(query)
   end
   local results = decoded.results or {}
   if #results == 0 then
-    notify("no results")
+    notify("no matching items")
     return
   end
 
   t.pickers.new({}, {
-    prompt_title = "Org MCP: " .. query,
+    prompt_title = string.format(
+      "Org MCP: %s [top %d, %s] (C-k topK, C-t strategy)",
+      query,
+      options.limit,
+      options.embedding_method
+    ),
     finder = t.finders.new_table({
       results = results,
       entry_maker = function(result)
@@ -440,6 +460,15 @@ function M.search(query)
     end),
     layout_config = { width = 0.9, height = 0.8, preview_width = 0.4 },
     attach_mappings = function(prompt_bufnr, map)
+      local function rerun_with(new_limit, new_method)
+        config.limit = new_limit
+        config.embedding_method = new_method
+        t.actions.close(prompt_bufnr)
+        vim.defer_fn(function()
+          M.search(query, { limit = new_limit, embedding_method = new_method })
+        end, 10)
+      end
+
       local function open_result()
         local entry = t.action_state.get_selected_entry()
         local path = entry and (entry.filename or (entry.value and entry.value.file))
@@ -450,8 +479,32 @@ function M.search(query)
           pcall(vim.api.nvim_win_set_cursor, 0, { math.max(1, tonumber(line) or 1), 0 })
         end
       end
+
+      local function change_top_k()
+        vim.ui.input({ prompt = "Top K results: ", default = tostring(options.limit) }, function(input)
+          if not input or vim.trim(input) == "" then
+            return
+          end
+          local limit = tonumber(vim.trim(input))
+          if not limit or limit < 1 or math.floor(limit) ~= limit then
+            notify("top K must be a positive integer", vim.log.levels.WARN)
+            return
+          end
+          rerun_with(limit, options.embedding_method)
+        end)
+      end
+
+      local function toggle_strategy()
+        local method = options.embedding_method == "node" and "depth1" or "node"
+        rerun_with(options.limit, method)
+      end
+
       map("i", "<CR>", open_result)
       map("n", "<CR>", open_result)
+      map("i", "<C-k>", change_top_k)
+      map("n", "<C-k>", change_top_k)
+      map("i", "<C-t>", toggle_strategy)
+      map("n", "<C-t>", toggle_strategy)
       return true
     end,
   }):find()
@@ -525,6 +578,54 @@ function M.setup(opts)
   command("OrgMcpIndex", function()
     M.index_basket()
   end, "Generate/update embeddings for the Org MCP basket")
+  command("OrgMcpTopK", function(args)
+    local function apply(value)
+      local limit = tonumber(vim.trim(value or ""))
+      if not limit or limit < 1 or math.floor(limit) ~= limit then
+        notify("top K must be a positive integer", vim.log.levels.WARN)
+        return
+      end
+      config.limit = limit
+      notify("top K set to " .. tostring(limit))
+    end
+    if args.args and vim.trim(args.args) ~= "" then
+      apply(args.args)
+    else
+      vim.ui.input({ prompt = "Top K results: ", default = tostring(config.limit) }, function(input)
+        if input and vim.trim(input) ~= "" then
+          apply(input)
+        end
+      end)
+    end
+  end, "Set default Top K results for the Org MCP basket search", "?")
+  command("OrgMcpStrategy", function(args)
+    local function apply(value)
+      value = vim.trim(value or ""):lower()
+      if value ~= "depth1" and value ~= "node" then
+        notify("strategy must be depth1 or node", vim.log.levels.WARN)
+        return
+      end
+      config.embedding_method = value
+      notify("embedding strategy set to " .. value)
+    end
+    if args.args and vim.trim(args.args) ~= "" then
+      apply(args.args)
+    else
+      vim.ui.select({ "depth1", "node" }, {
+        prompt = "Embedding strategy: ",
+        format_item = function(item)
+          if item == "depth1" then
+            return "depth1 (context: item + direct children)"
+          end
+          return "node (own content only)"
+        end,
+      }, function(choice)
+        if choice then
+          apply(choice)
+        end
+      end)
+    end
+  end, "Set embedding strategy (depth1 or node) for the Org MCP basket search", "?")
   command("OrgMcpSearch", function(args)
     M.search(args.args)
   end, "Search the Org MCP basket with Telescope", "*")
