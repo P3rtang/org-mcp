@@ -14,6 +14,9 @@ class BasketSearchProvider {
   constructor() {
     this.view = null;
     this.basket = []; // absolute paths, in-memory only for this extension session
+    const config = vscode.workspace.getConfiguration('orgMcpSearch');
+    const defaultLimit = Math.max(1, Number(config.get('limit', 10)) || 10);
+    const defaultMethod = config.get('embeddingMethod', 'depth1') === 'node' ? 'node' : 'depth1';
     this.state = {
       query: '',
       results: [],
@@ -22,6 +25,8 @@ class BasketSearchProvider {
       error: '',
       busy: false,
       indexing: false,
+      limit: defaultLimit,
+      embeddingMethod: defaultMethod,
     };
   }
 
@@ -168,7 +173,7 @@ class BasketSearchProvider {
     });
   }
 
-  async search(query) {
+  async search(query, limitValue, embeddingMethodValue) {
     const trimmed = (query || '').trim();
     if (!trimmed) {
       this.state.error = 'Enter a search query.';
@@ -181,11 +186,16 @@ class BasketSearchProvider {
       return;
     }
     const config = vscode.workspace.getConfiguration('orgMcpSearch');
-    const limit = Math.max(1, Number(config.get('limit', 10)) || 10);
-    const embeddingMethod = config.get('embeddingMethod', 'depth1');
+    const fallbackLimit = Math.max(1, Number(config.get('limit', 10)) || 10);
+    const parsedLimit = Number.parseInt(limitValue, 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : fallbackLimit;
+    const methodValue = embeddingMethodValue || config.get('embeddingMethod', 'depth1');
+    const embeddingMethod = methodValue === 'node' ? 'node' : 'depth1';
     this.state = {
       ...this.state,
       query: trimmed,
+      limit,
+      embeddingMethod,
       results: [],
       warnings: [],
       status: 'Searching basket...',
@@ -200,18 +210,22 @@ class BasketSearchProvider {
           'search',
           '--format', 'json',
           '--limit', String(limit),
-          '--embedding-method', String(embeddingMethod),
+          '--embedding-method', embeddingMethod,
           '--paths-from', '-',
           trimmed,
         ],
         this.basket.join('\n') + '\n'
       );
       const parsed = JSON.parse(stdout);
+      const results = Array.isArray(parsed.results) ? parsed.results : [];
+      const suffix = results.length === 1 ? '' : 'es';
       this.state = {
         ...this.state,
-        results: Array.isArray(parsed.results) ? parsed.results : [],
+        results,
         warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
-        status: `Found ${Array.isArray(parsed.results) ? parsed.results.length : 0} result(s).`,
+        status: results.length === 0
+          ? 'No matching items.'
+          : `Showing top ${results.length} match${suffix} (${embeddingMethod}).`,
         error: '',
         busy: false,
       };
@@ -301,7 +315,7 @@ class BasketSearchProvider {
         this.indexBasket();
         break;
       case 'search':
-        this.search(message.query);
+        this.search(message.query, message.limit, message.embeddingMethod);
         break;
       case 'open':
         this.openResult(message.result);
@@ -333,7 +347,12 @@ class BasketSearchProvider {
   .path { overflow-wrap: anywhere; }
   .remove { padding: 1px 6px; }
   .search-row { display: flex; gap: 6px; }
+  .search-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; font-size: 0.95em; }
+  .search-options label { display: flex; gap: 4px; align-items: center; }
   input[type="text"] { flex: 1; min-width: 0; background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 4px 6px; }
+  input[type="number"], select { background: var(--vscode-input-background); color: var(--vscode-input-foreground); border: 1px solid var(--vscode-input-border); padding: 3px 4px; }
+  input[type="number"] { width: 4.5em; }
+  select { min-width: 10em; }
   .status { color: var(--vscode-descriptionForeground); margin: 6px 0; }
   .error { color: var(--vscode-errorForeground); white-space: pre-wrap; margin: 6px 0; }
   .warnings { color: var(--vscode-editorWarningForeground); white-space: pre-wrap; margin: 6px 0; font-size: 0.95em; }
@@ -365,6 +384,15 @@ class BasketSearchProvider {
       <input id="query" type="text" placeholder="Ask your Org/Markdown docs..." />
       <button id="search">Search</button>
     </div>
+    <div class="search-options">
+      <label>Top K <input id="topK" type="number" min="1" step="1" value="10" /></label>
+      <label>Strategy
+        <select id="embeddingMethod">
+          <option value="depth1">depth1 (context)</option>
+          <option value="node">node (own content)</option>
+        </select>
+      </label>
+    </div>
     <div id="status" class="status"></div>
     <div id="error" class="error"></div>
     <div id="warnings" class="warnings"></div>
@@ -381,7 +409,10 @@ class BasketSearchProvider {
     const warningsEl = document.getElementById('warnings');
     const resultsEl = document.getElementById('results');
     const queryEl = document.getElementById('query');
-    let currentState = { basket: [], results: [], warnings: [], status: '', error: '', busy: false, indexing: false };
+    const topKEl = document.getElementById('topK');
+    const embeddingMethodEl = document.getElementById('embeddingMethod');
+    let inputsInitialized = false;
+    let currentState = { basket: [], results: [], warnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1' };
 
     function button(label, className, onClick) {
       const el = document.createElement('button');
@@ -467,16 +498,27 @@ class BasketSearchProvider {
       document.getElementById('addFiles').disabled = currentState.busy || currentState.indexing;
       document.getElementById('addCurrent').disabled = currentState.busy || currentState.indexing;
       queryEl.disabled = currentState.busy || currentState.indexing;
+      topKEl.disabled = currentState.busy || currentState.indexing;
+      embeddingMethodEl.disabled = currentState.busy || currentState.indexing;
+    }
+
+    function submitSearch() {
+      vscode.postMessage({
+        type: 'search',
+        query: queryEl.value,
+        limit: topKEl.value,
+        embeddingMethod: embeddingMethodEl.value,
+      });
     }
 
     document.getElementById('addFiles').addEventListener('click', () => vscode.postMessage({ type: 'addFiles' }));
     document.getElementById('addCurrent').addEventListener('click', () => vscode.postMessage({ type: 'addCurrent' }));
     document.getElementById('indexBasket').addEventListener('click', () => vscode.postMessage({ type: 'index' }));
     document.getElementById('clearBasket').addEventListener('click', () => vscode.postMessage({ type: 'clear' }));
-    document.getElementById('search').addEventListener('click', () => vscode.postMessage({ type: 'search', query: queryEl.value }));
+    document.getElementById('search').addEventListener('click', submitSearch);
     queryEl.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
-        vscode.postMessage({ type: 'search', query: queryEl.value });
+        submitSearch();
       }
     });
 
@@ -484,6 +526,15 @@ class BasketSearchProvider {
       const message = event.data;
       if (message && message.type === 'state') {
         currentState = message.state;
+        if (!inputsInitialized) {
+          if (Number.isFinite(Number(currentState.limit)) && Number(currentState.limit) > 0) {
+            topKEl.value = String(currentState.limit);
+          }
+          if (currentState.embeddingMethod === 'node' || currentState.embeddingMethod === 'depth1') {
+            embeddingMethodEl.value = currentState.embeddingMethod;
+          }
+          inputsInitialized = true;
+        }
         if (currentState.query && !queryEl.value) {
           queryEl.value = currentState.query;
         }
