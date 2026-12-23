@@ -34,5 +34,6 @@ const (
 	SQL_TABLE_DROPPED          = "ERROR | SQL statement dropped table `%s`; refusing to read back a dropped table - use DELETE to remove rows instead"
 	SQL_AMBIGUOUS_ALIAS        = "ERROR | SQL statement modified multiple table aliases (%s) differently; refusing ambiguous read-back - target one table name per statement"
 	INVALID_HEADER_AGGREGATION = "ERROR | invalid header_aggregation `%s`; expected none, max or topk"
+	INVALID_EMBEDDING_METHOD   = "ERROR | invalid embedding_method `%s`; expected depth1 or node"
 	HEADER_TOPK_NEGATIVE       = "ERROR | header_topk must not be negative (got %d); omit it for the default of 3"
 )

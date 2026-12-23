@@ -39,6 +39,44 @@ func SplitMethodKey(key string) (string, string) {
 	return key, ItemMethod
 }
 
+// SearchMethodDepth1 scores items by the max over their item and
+// depth1 rows; SearchMethodNode scores only the item rows (the
+// item's own content). Callers choose per search; depth1 is the
+// default.
+const (
+	SearchMethodDepth1 = "depth1"
+	SearchMethodNode   = "node"
+)
+
+// ParseSearchMethod normalizes a caller-supplied embedding
+// method choice; "" means the depth1 default.
+func ParseSearchMethod(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", SearchMethodDepth1:
+		return SearchMethodDepth1, true
+	case SearchMethodNode:
+		return SearchMethodNode, true
+	default:
+		return "", false
+	}
+}
+
+// FilterBySearchMethod restricts a loaded embeddings map to the
+// rows a search method scores with: node keeps item rows only,
+// depth1 keeps everything (scoring max-combines per item).
+func FilterBySearchMethod(loaded map[string]Embedding, method string) map[string]Embedding {
+	if method != SearchMethodNode {
+		return loaded
+	}
+	filtered := make(map[string]Embedding, len(loaded))
+	for key, vec := range loaded {
+		if _, m := SplitMethodKey(key); m == ItemMethod {
+			filtered[key] = vec
+		}
+	}
+	return filtered
+}
+
 // Embedding is one embedded text. It is a slice, not a fixed-size array, so
 // any embedding model's dimension works (embeddinggemma is 768, bge-m3 and
 // qwen3-embedding:0.6b are 1024, qwen3-embedding:4b is 2560). Vectors from

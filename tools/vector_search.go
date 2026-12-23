@@ -14,16 +14,17 @@ import (
 )
 
 type VectorSearchInput struct {
-	Query   string           `json:"query" jsonschema:"description=Search query.,required=true"`
-	TopN    int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 3; negative is an error)."`
-	Path    string           `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
-	Paths   []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
-	Columns []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
+	Query           string           `json:"query" jsonschema:"description=Search query.,required=true"`
+	TopN            int              `json:"top_n,omitempty" jsonschema:"description=Max results (default 3; negative is an error)."`
+	Path            string           `json:"path,omitempty" jsonschema:"description=Org/Markdown file, or directory (recursive *.org, *.md, *.markdown); default ./.tasks.org."`
+	Paths           []string         `json:"paths,omitempty" jsonschema:"description=Files/directories to search across (wins over path); results merged; top_n global."`
+	Columns         []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]. SCORE is always appended."`
+	EmbeddingMethod string           `json:"embedding_method,omitempty" jsonschema:"description=depth1 (default; parents also match via direct-child context) or node (item rows only; exact own-content matches)."`
 }
 
 var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 	Name:        "vector_search",
-	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings warn too (refresh via regenerate_embeddings). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
+	Description: "Semantic search over org items (headers, bullets, text, …) by embedding similarity; returns top_n merged across files, best SCORE first (SCORE always appended). embedding_method=depth1 (default) also matches parents via their depth1 rows (own content plus direct children); embedding_method=node restricts scoring to item rows only. path may be a file or directory; paths spans several files/dirs (wins over path) and adds a leading FILE column — pass it as path to manage_* tools. With multiple files, files without embeddings are skipped with a warning (a single explicitly named file without embeddings is a hard error instead); stale embeddings warn too (refresh via regenerate_embeddings). SCORE is cosine similarity (-1..1; strong default-model matches typically >~0.5) and low scores still return rows, so treat them as 'no match'. Include context (people, places, timeframes) in the query.",
 	Callback: func(ctx context.Context, input VectorSearchInput, options mcp.FuncOptions) (resp []any, err error) {
 		// Validate before touching files/embeddings, so a bad call is
 		// diagnosed as bad input rather than masked by e.g. a missing
@@ -33,6 +34,10 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 		}
 		if input.TopN < 0 {
 			return nil, fmt.Errorf(TOP_N_NEGATIVE, input.TopN, 3)
+		}
+		embeddingMethod, ok := embeddings.ParseSearchMethod(input.EmbeddingMethod)
+		if !ok {
+			return nil, fmt.Errorf(INVALID_EMBEDDING_METHOD, input.EmbeddingMethod)
 		}
 		if input.TopN == 0 {
 			input.TopN = 3
@@ -66,7 +71,7 @@ var VectorSearch = mcp.GenericTool[VectorSearchInput]{
 
 		var scores []orgmcp.SearchScore
 		for _, sf := range searchable {
-			scores = append(scores, sf.of.ScoreEmbeddings(queryEmbed[0], sf.embeddings)...)
+			scores = append(scores, sf.of.ScoreEmbeddings(queryEmbed[0], embeddings.FilterBySearchMethod(sf.embeddings, embeddingMethod))...)
 		}
 		orgmcp.SortSearchScores(scores)
 		if input.TopN < len(scores) {
