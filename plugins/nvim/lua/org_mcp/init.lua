@@ -119,11 +119,19 @@ local function toggle_in_basket(path)
   return add_to_basket(abs)
 end
 
--- list_directory returns browser entries for dir: a selectable current-dir
--- entry ('.'), then directories (skipping hidden/node_modules) and supported
--- files, with the optional parent entry ('..') last.
+-- list_directory returns browser entries for dir: an optional parent entry
+-- ('..') first, a selectable current-dir entry ('.'), then directories
+-- (skipping hidden/node_modules) and supported files.
 local function list_directory(dir)
   local entries = {}
+  local parent = vim.fn.fnamemodify(dir, ":h")
+  if parent ~= "" and parent ~= dir then
+    entries[#entries + 1] = {
+      kind = "parent",
+      name = "..",
+      path = parent,
+    }
+  end
   local current = normalize(dir)
   if current then
     entries[#entries + 1] = {
@@ -155,14 +163,6 @@ local function list_directory(dir)
   end
   for _, entry in ipairs(files) do
     entries[#entries + 1] = entry
-  end
-  local parent = vim.fn.fnamemodify(dir, ":h")
-  if parent ~= "" and parent ~= dir then
-    entries[#entries + 1] = {
-      kind = "parent",
-      name = "..",
-      path = parent,
-    }
   end
   return entries
 end
