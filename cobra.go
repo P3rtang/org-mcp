@@ -38,7 +38,9 @@ func init() {
 	searchCmd.Flags().String("paths-from", "", "Read newline-separated paths from a file, or '-' for stdin")
 	searchCmd.Flags().Int("limit", 10, "Maximum number of results")
 	searchCmd.Flags().String("format", "table", "Output format: table, json, or quickfix")
-	searchCmd.Flags().String("embedding-method", "depth1", "Embedding scoring method: depth1 (item + direct-child context) or node (item content only)")
+	searchCmd.Flags().String("embedding-method", "depth1", "Embedding scoring method: depth1 (items with children) or node (all items, own content)")
+	searchCmd.Flags().Bool("rerank", false, "Rerank a wider candidate shortlist with the configured reranker (also ORG_MCP_RERANK=on)")
+	searchCmd.Flags().Int("rerank-candidates", 0, "Candidate shortlist size for reranking (default max(20, 3*limit), capped at 50)")
 	searchCmd.Flags().Bool("json", false, "Emit machine-readable JSON (alias for --format json)")
 	rootCmd.AddCommand(&searchCmd)
 

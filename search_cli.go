@@ -35,6 +35,12 @@ scored: depth1 (default; only actual items with children, scored by the
 max over their own row and direct-child context row) or node (all items,
 including leaves, scored by their own item row only). Both row types are
 generated together by embed/regenerate_embeddings.
+
+--rerank (or ORG_MCP_RERANK=on) retrieves a wider embedding shortlist and
+asks an opt-in reranker to reorder it. Configure the backend with
+ORG_MCP_RERANK_URL (HTTP rerank endpoint) or ORG_MCP_RERANK_MODEL (Ollama
+chat model, default gemma3:4b); ORG_MCP_RERANK_CANDIDATES or
+--rerank-candidates controls the shortlist size.
 `,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -44,6 +50,8 @@ generated together by embed/regenerate_embeddings.
 		jsonFlag, _ := cmd.Flags().GetBool("json")
 		format, _ := cmd.Flags().GetString("format")
 		embeddingMethod, _ := cmd.Flags().GetString("embedding-method")
+		rerankFlag, _ := cmd.Flags().GetBool("rerank")
+		rerankCandidates, _ := cmd.Flags().GetInt("rerank-candidates")
 		if jsonFlag {
 			if cmd.Flags().Changed("format") && format != searchFormatJSON {
 				return fmt.Errorf("--json conflicts with --format %q", format)
@@ -51,7 +59,7 @@ generated together by embed/regenerate_embeddings.
 			format = searchFormatJSON
 		}
 		workspace, _ := cmd.Root().PersistentFlags().GetString("workspace")
-		return runSearchCLI(cmd.Context(), strings.Join(args, " "), paths, pathsFrom, limit, workspace, format, embeddingMethod, cmd.InOrStdin(), os.Stdout, os.Stderr)
+		return runSearchCLIWithOptions(cmd.Context(), strings.Join(args, " "), paths, pathsFrom, limit, workspace, format, embeddingMethod, tools.SearchOptions{Rerank: rerankFlag, RerankCandidates: rerankCandidates}, cmd.InOrStdin(), os.Stdout, os.Stderr)
 	},
 }
 
@@ -126,6 +134,10 @@ func setWorkspaceIndexScope(workspace string) {
 }
 
 func runSearchCLI(ctx context.Context, query string, paths []string, pathsFrom string, limit int, workspace string, format string, embeddingMethod string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return runSearchCLIWithOptions(ctx, query, paths, pathsFrom, limit, workspace, format, embeddingMethod, tools.SearchOptions{}, stdin, stdout, stderr)
+}
+
+func runSearchCLIWithOptions(ctx context.Context, query string, paths []string, pathsFrom string, limit int, workspace string, format string, embeddingMethod string, options tools.SearchOptions, stdin io.Reader, stdout, stderr io.Writer) error {
 	setWorkspaceIndexScope(workspace)
 	switch format {
 	case "":
@@ -141,7 +153,7 @@ func runSearchCLI(ctx context.Context, query string, paths []string, pathsFrom s
 	if len(entries) == 0 {
 		return fmt.Errorf("at least one --paths or --paths-from entry is required")
 	}
-	response, err := tools.SearchPaths(ctx, query, entries, limit, workspace, embeddingMethod)
+	response, err := tools.SearchPathsWithOptions(ctx, query, entries, limit, workspace, embeddingMethod, options)
 	if err != nil {
 		return err
 	}
