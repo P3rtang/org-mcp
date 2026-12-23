@@ -57,14 +57,59 @@ func TestLoadDotEnvFile(t *testing.T) {
 	}
 
 	t.Run("existing environment wins", func(t *testing.T) {
-		t.Setenv("ORG_MCP_DOTENV_TEST_KEY", "real-env")
+		t.Setenv("ORG_MCP_DOTENV_REAL_KEY", "real-env")
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("ORG_MCP_DOTENV_TEST_KEY=from-file\n"), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("ORG_MCP_DOTENV_REAL_KEY=from-file\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		LoadDotEnvFile(dir)
-		if got := os.Getenv("ORG_MCP_DOTENV_TEST_KEY"); got != "real-env" {
+		if got := os.Getenv("ORG_MCP_DOTENV_REAL_KEY"); got != "real-env" {
 			t.Errorf("existing env overridden: got %q, want real-env", got)
 		}
 	})
+}
+
+// Precedence, lowest to highest: global config .env, then a more
+// local .env (cwd/workspace), then the real environment. Each
+// case uses a fresh key so file-loaded state cannot leak between
+// scenarios.
+type dotEnvPrecedenceCase struct {
+	caseName string
+	global   string
+	local    string
+	realEnv  string // "" = unset
+	want     string
+}
+
+func (c dotEnvPrecedenceCase) name() string { return c.caseName }
+
+func TestLoadDotEnvPrecedence(t *testing.T) {
+	cases := []dotEnvPrecedenceCase{
+		{"global only", "global", "", "", "global"},
+		{"local overrides global", "global", "local", "", "local"},
+		{"real env wins over both files", "global", "local", "real", "real"},
+		{"local only", "", "local", "", "local"},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name(), func(t *testing.T) {
+			key := "ORG_MCP_DOTENV_PREC_" + string(rune('A'+i))
+			_ = os.Unsetenv(key)
+			if tc.realEnv != "" {
+				t.Setenv(key, tc.realEnv)
+			}
+			for _, value := range []string{tc.global, tc.local} {
+				if value == "" {
+					continue
+				}
+				dir := t.TempDir()
+				if err := os.WriteFile(filepath.Join(dir, ".env"), []byte(key+"="+value+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				LoadDotEnvFile(dir)
+			}
+			if got := os.Getenv(key); got != tc.want {
+				t.Errorf("precedence: got %q, want %q", got, tc.want)
+			}
+		})
+	}
 }

@@ -11,9 +11,11 @@ import (
 )
 
 func main() {
-	// Optional .env in the working directory (real environment
-	// variables win); the server additionally loads the client's
-	// workspace .env at initialize time.
+	// Optional .env layering (real environment variables win):
+	// global per-user config first, then the working directory;
+	// the server additionally loads the client's workspace .env
+	// at initialize time.
+	mcp.LoadDotEnvFile(mcp.GlobalConfigDir())
 	if cwd, err := os.Getwd(); err == nil {
 		mcp.LoadDotEnvFile(cwd)
 	}
