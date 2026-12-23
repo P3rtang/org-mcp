@@ -36,6 +36,7 @@ class BasketSearchProvider {
       limit: defaultLimit,
       embeddingMethod: defaultMethod,
       rerank: defaultRerank,
+      reranked: false,
     };
   }
 
@@ -273,6 +274,7 @@ class BasketSearchProvider {
       limit,
       embeddingMethod,
       rerank,
+      reranked: false,
       results: [],
       warnings: [],
       status: 'Searching basket...',
@@ -301,15 +303,17 @@ class BasketSearchProvider {
       const rawWarnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];
       const skippedWarnings = rawWarnings.filter(isLoadWarning);
       const searchWarnings = rawWarnings.filter((warning) => !isLoadWarning(warning));
+      const reranked = parsed.reranked === true;
       const suffix = results.length === 1 ? '' : 'es';
       this.state = {
         ...this.state,
         results,
         warnings: searchWarnings,
         loadWarnings: skippedWarnings.length > 0 ? skippedWarnings : this.state.loadWarnings,
+        reranked,
         status: results.length === 0
           ? 'No matching items.'
-          : `Showing top ${results.length} match${suffix} (${embeddingMethod}${rerank ? ', reranked' : ''}).`,
+          : `Showing top ${results.length} match${suffix} (${embeddingMethod}${reranked ? ', reranked' : ''}).`,
         error: '',
         busy: false,
       };
@@ -528,7 +532,7 @@ class BasketSearchProvider {
     const rerankEl = document.getElementById('rerank');
     let inputsInitialized = false;
     let warningsOpen = false;
-    let currentState = { basket: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1', rerank: false };
+    let currentState = { basket: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1', rerank: false, reranked: false };
 
     function button(label, className, onClick) {
       const el = document.createElement('button');
@@ -570,13 +574,15 @@ class BasketSearchProvider {
         card.addEventListener('click', () => vscode.postMessage({ type: 'open', result }));
         const head = document.createElement('div');
         head.className = 'result-head';
-        const score = document.createElement('span');
-        score.className = 'score';
-        score.textContent = Number(result.score || 0).toFixed(4);
+        if (!currentState.reranked) {
+          const score = document.createElement('span');
+          score.className = 'score';
+          score.textContent = Number(result.score || 0).toFixed(4);
+          head.appendChild(score);
+        }
         const kind = document.createElement('span');
         kind.className = 'kind';
         kind.textContent = '[' + (result.kind || '') + ']';
-        head.appendChild(score);
         head.appendChild(kind);
         const loc = document.createElement('div');
         loc.className = 'result-location';

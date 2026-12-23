@@ -521,12 +521,12 @@ func TestSearchCLIEmbeddingMethods(t *testing.T) {
 }
 
 type searchCLIRerankCase struct {
-	caseName        string
-	handler         func(http.ResponseWriter, *http.Request)
-	wantFirstUID    string
-	wantSecondUID   string
-	wantWarning     string
-	wantVectorScore bool
+	caseName      string
+	handler       func(http.ResponseWriter, *http.Request)
+	wantFirstUID  string
+	wantSecondUID string
+	wantWarning   string
+	wantReranked  bool
 }
 
 func (c searchCLIRerankCase) name() string { return c.caseName }
@@ -560,9 +560,11 @@ func (c searchCLIRerankCase) run(t *testing.T) {
 	} else if len(response.Warnings) != 0 {
 		t.Errorf("unexpected warnings: %v", response.Warnings)
 	}
-	hasVectorScore := response.Results[0].VectorScore != 0
-	if hasVectorScore != c.wantVectorScore {
-		t.Errorf("vector_score present = %v (%v), want %v", hasVectorScore, response.Results[0].VectorScore, c.wantVectorScore)
+	if response.Reranked != c.wantReranked {
+		t.Errorf("reranked = %v, want %v", response.Reranked, c.wantReranked)
+	}
+	if c.wantReranked && (response.Results[0].Score == 0.9 || response.Results[1].Score == 0.1) {
+		t.Errorf("rerank scores leaked into displayed vector scores: %v, %v", response.Results[0].Score, response.Results[1].Score)
 	}
 }
 
@@ -615,9 +617,9 @@ func TestSearchCLIRerank(t *testing.T) {
 					},
 				})
 			},
-			wantFirstUID:    "p2",
-			wantSecondUID:   "p1",
-			wantVectorScore: true,
+			wantFirstUID:  "p2",
+			wantSecondUID: "p1",
+			wantReranked:  true,
 		},
 		{
 			caseName: "reranker failure warns and falls back to embedding order",
