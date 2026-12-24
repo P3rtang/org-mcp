@@ -228,25 +228,25 @@ func parseLLMScores(content string, count int) ([]float64, error) {
 		Scores []scoreEntry `json:"scores"`
 	}
 	if err := json.Unmarshal([]byte(content), &payload); err == nil && len(payload.Scores) > 0 {
+		// Local LLMs routinely omit candidates they judge
+		// irrelevant (and occasionally duplicate or invent
+		// ids): omitted ids keep score 0, out-of-range ids
+		// are skipped, duplicates keep the last value.
+		// Failing the whole rerank over one omitted id made
+		// the Ollama backend unusable in practice.
 		scores := make([]float64, count)
-		seen := make([]bool, count)
+		anyInRange := false
 		for _, entry := range payload.Scores {
 			id, err := parseScoreID(entry.ID)
-			if err != nil {
-				return nil, err
-			}
-			if id < 0 || id >= count {
-				return nil, fmt.Errorf("reranker score id %d out of range", id)
+			if err != nil || id < 0 || id >= count {
+				continue
 			}
 			scores[id] = entry.Score
-			seen[id] = true
+			anyInRange = true
 		}
-		for id, ok := range seen {
-			if !ok {
-				return nil, fmt.Errorf("reranker omitted candidate id %d", id)
-			}
+		if anyInRange {
+			return scores, nil
 		}
-		return scores, nil
 	}
 
 	var numeric []float64
@@ -259,31 +259,35 @@ func parseLLMScores(content string, count int) ([]float64, error) {
 	if err := json.Unmarshal([]byte(content), &withoutIDs); err == nil && len(withoutIDs.Scores) == count {
 		return withoutIDs.Scores, nil
 	}
+	byID := func(m map[string]float64) ([]float64, bool) {
+		if len(m) == 0 || len(m) > count {
+			return nil, false
+		}
+		scores := make([]float64, count)
+		anyInRange := false
+		for key, score := range m {
+			id, err := strconv.Atoi(strings.TrimSpace(key))
+			if err != nil || id < 0 || id >= count {
+				continue
+			}
+			scores[id] = score
+			anyInRange = true
+		}
+		return scores, anyInRange
+	}
 	var wrappedByID struct {
 		Scores map[string]float64 `json:"scores"`
 	}
-	if err := json.Unmarshal([]byte(content), &wrappedByID); err == nil && len(wrappedByID.Scores) == count {
-		scores := make([]float64, count)
-		for key, score := range wrappedByID.Scores {
-			id, err := strconv.Atoi(strings.TrimSpace(key))
-			if err != nil || id < 0 || id >= count {
-				return nil, fmt.Errorf("invalid reranker score id %q", key)
-			}
-			scores[id] = score
+	if err := json.Unmarshal([]byte(content), &wrappedByID); err == nil {
+		if scores, ok := byID(wrappedByID.Scores); ok {
+			return scores, nil
 		}
-		return scores, nil
 	}
-	var byID map[string]float64
-	if err := json.Unmarshal([]byte(content), &byID); err == nil && len(byID) == count {
-		scores := make([]float64, count)
-		for key, score := range byID {
-			id, err := strconv.Atoi(strings.TrimSpace(key))
-			if err != nil || id < 0 || id >= count {
-				return nil, fmt.Errorf("invalid reranker score id %q", key)
-			}
-			scores[id] = score
+	var plainByID map[string]float64
+	if err := json.Unmarshal([]byte(content), &plainByID); err == nil {
+		if scores, ok := byID(plainByID); ok {
+			return scores, nil
 		}
-		return scores, nil
 	}
 	return nil, fmt.Errorf("could not parse scores from reranker response: %s", truncateForError(content))
 }
@@ -329,28 +333,20 @@ func scoreHTTP(ctx context.Context, cfg Config, query string, docs []string) ([]
 		if len(results.Scores) == len(docs) {
 			return results.Scores, nil
 		}
-		if len(results.Results) == len(docs) {
+		if len(results.Results) > 0 {
+			// HTTP rerankers may return only above-threshold
+			// results: omitted indexes keep score 0 and
+			// out-of-range indexes are skipped.
 			scores := make([]float64, len(docs))
-			seen := make([]bool, len(docs))
 			for _, result := range results.Results {
 				if result.Index < 0 || result.Index >= len(docs) {
-					return nil, fmt.Errorf("HTTP reranker index %d out of range", result.Index)
+					continue
 				}
-				score := 0.0
 				switch {
 				case result.RelevanceScore != nil:
-					score = *result.RelevanceScore
+					scores[result.Index] = *result.RelevanceScore
 				case result.Score != nil:
-					score = *result.Score
-				default:
-					return nil, fmt.Errorf("HTTP reranker result %d missing score", result.Index)
-				}
-				scores[result.Index] = score
-				seen[result.Index] = true
-			}
-			for i, ok := range seen {
-				if !ok {
-					return nil, fmt.Errorf("HTTP reranker omitted candidate index %d", i)
+					scores[result.Index] = *result.Score
 				}
 			}
 			return scores, nil
