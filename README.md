@@ -70,6 +70,12 @@ Embeddings are generated with the `regenerate_embeddings` tool (or the equivalen
 go build -o org-mcp .
 ```
 
+### 1.b of install from source
+
+```bash
+go install github.com/p3rtang/org-mcp
+```
+
 ### 2. Configure Your Editor
 
 #### Zed
@@ -106,7 +112,7 @@ Use the MCP client extension and configure:
 
 ```
 AI: Show me my TODO tasks
-[org-mcp returns CSV of all TODO items]
+[org-mcp returns a compact CSV representation of all TODO items]
 
 AI: Mark task 12345 as DONE
 [org-mcp updates status and sets CLOSED timestamp]
