@@ -118,10 +118,26 @@ func TestRerankScore(t *testing.T) {
 			want:     []float64{0.2, 0.9},
 		},
 		{
-			caseName: "ollama missing candidate id errors",
+			// Local LLMs routinely omit candidates they judge
+			// irrelevant; omitted ids score 0 instead of
+			// failing the whole rerank.
+			caseName: "ollama omitted candidate id scores zero",
 			handler:  ollamaResponse(`{"scores":[{"id":0,"score":100}]}`),
 			docs:     []string{"doc a", "doc b"},
-			wantErr:  true,
+			want:     []float64{1, 0},
+		},
+		{
+			caseName: "ollama duplicate and out-of-range ids tolerated",
+			handler:  ollamaResponse(`{"scores":[{"id":0,"score":80},{"id":0,"score":60},{"id":7,"score":99},{"id":2,"score":40}]}`),
+			docs:     []string{"doc a", "doc b", "doc c"},
+			want:     []float64{0.6, 0, 0.4},
+		},
+		{
+			caseName: "HTTP sparse results score omitted indexes zero",
+			useHTTP:  true,
+			handler:  fixed(`{"results":[{"index":2,"relevance_score":0.9},{"index":9,"relevance_score":0.5}]}`),
+			docs:     []string{"doc a", "doc b", "doc c"},
+			want:     []float64{0, 0, 0.9},
 		},
 		{
 			caseName: "HTTP endpoint results map indices",
