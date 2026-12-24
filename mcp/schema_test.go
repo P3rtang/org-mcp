@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"slices"
 	"testing"
+
+	"github.com/p3rtang/org-mcp/utils/option"
+	"github.com/p3rtang/org-mcp/utils/result"
 )
 
 type NestedStruct struct {
@@ -113,6 +116,81 @@ func TestPointerHandling(t *testing.T) {
 
 	if _, ok := schema["required"]; ok {
 		t.Error("pointer field should not result in a required list")
+	}
+}
+
+func TestOptionFieldSchema(t *testing.T) {
+	type OptionInput struct {
+		Content option.Option[string] `json:"content,omitempty" jsonschema:"description=Optional text"`
+		Count   option.Option[int]    `json:"count,omitempty"`
+	}
+
+	schema := GenerateSchema(OptionInput{})
+	properties := schema["properties"].(map[string]any)
+
+	content, ok := properties["content"].(map[string]any)
+	if !ok {
+		t.Fatal("content property not found")
+	}
+	if content["type"] != "string" {
+		t.Errorf("expected Option[string] to have type string, got %v", content["type"])
+	}
+	if content["description"] != "Optional text" {
+		t.Errorf("expected description to survive Option unwrap, got %v", content["description"])
+	}
+	count, ok := properties["count"].(map[string]any)
+	if !ok || count["type"] != "integer" {
+		t.Errorf("expected Option[int] to have type integer, got %v", count)
+	}
+	if required, ok := schema["required"].([]string); ok && (slices.Contains(required, "content") || slices.Contains(required, "count")) {
+		t.Errorf("omitempty Option fields should not be required, got %v", required)
+	}
+}
+
+func TestOptionStructFieldSchema(t *testing.T) {
+	type Inner struct {
+		When  string             `json:"when"`
+		Count option.Option[int] `json:"count,omitempty"`
+	}
+	type Outer struct {
+		Filter option.Option[Inner] `json:"filter,omitempty"`
+	}
+
+	schema := GenerateSchema(Outer{})
+	properties := schema["properties"].(map[string]any)
+	filter, ok := properties["filter"].(map[string]any)
+	if !ok {
+		t.Fatal("filter property not found")
+	}
+	if filter["type"] != "object" {
+		t.Fatalf("expected Option[struct] to unwrap to object schema, got %v", filter["type"])
+	}
+	innerProps := filter["properties"].(map[string]any)
+	count := innerProps["count"].(map[string]any)
+	if count["type"] != "integer" {
+		t.Errorf("expected nested Option[int] to have type integer, got %v", count["type"])
+	}
+}
+
+func TestResultFieldSchema(t *testing.T) {
+	type ResultInput struct {
+		Name  result.Result[string] `json:"name,omitempty" jsonschema:"description=Optional name"`
+		Count result.Result[int]    `json:"count,omitempty"`
+	}
+
+	schema := GenerateSchema(ResultInput{})
+	properties := schema["properties"].(map[string]any)
+
+	name, ok := properties["name"].(map[string]any)
+	if !ok || name["type"] != "string" {
+		t.Errorf("expected Result[string] to unwrap to type string, got %v", name)
+	}
+	if name["description"] != "Optional name" {
+		t.Errorf("expected description to survive Result unwrap, got %v", name["description"])
+	}
+	count, ok := properties["count"].(map[string]any)
+	if !ok || count["type"] != "integer" {
+		t.Errorf("expected Result[int] to unwrap to type integer, got %v", count)
 	}
 }
 

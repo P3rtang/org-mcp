@@ -46,19 +46,26 @@ func (m *mockParent) IndentLevel() int                       { return m.indentLe
 func (m *mockParent) ChildIndentLevel() int                  { return m.childIndent }
 func (m *mockParent) Location(map[Uid]int) int               { return 0 }
 func (m *mockParent) Path() string                           { return "" }
+func (m *mockParent) TypeName() string                       { return "header" }
+func (m *mockParent) File() string                           { return "" }
+func (m *mockParent) FileType() SourceFormat                 { return OrgSourceFormat }
+func (m *mockParent) Project() string                        { return "" }
+func (m *mockParent) MarkdownChildIndent() int               { return m.childIndent }
 func (m *mockParent) Status() RenderStatus                   { return "" }
 func (m *mockParent) CheckProgress() option.Option[Progress] { return option.None[Progress]() }
 func (m *mockParent) TagList() TagList                       { return nil }
 func (m *mockParent) Render(*strings.Builder, int)           {}
 func (m *mockParent) RenderMarkdown(*strings.Builder, int)   {}
-func (m *mockParent) Preview(int) string                     { return "" }
-func (m *mockParent) AddChildren(...Render) error            { return nil }
-func (m *mockParent) RemoveChildren(...Uid) error            { return nil }
-func (m *mockParent) Children() []Render                     { return nil }
-func (m *mockParent) ChildrenRec(int) []Render               { return nil }
-func (m *mockParent) Insert(int, Render) error               { return nil }
-func (m *mockParent) Move(MoveOperation) error               { return nil }
-func (m *mockParent) SetParent(Render) error                 { return nil }
+func (m *mockParent) RenderMarkdownWithWriter(*strings.Builder, int, MarkdownContentWriter) {
+}
+func (m *mockParent) Preview(int) string          { return "" }
+func (m *mockParent) AddChildren(...Render) error { return nil }
+func (m *mockParent) RemoveChildren(...Uid) error { return nil }
+func (m *mockParent) Children() []Render          { return nil }
+func (m *mockParent) ChildrenRec(int) []Render    { return nil }
+func (m *mockParent) Insert(int, Render) error    { return nil }
+func (m *mockParent) Move(MoveOperation) error    { return nil }
+func (m *mockParent) SetParent(Render) error      { return nil }
 
 func TestRenderCodeBlock(t *testing.T) {
 	tests := []renderCodeBlockTest{
@@ -318,6 +325,24 @@ func TestPreviewCodeBlock(t *testing.T) {
 		{
 			caseName: "EmptyWithoutLanguage",
 			content:  "",
+			lang:     option.None[string](),
+			expected: "EMPTY CODE BLOCK ; LANG=`UNKNOWN`",
+		},
+		{
+			caseName: "SingleLineNoTrailingNewline",
+			content:  "console.log('hi');",
+			lang:     option.Some("js"),
+			expected: "CODE BLOCK ; LANG=`js`; FIRST LINE: console.log('hi');",
+		},
+		{
+			caseName: "SingleLineWithTrailingNewline",
+			content:  "x\n",
+			lang:     option.Some("rust"),
+			expected: "CODE BLOCK ; LANG=`rust`; FIRST LINE: x",
+		},
+		{
+			caseName: "WhitespaceOnlyIsEmpty",
+			content:  "  \n\t\n",
 			lang:     option.None[string](),
 			expected: "EMPTY CODE BLOCK ; LANG=`UNKNOWN`",
 		},

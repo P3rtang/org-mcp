@@ -39,7 +39,7 @@ type roundTripBulletCodeBlockTest struct {
 	expectedRendered string
 }
 
-func loadBulletCodeBlockOrgFile(t *testing.T) orgmcp.OrgFile {
+func loadBulletCodeBlockOrgFile(t *testing.T) *orgmcp.OrgFile {
 	t.Helper()
 
 	of, err := mcp.LoadOrgFile(context.TODO(), CODE_BLOCK_BULLET_TEST_PATH)
@@ -294,7 +294,7 @@ func TestRenderCodeBlockUnderBullet(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cb := fetchCodeBlockFromOrg(t, &of, tt.codeBlockUid)
+			cb := fetchCodeBlockFromOrg(t, of, tt.codeBlockUid)
 			if cb == nil {
 				t.Fatalf("expected code block %s to exist", tt.codeBlockUid)
 			}

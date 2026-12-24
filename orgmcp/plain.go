@@ -14,6 +14,7 @@ type PlainText struct {
 	content string
 	indent  int
 	index   int
+	literal bool
 
 	parent option.Option[Render]
 }
@@ -25,7 +26,7 @@ func NewPlainText(content string) PlainText {
 	if !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	return PlainText{content: content}
+	return PlainText{content: content, literal: true}
 }
 
 func NewPlainTextFromReader(reader *reader.PeekReader) option.Option[*PlainText] {
@@ -45,6 +46,7 @@ func NewPlainTextFromReader(reader *reader.PeekReader) option.Option[*PlainText]
 
 func (p *PlainText) SetContent(content string) {
 	p.content = strings.TrimSpace(content)
+	p.literal = true
 }
 
 func (p *PlainText) CheckProgress() option.Option[Progress] {
@@ -53,7 +55,7 @@ func (p *PlainText) CheckProgress() option.Option[Progress] {
 
 func (p *PlainText) Render(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat(" ", p.indent))
-	builder.WriteString(p.content)
+	OrgWriter{}.WriteContent(builder, p.content)
 	builder.WriteByte('\n')
 }
 
@@ -98,8 +100,10 @@ func (p *PlainText) AddChildren(r ...Render) error {
 
 func (p *PlainText) SetParent(r Render) error {
 	p.parent = option.Some(r)
-	p.index = len(r.Children())
-	p.indent = r.ChildIndentLevel()
+	p.index = CountNonBlankSiblings(r)
+	if r.FileType() != MarkdownFileType {
+		p.indent = max(p.indent, r.ChildIndentLevel())
+	}
 
 	return nil
 }
@@ -130,6 +134,35 @@ func (p *PlainText) ParentUid() Uid {
 	return p.parent.Unwrap().Uid()
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (p *PlainText) ParentRender() Render {
+	if parent, ok := p.parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
+func (p *PlainText) FileType() FileType {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.FileType()
+	}
+	return OrgFileType
+}
+
+func (p *PlainText) Project() string {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.Project()
+	}
+	return ""
+}
+
+func (p *PlainText) MarkdownChildIndent() int {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.MarkdownChildIndent()
+	}
+	return 0
+}
+
 func (p *PlainText) Status() RenderStatus {
 	return ""
 }
@@ -143,11 +176,7 @@ func (p *PlainText) TagList() (list TagList) {
 }
 
 func (p *PlainText) Preview(length int) string {
-	if length < 0 || length >= len(p.content) {
-		return p.content
-	}
-
-	return p.content[:length]
+	return truncatePreview(p.content, length)
 }
 
 func (p *PlainText) Path() string {
@@ -156,4 +185,14 @@ func (p *PlainText) Path() string {
 	}
 
 	return p.Uid().String()
+}
+
+func (p *PlainText) TypeName() string { return "text" }
+
+func (p *PlainText) File() string {
+	if parent, ok := p.parent.Split(); ok {
+		return parent.File()
+	}
+
+	return ""
 }

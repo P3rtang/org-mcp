@@ -1,104 +1,60 @@
 package orgmcp
 
 import (
-	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/p3rtang/org-mcp/embeddings"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
 	"github.com/p3rtang/org-mcp/utils/option"
-	"github.com/p3rtang/org-mcp/utils/reader"
 	"github.com/p3rtang/org-mcp/utils/result"
 	"github.com/p3rtang/org-mcp/utils/slice"
-
-	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
-	"github.com/p3rtang/org-mcp/orgmcp/table"
-	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
 const key = "orgfile"
 
-// SearchScore is a search result: a Render item plus its relevance score.
-// It implements Printable (the subset of Render that printing reads) by
-// delegating to the wrapped item, so scored results can go through the
-// ordinary printing path (see the SCORE column in print.go, which reads
-// Score()).
+// SearchScore is a scored search hit: the real item (concrete type intact,
+// e.g. *Header) plus its relevance score. The score is an annotation about
+// the hit, not a property of the item, so it travels next to the item
+// (see Row in print.go) rather than wrapping it — printing a wrapper would
+// make type-based columns (TYPE, SCHEDULED, LANGUAGE) see the wrapper
+// instead of the item.
 type SearchScore struct {
 	item  Render
 	score float64
 }
 
-var _ Printable = SearchScore{}
+// Item returns the scored item itself, with its concrete type unchanged.
+func (s SearchScore) Item() Render {
+	return s.item
+}
 
 func (s SearchScore) Score() float64 {
 	return s.score
 }
 
-func (s SearchScore) Uid() Uid {
-	return s.item.Uid()
-}
-
-func (s SearchScore) ParentUid() Uid {
-	return s.item.ParentUid()
-}
-
-func (s SearchScore) Level() int {
-	return s.item.Level()
-}
-
-func (s SearchScore) IndentLevel() int {
-	return s.item.IndentLevel()
-}
-
-func (s SearchScore) Location(table map[Uid]int) int {
-	return s.item.Location(table)
-}
-
-func (s SearchScore) Path() string {
-	return s.item.Path()
-}
-
-func (s SearchScore) Status() RenderStatus {
-	return s.item.Status()
-}
-
-func (s SearchScore) CheckProgress() option.Option[Progress] {
-	return s.item.CheckProgress()
-}
-
-func (s SearchScore) TagList() TagList {
-	return s.item.TagList()
-}
-
-func (s SearchScore) Render(builder *strings.Builder, depth int) {
-	s.item.Render(builder, depth)
-}
-
-func (s SearchScore) Preview(length int) string {
-	return s.item.Preview(length)
-}
-
-func (s SearchScore) Children() []Render {
-	return s.item.Children()
-}
-
 type OrgFile struct {
 	name     string
+	fileType FileType
+	project  string
 	children []Render
 
 	items       map[Uid]Render
 	locationMap map[Uid]int
+	lines       map[Render]int
 }
 
 // Enforce that OrgFile implements the Render interface at compile time
@@ -116,169 +72,8 @@ func (of *OrgFile) OrgFileToContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, key, of)
 }
 
-func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[OrgFile] {
-	startTime := time.Now()
-
-	org_file := OrgFile{
-		items: map[Uid]Render{},
-	}
-
-	org_file.items[NewUid(0)] = &org_file
-
-	peek_reader := reader.NewPeekReader(bufio.NewReader(r))
-
-	current_line := 1
-
-	var currentParent map[int]Render = map[int]Render{
-		0: &org_file,
-	}
-	currentParentIdx := 1
-
-	var currentContent map[int]Render = map[int]Render{}
-	currentContentIndex := 0
-	currentContentIndent := 0
-
-	for val, err := peek_reader.PeekBytes('\n'); true; val, err = peek_reader.PeekBytes('\n') {
-		if err == io.EOF {
-			break
-		}
-
-		if err != nil {
-			return result.Err[OrgFile](err)
-		}
-
-		if len(strings.TrimSpace(string(val))) == 0 {
-			peek_reader.Discard()
-			continue
-		}
-
-		switch val[0] {
-		case '*':
-			peek_reader.Discard()
-			NewHeaderFromString(string(val), peek_reader).Then(func(h Header) {
-				h.Parent = option.Some(currentParent[h.Level()-1])
-				h.location = current_line
-				currentParent[h.Level()-1].AddChildren(&h)
-				org_file.items[h.Uid()] = &h
-				current_line += 1
-				currentParent[h.Level()] = &h
-				currentParentIdx = h.Level()
-				currentContentIndex = 0
-				currentContentIndent = 0
-			})
-		case ' ':
-			indent := len(val) - len(strings.TrimLeft(string(val), " "))
-			ParseIndentedLine(peek_reader, currentParent[currentParentIdx], option.None[string]()).Then(func(r Render) {
-				if currentContentIndent == 0 {
-				} else if currentContentIndent < indent {
-					currentContentIndent = indent
-					currentContentIndex += 1
-				} else if currentContentIndent > indent {
-					currentContentIndent = indent
-					currentContentIndex -= 1
-				}
-				currentContentIndent = indent
-
-				currentContent[currentContentIndex] = r
-				current_line += 1
-
-				if currentContentIndex >= 1 {
-					currentContent[currentContentIndex-1].AddChildren(r)
-				} else {
-					currentParent[currentParentIdx].AddChildren(r)
-				}
-
-				org_file.items[r.Uid()] = r
-			})
-		default:
-			peek_reader.Discard()
-			continue
-		}
-	}
-
-	org_file.BuildLocationTable()
-
-	peek_reader.Discard()
-
-	elapsed := time.Since(startTime)
-
-	if logger, ok := ctx.Value("logger").(*slog.Logger); ok {
-		logger.Info(fmt.Sprintf("Finished parsing org file with %d items in %d.%dms", len(org_file.items), elapsed.Milliseconds(), elapsed.Microseconds()))
-	}
-
-	ordered := slices.Collect(maps.Values(org_file.items))
-
-	slices.SortFunc(ordered, func(i Render, j Render) int {
-		return org_file.locationMap[i.Uid()] - org_file.locationMap[j.Uid()]
-	})
-
-	fmt.Fprintf(os.Stderr, "%s", PrintTable(ordered, []Column{
-		ColType,
-		ColUid,
-		ColStatus,
-		ColPreview,
-		ColProgress,
-		ColScheduled,
-		ColDeadline,
-		ColClosed,
-	}))
-
-	return result.Ok(org_file)
-}
-
-func ParseIndentedLine(r *reader.PeekReader, parent Render, name option.Option[string]) option.Option[Render] {
-	// errors have already been handled at this point
-	bytes, _ := r.PeekBytes('\n')
-	trimmed := strings.TrimSpace(string(bytes))
-	// fmt.Fprintf(os.Stderr, "Indented: %s\n", string(bytes))
-
-	if len(trimmed) == 0 {
-		r.Discard()
-		return option.Some(&PlainText{content: "", indent: 0}).Cast[Render]()
-	}
-
-	switch trimmed[0] {
-	case '-':
-		fallthrough
-	case '*':
-		return NewBulletFromReader(r).Cast[Render]()
-	case '|':
-		t, err := table.NewTableFromReader(r)
-		if err == nil {
-			// fall through to plain text
-			return option.Some(&t).Cast[Render]()
-		}
-	case '#':
-		if len(trimmed) > 1 && trimmed[1] == '+' {
-			if strings.HasPrefix(trimmed[2:], "NAME: ") {
-				r.Discard()
-				name = option.Some(trimmed[8:])
-				return ParseIndentedLine(r, parent, name)
-			}
-
-			if strings.HasPrefix(trimmed[2:], "BEGIN_SRC") {
-				cb, err := codeblock.NewCodeBlockFromReader(r)
-				if err != nil {
-					// TODO: pass context with the ability to log
-					return option.None[Render]()
-				}
-
-				name.Then(func(s string) {
-					cb.SetName(s)
-				})
-
-				return option.Some(&cb).Cast[Render]()
-			}
-
-			t, err := table.NewTableFromReader(r)
-			if err == nil {
-				// fall through to plain text
-				return option.Some(&t).Cast[Render]()
-			}
-		}
-	}
-
-	return NewPlainTextFromReader(r).Cast[Render]()
+func OrgFileFromReader(ctx context.Context, r io.Reader) result.Result[*OrgFile] {
+	return OrgFileFromParser(ctx, NewOrgParser(), r)
 }
 
 func (of *OrgFile) Name() string {
@@ -289,101 +84,568 @@ func (of *OrgFile) SetName(name string) {
 	of.name = name
 }
 
-// GenerateEmbeddings embeds every top-level item and writes the resulting
-// map to the sibling <name>_embeddings.json file that VectorSearch reads.
-// It returns the number of items embedded.
-func (of *OrgFile) GenerateEmbeddings() (int, error) {
-	headers := []Render{}
-	contents := []string{}
-	embedMap := make(map[string]embeddings.Embedding)
+func (of *OrgFile) FileType() FileType {
+	return of.fileType
+}
 
-	for _, r := range of.items {
-		builder := strings.Builder{}
-		r.Render(&builder, 0)
-		contents = append(contents, builder.String())
-		headers = append(headers, r)
+func (of *OrgFile) SetFileType(fileType FileType) {
+	of.fileType = fileType
+}
+
+func (of *OrgFile) Project() string {
+	return of.project
+}
+
+func (of *OrgFile) SetProject(project string) {
+	of.project = project
+}
+
+func (of *OrgFile) MarkdownChildIndent() int { return 0 }
+
+// SourceLine returns the 1-based source line where item begins, or 0 when the
+// line was not recorded (e.g. an item built programmatically).
+func (of *OrgFile) SourceLine(item Render) int {
+	if of == nil || item == nil {
+		return 0
 	}
+	return of.lines[item]
+}
 
-	embeds, err := embeddings.Generate(contents)
+// EmbeddingStats reports what a GenerateEmbeddings run did: how many items
+// there are in total, how many reused their previously computed vector, and
+// how many were freshly embedded.
+type EmbeddingStats struct {
+	Total     int
+	Reused    int
+	Generated int
+}
 
-	if err != nil {
-		return 0, err
+// embeddingHashes is the sidecar written next to the embeddings file: the
+// SHA-256 of each item's rendered content, plus the model/endpoint the
+// vectors came from. It lets regeneration reuse vectors for unchanged items
+// (and invalidates the cache wholesale when the model or endpoint changes).
+type embeddingHashes struct {
+	Model     string            `json:"model"`
+	OllamaURL string            `json:"ollama_url"`
+	Hashes    map[string]string `json:"hashes"`
+}
+
+// hashContent is the SHA-256 hex digest of rendered item content.
+func hashContent(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// embeddingParent returns an item's parent when its concrete type exposes
+// one, without widening the Render interface (leaf packages and tests
+// still satisfy Render without having to know about embedding context).
+type embeddingParent interface {
+	ParentRender() Render
+}
+
+func parentRender(r Render) Render {
+	parented, ok := r.(embeddingParent)
+	if !ok {
+		return nil
 	}
+	return parented.ParentRender()
+}
 
-	if len(embeds) < len(contents) {
-		return 0, fmt.Errorf("Embedding generation did not return the required amount of rows.")
+// ancestorHeaderPath returns the ancestor header titles from root to
+// immediate parent, joined as a breadcrumb ("Root / Parent"). OrgFile is
+// not a header and stops the walk; bullet ancestors contribute through
+// their enclosing headers.
+func ancestorHeaderPath(r Render) string {
+	titles := []string{}
+	seen := map[Render]bool{}
+	for parent := parentRender(r); parent != nil && !seen[parent]; parent = parentRender(parent) {
+		seen[parent] = true
+		header, ok := parent.(*Header)
+		if !ok {
+			continue
+		}
+		if title := strings.TrimSpace(header.Content); title != "" {
+			titles = append(titles, title)
+		}
 	}
-
-	for i, header := range headers {
-		embedMap[header.Uid().String()] = embeds[i]
+	if len(titles) == 0 {
+		return ""
 	}
+	slices.Reverse(titles)
+	return strings.Join(titles, " / ")
+}
 
-	var fileName string
-	if of.name == "" {
-		fileName = "embeddings.json"
+func embeddingPathPrefix(r Render) string {
+	path := ancestorHeaderPath(r)
+	if path == "" {
+		return ""
+	}
+	return "Path: " + path + "\n"
+}
+
+// ItemEmbeddingContent renders an item's own content with its ancestor
+// header breadcrumb prepended, so child items retain section context in
+// the embedding vector (e.g. "Parsing" under "Headers").
+func ItemEmbeddingContent(r Render) string {
+	return embeddingPathPrefix(r) + RenderedContent(r)
+}
+
+// ItemContentHash hashes an item's own rendered content (see
+// RenderedContent). Persistence layers outside this package
+// (e.g. the SQLite index) use it to detect content changes
+// without rendering items themselves.
+func ItemContentHash(r Render) string {
+	return hashContent(RenderedContent(r))
+}
+
+// EmbeddingItemContentHash hashes an item's embedding content (own
+// rendered content plus ancestor header breadcrumb), for the item-method
+// embedding row and its staleness checks.
+func EmbeddingItemContentHash(r Render) string {
+	return hashContent(ItemEmbeddingContent(r))
+}
+
+// Depth1ContentHash hashes an item's depth-1 embedding content
+// (see Depth1Content), for the separate depth1-method embedding
+// row.
+func Depth1ContentHash(r Render) string {
+	return hashContent(Depth1Content(r))
+}
+
+// EmbeddingText returns the text a reranker should judge for an item:
+// its depth1 context content when it has children, otherwise its own
+// path-prefixed embedding content.
+func EmbeddingText(r Render) string {
+	if len(r.Children()) > 0 {
+		return Depth1Content(r)
+	}
+	return ItemEmbeddingContent(r)
+}
+
+// RenderedContent renders an item's own content in its owning file's
+// source format: Org syntax for Org files and Markdown syntax for
+// Markdown files. Persistence and printing paths use this so Markdown
+// items are never stored or printed as Org syntax.
+func RenderedContent(r Render) string {
+	builder := strings.Builder{}
+	if r.FileType() == MarkdownFileType {
+		r.RenderMarkdown(&builder, 0)
 	} else {
-		fileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
+		r.Render(&builder, 0)
+	}
+	return builder.String()
+}
+
+// Depth1Content renders an item's depth-1 embedding content: its
+// ancestor header breadcrumb plus its own rendered line and direct
+// children's own content, so the depth1-method embedding carries both
+// section context and immediate child context without the cost or
+// dilution of the full subtree. Grandchildren are never included.
+// Stored as a separate row keyed by uid + Depth1Method (see
+// embeddings.MethodKey) for any item with children — headers and bullets
+// with sub-bullets alike; leaf items have no depth1 row (and use the
+// item embedding content instead).
+func Depth1Content(r Render) string {
+	builder := strings.Builder{}
+	builder.WriteString(embeddingPathPrefix(r))
+	if r.FileType() == MarkdownFileType {
+		r.RenderMarkdown(&builder, 1)
+	} else {
+		r.Render(&builder, 1)
+	}
+	return builder.String()
+}
+
+// ItemSnapshot is one item of an OrgFile with its document location,
+// for persistence layers that index items without access to the
+// OrgFile's private maps.
+type ItemSnapshot struct {
+	Item     Render
+	Location int
+}
+
+// ItemSnapshots returns every non-root item with its document
+// location, in no particular order.
+func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
+	snapshots := []ItemSnapshot{}
+	for uid, item := range of.items {
+		if uid.String() == "0" || item == nil {
+			continue
+		}
+		if _, isBlank := item.(*BlankLine); isBlank {
+			// Blank lines carry no content: keep them out of the
+			// search index (their "blank" type also has no index
+			// category).
+			continue
+		}
+		snapshots = append(snapshots, ItemSnapshot{Item: item, Location: of.locationMap[uid]})
+	}
+	return snapshots
+}
+
+// GenerateEmbeddings embeds every item whose rendered content changed since
+// the previous generation and writes sibling sidecar files (legacy/fallback
+// storage when no central embedding store is supplied).
+func (of *OrgFile) GenerateEmbeddings() (EmbeddingStats, error) {
+	return of.GenerateEmbeddingsWithStore(nil)
+}
+
+// GenerateEmbeddingsWithStore is GenerateEmbeddings backed by a central
+// EmbeddingStore (the SQLite index). Unchanged items reuse stored vectors by
+// content hash; only new/changed rows are sent to the embedder. Legacy sibling
+// sidecars are read once as a migration cache when the store has no rows yet.
+// When store is nil, the legacy sibling sidecar files are written instead.
+//
+// generateEmbeddingsMu serializes generation across callers
+// (regenerate_embeddings, session-start auto-refresh, and the
+// heal-on-search path).
+var generateEmbeddingsMu sync.Mutex
+
+func (of *OrgFile) GenerateEmbeddingsWithStore(store EmbeddingStore) (EmbeddingStats, error) {
+	generateEmbeddingsMu.Lock()
+	defer generateEmbeddingsMu.Unlock()
+
+	stats := EmbeddingStats{}
+
+	currentHashes := make(map[string]string)
+	contents := make(map[string]string)
+	for _, r := range of.items {
+		uid := r.Uid().String()
+		if uid == "0" {
+			// The OrgFile root is not a searchable item; embedding it
+			// pollutes results with an empty row ranked by noise.
+			continue
+		}
+		if _, isBlank := r.(*BlankLine); isBlank {
+			continue
+		}
+		content := ItemEmbeddingContent(r)
+		contents[uid] = content
+		currentHashes[uid] = hashContent(content)
+		stats.Total++
+		// Items with children additionally get a separate depth1
+		// row (depth-1 rendered content), keyed by uid + method;
+		// search scores such items by the max of both methods.
+		if len(r.Children()) > 0 {
+			key := embeddings.MethodKey(uid, embeddings.Depth1Method)
+			depth1Content := Depth1Content(r)
+			contents[key] = depth1Content
+			currentHashes[key] = hashContent(depth1Content)
+		}
 	}
 
-	embedFile, err := os.Create(fileName)
+	cachedVectors := make(map[string]embeddings.Embedding)
+	cachedHashes := make(map[string]string)
+	if store != nil {
+		storedVectors, storedHashes, err := store.LoadEmbeddings(of.name)
+		if err != nil {
+			return stats, err
+		}
+		if storedVectors != nil {
+			cachedVectors = storedVectors
+		}
+		if storedHashes != nil {
+			cachedHashes = storedHashes
+		}
+		if len(cachedVectors) == 0 {
+			// One-time lazy migration from legacy sibling files.
+			cachedVectors, cachedHashes = loadSiblingEmbeddingCache(of.name)
+		}
+	} else {
+		cachedVectors, cachedHashes = loadSiblingEmbeddingCache(of.name)
+	}
+
+	embedMap := make(map[string]embeddings.Embedding, len(contents))
+	var toGenerateUIDs []string
+	var toGenerateContents []string
+	for uid, hash := range currentHashes {
+		if vector, ok := cachedVectors[uid]; ok && cachedHashes[uid] == hash {
+			embedMap[uid] = vector
+			stats.Reused++
+		} else {
+			toGenerateUIDs = append(toGenerateUIDs, uid)
+			toGenerateContents = append(toGenerateContents, contents[uid])
+		}
+	}
+
+	if len(toGenerateContents) > 0 {
+		embeds, err := embeddings.Generate(toGenerateContents)
+		if err != nil {
+			return stats, err
+		}
+		if len(embeds) < len(toGenerateContents) {
+			return stats, fmt.Errorf("Embedding generation did not return the required amount of rows.")
+		}
+		for i, uid := range toGenerateUIDs {
+			embedMap[uid] = embeds[i]
+		}
+		stats.Generated = len(toGenerateContents)
+	}
+
+	if store != nil {
+		if stats.Generated > 0 || len(embedMap) != len(cachedVectors) {
+			if err := store.SaveEmbeddings(of.name, embedMap, currentHashes); err != nil {
+				return stats, err
+			}
+		}
+		return stats, nil
+	}
+
+	fileName := EmbeddingsFileNameFor(of.name)
+	hashesFileName := EmbeddingsHashesFileNameFor(of.name)
+	if err := writeJSONFile(fileName, embedMap); err != nil {
+		return stats, err
+	}
+	sidecar := embeddingHashes{
+		Model:     embeddings.Model(),
+		OllamaURL: embeddings.BaseURL(),
+		Hashes:    currentHashes,
+	}
+	if err := writeJSONFile(hashesFileName, sidecar); err != nil {
+		return stats, err
+	}
+
+	return stats, nil
+}
+
+func loadSiblingEmbeddingCache(source string) (map[string]embeddings.Embedding, map[string]string) {
+	cacheVectorsFile := EmbeddingsFileNameFor(source)
+	cacheHashesFile := EmbeddingsHashesFileNameFor(source)
+	if _, err := os.Stat(cacheHashesFile); err != nil {
+		if legacyHashes := legacyEmbeddingsHashesFileNameFor(source); legacyHashes != "" {
+			if legacyVectors := legacyEmbeddingsFileNameFor(source); legacyVectors != "" {
+				if _, hashErr := os.Stat(legacyHashes); hashErr == nil {
+					if _, vecErr := os.Stat(legacyVectors); vecErr == nil {
+						cacheHashesFile, cacheVectorsFile = legacyHashes, legacyVectors
+					}
+				}
+			}
+		}
+	}
+	vectors := make(map[string]embeddings.Embedding)
+	hashes := make(map[string]string)
+	if raw, err := os.ReadFile(cacheHashesFile); err == nil {
+		var sidecar embeddingHashes
+		if json.Unmarshal(raw, &sidecar) == nil &&
+			sidecar.Model == embeddings.Model() &&
+			sidecar.OllamaURL == embeddings.BaseURL() {
+			if rawVectors, err := os.ReadFile(cacheVectorsFile); err == nil {
+				if json.Unmarshal(rawVectors, &vectors) == nil {
+					hashes = sidecar.Hashes
+					return vectors, hashes
+				}
+			}
+		}
+	}
+	return nil, nil
+}
+
+func writeJSONFile(fileName string, value any) error {
+	file, err := os.Create(fileName)
 	if err != nil {
-		return 0, err
+		return err
 	}
+	defer file.Close()
 
-	defer embedFile.Close()
-
-	encoder := json.NewEncoder(embedFile)
+	encoder := json.NewEncoder(file)
 	encoder.SetIndent("", "  ")
 
-	if err := encoder.Encode(embedMap); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to encode embeddings: %v\n", err)
-		return 0, err
+	if err := encoder.Encode(value); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed to encode %s: %v\n", fileName, err)
+		return err
 	}
 
-	return len(embedMap), nil
+	return nil
+}
+
+// EmbeddingsFileNameFor returns the extension-qualified embeddings
+// filename for a source file: tasks.org -> tasks.org_embeddings.json and
+// tasks.md -> tasks.md_embeddings.json, so sibling .org and .md files never
+// overwrite each other's embeddings.
+func EmbeddingsFileNameFor(source string) string {
+	if source == "" {
+		return "embeddings.json"
+	}
+	return source + "_embeddings.json"
+}
+
+// EmbeddingsHashesFileNameFor returns the matching hashes sidecar filename.
+func EmbeddingsHashesFileNameFor(source string) string {
+	if source == "" {
+		return "embeddings.hashes.json"
+	}
+	return source + "_embeddings.hashes.json"
+}
+
+func legacyEmbeddingsFileNameFor(source string) string {
+	if source == "" {
+		return ""
+	}
+	ext := filepath.Ext(source)
+	if !strings.EqualFold(ext, ".org") {
+		return ""
+	}
+	return strings.TrimSuffix(source, ext) + "_embeddings.json"
+}
+
+func legacyEmbeddingsHashesFileNameFor(source string) string {
+	if source == "" {
+		return ""
+	}
+	ext := filepath.Ext(source)
+	if !strings.EqualFold(ext, ".org") {
+		return ""
+	}
+	return strings.TrimSuffix(source, ext) + "_embeddings.hashes.json"
+}
+
+// ExistingEmbeddingsFileName prefers the new extension-qualified file and
+// falls back to the legacy extensionless Org filename (<base>_embeddings.json)
+// when the new one has not been generated yet.
+func ExistingEmbeddingsFileName(source string) string {
+	primary := EmbeddingsFileNameFor(source)
+	if source == "" {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if legacy := legacyEmbeddingsFileNameFor(source); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
+// ExistingEmbeddingsHashesFileName prefers the new extension-qualified
+// hashes sidecar and falls back to the legacy Org filename.
+func ExistingEmbeddingsHashesFileName(source string) string {
+	primary := EmbeddingsHashesFileNameFor(source)
+	if source == "" {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if legacy := legacyEmbeddingsHashesFileNameFor(source); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
+// EmbeddingsFileName is the sibling embeddings file VectorSearch reads.
+func (of *OrgFile) EmbeddingsFileName() string {
+	return EmbeddingsFileNameFor(of.name)
+}
+
+// EmbeddingsHashesFileName is the sibling hashes sidecar filename.
+func (of *OrgFile) EmbeddingsHashesFileName() string {
+	return EmbeddingsHashesFileNameFor(of.name)
+}
+
+// LoadEmbeddings reads this file's sibling embeddings JSON, accepting the
+// legacy extensionless Org filename when present.
+func (of *OrgFile) LoadEmbeddings() (map[string]embeddings.Embedding, error) {
+	fileName := ExistingEmbeddingsFileName(of.name)
+	embedFile, err := os.Open(fileName)
+	if err != nil {
+		return nil, fmt.Errorf("embeddings file %s not found; call regenerate_embeddings (or run `org-mcp embed`) to create it: %w", EmbeddingsFileNameFor(of.name), err)
+	}
+	defer embedFile.Close()
+
+	loadedEmbeddings := make(map[string]embeddings.Embedding)
+	decoder := json.NewDecoder(embedFile)
+	if err := decoder.Decode(&loadedEmbeddings); err != nil {
+		return nil, fmt.Errorf("failed to decode embeddings file %s: %w", fileName, err)
+	}
+
+	return loadedEmbeddings, nil
+}
+
+// ScoreEmbeddings scores every embedding whose uid still exists in this
+// file against queryEmbed. Embeddings left over from deleted items and
+// vectors from a different model (dimension mismatch) are skipped rather
+// than scored against a nil or truncated item. Method-qualified rows
+// (depth1) score against the same item; an item's score is the
+// max over its methods.
+func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[string]embeddings.Embedding) []SearchScore {
+	best := map[string]SearchScore{}
+	for key, embed := range loaded {
+		uid, _ := embeddings.SplitMethodKey(key)
+		if uid == "0" {
+			// Legacy embeddings files may contain the root; never surface it.
+			continue
+		}
+		item, ok := of.items[NewUid(uid)]
+		if !ok || item == nil || len(embed) != len(queryEmbed) {
+			continue
+		}
+		if _, isBlank := item.(*BlankLine); isBlank {
+			continue
+		}
+		score := embeddings.Similarity(queryEmbed, embed)
+		if current, seen := best[uid]; !seen || score > current.score {
+			best[uid] = SearchScore{item: item, score: score}
+		}
+	}
+
+	scores := make([]SearchScore, 0, len(best))
+	for _, s := range best {
+		scores = append(scores, s)
+	}
+	return scores
+}
+
+// ScoreEmbeddingsForMethod scores loaded embeddings using search-method
+// semantics: node scores every item by its own content; depth1 (the
+// default) returns only actual items with children, scoring each by the
+// max over its own and direct-child context rows.
+func (of *OrgFile) ScoreEmbeddingsForMethod(queryEmbed embeddings.Embedding, loaded map[string]embeddings.Embedding, method string) []SearchScore {
+	if method == embeddings.SearchMethodNode {
+		return of.ScoreEmbeddings(queryEmbed, embeddings.FilterBySearchMethod(loaded, method))
+	}
+	parents := make(map[string]bool)
+	for uid, item := range of.items {
+		if item != nil && len(item.Children()) > 0 {
+			parents[uid.String()] = true
+		}
+	}
+	filtered := make(map[string]embeddings.Embedding, len(loaded))
+	for key, vec := range loaded {
+		uid, _ := embeddings.SplitMethodKey(key)
+		if parents[uid] {
+			filtered[key] = vec
+		}
+	}
+	return of.ScoreEmbeddings(queryEmbed, filtered)
+}
+
+// SortSearchScores orders hits by relevance, highest score first.
+func SortSearchScores(scores []SearchScore) {
+	sort.SliceStable(scores, func(i, j int) bool {
+		return scores[i].score > scores[j].score
+	})
 }
 
 // VectorSearch returns the top_n best-matching items for query, highest
-// score first, as SearchScore Printables.
-func (of *OrgFile) VectorSearch(query string, top_n int) (h []Printable, err error) {
-	loadedEmbeddings := make(map[string]embeddings.Embedding)
-
-	var fileName string
-	if of.name == "" {
-		fileName = "embeddings.json"
-	} else {
-		fileName = strings.TrimSuffix(of.name, ".org") + "_embeddings.json"
-	}
-
-	embedFile, err := os.Open(fileName)
+// score first. The embeddings file is loaded before the query is embedded,
+// so a missing embeddings file errors without an embedding request.
+func (of *OrgFile) VectorSearch(query string, top_n int) ([]SearchScore, error) {
+	loadedEmbeddings, err := of.LoadEmbeddings()
 	if err != nil {
-		return
-	}
-
-	defer embedFile.Close()
-
-	decoder := json.NewDecoder(embedFile)
-	if err = decoder.Decode(&loadedEmbeddings); err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to decode embeddings: %v\n", err)
-		return
+		return nil, err
 	}
 
 	query_embed, err := embeddings.Generate([]string{query})
 	if err != nil {
-		return
+		return nil, err
 	}
 
-	scores := []SearchScore{}
-	for uid, embed := range loadedEmbeddings {
-		scores = append(scores, SearchScore{
-			item:  of.items[NewUid(uid)],
-			score: embeddings.Similarity(query_embed[0][:], embed[:]),
-		})
-	}
-
-	sort.Slice(scores, func(i, j int) bool {
-		return scores[i].score > scores[j].score
-	})
+	scores := of.ScoreEmbeddingsForMethod(query_embed[0], loadedEmbeddings, embeddings.SearchMethodDepth1)
+	SortSearchScores(scores)
 
 	if top_n > len(scores) {
 		top_n = len(scores)
@@ -392,14 +654,14 @@ func (of *OrgFile) VectorSearch(query string, top_n int) (h []Printable, err err
 		top_n = 0
 	}
 
-	h = slice.Map(scores[:top_n], func(s SearchScore) Printable {
-		return s
-	})
-
-	return
+	return scores[:top_n], nil
 }
 
 func (of *OrgFile) Render(builder *strings.Builder, depth int) {
+	if of.fileType == MarkdownFileType {
+		of.RenderMarkdown(builder, depth)
+		return
+	}
 	if depth == 0 {
 		return
 	}
@@ -628,4 +890,12 @@ func (of *OrgFile) Preview(_ int) string {
 
 func (of *OrgFile) Path() string {
 	return ""
+}
+
+// File is the OrgFile root's own load path; every other item's File()
+// walks its parent chain up to here.
+func (of *OrgFile) TypeName() string { return "file" }
+
+func (of *OrgFile) File() string {
+	return of.name
 }

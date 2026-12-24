@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -86,24 +85,24 @@ func (mcb *ManageCodeBlockInputUnion) FromJSON(data []byte) error {
 		mcb.tag = "remove"
 		return json.Unmarshal(data, &mcb.Remove)
 	default:
-		return fmt.Errorf("invalid method for table operation: %s", temp.Method)
+		return fmt.Errorf("invalid method for codeblock operation: %s", temp.Method)
 	}
 }
 
 type ManageCodeBlockInput struct {
 	Items        []CodeBlockUnion `json:"items"`
-	Path         string           `json:"path,omitempty" jsonschema:"description=The file path to the Org file to modify. It will target the ./.tasks.org by default and you don't have to pass this in unless you want to target a different file.,required=false"`
-	ShowDiff     bool             `json:"show_diff,omitempty" jsonschema:"description=The diff format for the changes made to the org file. Can be used to track side effects of certain tool calls and to debug.,required=false"`
-	HideAffected bool             `json:"hide_affected,omitempty" jsonschema:"description=Flag to hide affected items from the response. This is feedback you want to leave on for most cases.,default=false"`
-	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID | PREVIEW]."`
+	Path         string           `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool             `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
+	HideAffected bool             `json:"hide_affected,omitempty" jsonschema:"description=Hide affected items from response.,default=false"`
+	Columns      []*orgmcp.Column `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type AddCodeBlock struct {
 	Method string `json:"method" jsonschema:"enum=add,required=true"`
 	Parent Uid    `json:"parent" jsonschema:"description=UID of the parent header or bullet under which to add the new code block."`
 
-	Name     string `json:"name,omitempty" jsonschema:"description=Give the code block a custom name; Serves as both the name and the uid if specified, otherwise a numeric index based uid will be used for future method calls. If it is not unique within the file it will get a suffix."`
-	Language string `json:"lang,omitempty" jsonschema:"description=The code language used in the code block. Can be left empty to make a generic code block with not special formatting or execution."`
+	Name     string `json:"name,omitempty" jsonschema:"description=Block name (also its uid suffix); unnamed gets a positional uid. Non-unique names get a suffix."`
+	Language string `json:"lang,omitempty" jsonschema:"description=Code language; empty = generic block."`
 	Content  string `json:"content" jsonschema:"description=Text content of the new code block."`
 }
 
@@ -116,6 +115,9 @@ func (a AddCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 
 	var parent Render
 	parent, res.err = of.GetUid(a.Parent).OkOr(fmt.Errorf(ITEM_NOT_FOUND, a.Parent)).Split()
+	if res.err != nil {
+		return
+	}
 
 	var name option.Option[string]
 	if strings.TrimSpace(a.Name) == "" {
@@ -133,7 +135,13 @@ func (a AddCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 
 	code_block := codeblock.NewCodeBlock(a.Content, name, lang)
 
-	parent.AddChildren(&code_block)
+	// Propagate: ignoring this reported a phantom success when the
+	// parent cannot hold codeblocks (table/plain text) or the name
+	// collided with an existing sibling.
+	res.err = parent.AddChildren(&code_block)
+	if res.err != nil {
+		return
+	}
 
 	res.affected = append(res.affected, parent, &code_block)
 
@@ -144,9 +152,11 @@ type UpdateCodeBlock struct {
 	Method string `json:"method" jsonschema:"description=All fields in the update method are optional and only fields explicitly set will be updated.,enum=update,required=true"`
 	Uid    Uid    `json:"uid" jsonschema:"description=UID of the CodeBlock to edit."`
 
-	Name     string `json:"name,omitempty" jsonschema:"description=Update the name of the code block; when setting the name it will also change the uid of this code block. If it is not unique within the file it will get a suffix."`
-	Language string `json:"lang,omitempty" jsonschema:"description=The code language used in the code block. Can be left empty to make a generic code block with not special formatting or execution."`
-	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the code block."`
+	Name     string `json:"name,omitempty" jsonschema:"description=New name (also changes the uid); non-unique names get a suffix."`
+	Language string `json:"lang,omitempty" jsonschema:"description=Code language; empty = generic block."`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content option.Option[string] `json:"content,omitempty" jsonschema:"description=Text content of the code block; omit to keep unchanged; explicit empty string is an error."`
 }
 
 func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
@@ -163,10 +173,32 @@ func (u UpdateCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 		return
 	}
 
+	if u.Content.IsSomeAnd(func(c string) bool { return c == "" }) {
+		res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "code block")
+		return
+	}
+
 	if code_block, ok := item.(*codeblock.CodeBlock); ok {
-		if u.Content != "" {
-			code_block.SetContent(u.Content)
+		// Validate the rename before mutating any field: a
+		// collision previously errored after content/language
+		// had already been applied (96523290.b8). Flattened
+		// functionally: ContainsFunc over the siblings, with
+		// Option.IsSomeAnd for the name comparison.
+		if u.Name != "" {
+			collided := false
+			if parent, ok := of.GetUid(code_block.ParentUid()).Split(); ok {
+				collided = slices.ContainsFunc(parent.Children(), func(child Render) bool {
+					sibling, isCB := child.(*codeblock.CodeBlock)
+					return isCB && sibling != code_block && sibling.Name().IsSomeAnd(func(n string) bool { return n == u.Name })
+				})
+			}
+			if collided {
+				res.err = fmt.Errorf(DUPLICATE_NAME, u.Name, code_block.ParentUid())
+				return
+			}
 		}
+
+		u.Content.Then(code_block.SetContent)
 
 		if u.Language != "" {
 			code_block.SetLanguage(u.Language)
@@ -203,6 +235,14 @@ func (r RemoveCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 		return
 	}
 
+	// Type-check like update does: removing by a header/bullet UID
+	// previously deleted that item (for a top-level header, the
+	// entire file content) instead of erroring.
+	if _, isCodeBlock := item.(*codeblock.CodeBlock); !isCodeBlock {
+		res.err = fmt.Errorf(WRONG_TYPE, r.Uid, "CodeBlock", reflect.TypeOf(item))
+		return
+	}
+
 	var parent Render
 	parent, res.err = of.GetUid(item.ParentUid()).OkOr(fmt.Errorf(PARENT_NOT_FOUND, r.Uid)).Split()
 	if res.err != nil {
@@ -216,15 +256,9 @@ func (r RemoveCodeBlock) Apply(ctx context.Context) (res CodeBlockApplyResult) {
 
 var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 	Name:        "manage_codeblock",
-	Description: "Add, update or remove a codeblock item in the org file. Codeblocks are mostly just decorators for raw text blocks at the moment, but do include a name and or a language tag.\n" +
-		"A leading #+NAME: line before the block names it — the name doubles as the stable uid suffix (parent_uid.name); unnamed blocks get a generated uid that changes on reload. The language tag is optional and only affects rendering.",
+	Description: "Add, update or remove a codeblock. A name becomes its #+NAME: line and stable uid suffix (parent_uid.name; a duplicate name under the same parent errors); unnamed blocks get a generated uid that changes on reload, so name blocks you will address later. lang is optional and only affects rendering." + batchBestEffortNote + " Check per-op errors, don't assume every op succeeded.",
 	Callback: func(ctx context.Context, input ManageCodeBlockInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		ctx = orgFile.OrgFileToContext(ctx)
@@ -238,7 +272,9 @@ var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 			res := item.GetValue().Apply(ctx)
 
 			if res.err != nil {
-				resp = append(resp, res.err)
+				// Append the message, not the error value: a raw error
+				// marshals to {} over JSON (unexported fields only).
+				resp = append(resp, res.err.Error())
 				continue
 			}
 
@@ -254,8 +290,7 @@ var ManageCodeBlockTool = mcp.GenericTool[ManageCodeBlockInput]{
 				input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
 			}
 
-			fmt.Fprintf(os.Stderr, "%#v", affectedMap)
-			resp = append(resp, orgmcp.PrintCsv(slices.Collect(maps.Values(affectedMap)), input.Columns))
+			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(slices.Collect(maps.Values(affectedMap))), input.Columns))
 		}
 
 		var diff string

@@ -1,0 +1,138 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/p3rtang/org-mcp/embeddings"
+	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp"
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
+)
+
+// healStaleEmbeddingsSidecar is the legacy sibling-sidecar heal path used
+// when the central index is disabled. It re-embeds only changed items in
+// place under sidecar/model/mtime gates so search never starts a cold full
+// generation; skipped heals return (0, nil).
+func healStaleEmbeddingsSidecar(of *orgmcp.OrgFile, file string) (int, error) {
+	if os.Getenv("ORG_MCP_AUTO_EMBED") == "off" {
+		return 0, nil
+	}
+	embeddingsFile := orgmcp.ExistingEmbeddingsFileName(file)
+	hashesFile := orgmcp.ExistingEmbeddingsHashesFileName(file)
+	embInfo, err := os.Stat(embeddingsFile)
+	if err != nil {
+		return 0, nil
+	}
+	raw, err := os.ReadFile(hashesFile)
+	if err != nil {
+		return 0, nil
+	}
+	var sidecar struct {
+		Model     string `json:"model"`
+		OllamaURL string `json:"ollama_url"`
+	}
+	if err := json.Unmarshal(raw, &sidecar); err != nil {
+		return 0, nil
+	}
+	if sidecar.Model != embeddings.Model() || sidecar.OllamaURL != embeddings.BaseURL() {
+		return 0, nil
+	}
+	if orgInfo, err := os.Stat(file); err != nil || !orgInfo.ModTime().After(embInfo.ModTime()) {
+		return 0, nil
+	}
+
+	stats, err := of.GenerateEmbeddings()
+	if err != nil {
+		return 0, fmt.Errorf("refreshing stale embeddings for %s: %w", file, err)
+	}
+
+	return stats.Generated, nil
+}
+
+// healIndexStaleEmbeddings heals stale embeddings for every
+// registered file in the search scope and returns warning
+// chunks (including a summary of what was healed). Best-effort
+// per file: failures warn and never fail the search.
+func healIndexStaleEmbeddings(ctx context.Context, ix *sqlite.Index, scopePaths, scopeProjects []string) []string {
+	candidates, warnings := healCandidates(ix, scopePaths, scopeProjects)
+	healed, healedFiles := 0, 0
+
+	for _, file := range candidates {
+		of, err := mcp.LoadOrgFile(ctx, file)
+		if err != nil {
+			continue
+		}
+		generated, healErr := healStaleEmbeddingsWithStore(of, file, ix)
+		if healErr != nil {
+			warnings = append(warnings, fmt.Sprintf("Warning: could not refresh stale embeddings for %s: %v (changed items may be excluded from ranking).", file, healErr))
+			continue
+		}
+		if generated == 0 {
+			continue
+		}
+		healed += generated
+		healedFiles++
+	}
+
+	if healed > 0 {
+		warnings = append(warnings, fmt.Sprintf("Healed %d stale embeddings in %d file(s) before searching.", healed, healedFiles))
+	}
+
+	return warnings
+}
+
+// healCandidates selects the registered files in scope: by
+// project label when projects are given, else by path prefix,
+// else every registered file.
+func healCandidates(ix *sqlite.Index, scopePaths, scopeProjects []string) ([]string, []string) {
+	if len(scopeProjects) > 0 {
+		return healCandidatesByProject(ix, scopeProjects)
+	}
+
+	registered, err := ix.RegisteredFiles()
+	if err != nil {
+		return nil, []string{fmt.Sprintf("Warning: could not list registered files for embeddings refresh: %v", err)}
+	}
+	if len(scopePaths) == 0 {
+		return registered, nil
+	}
+
+	candidates := []string{}
+	for _, file := range registered {
+		if matchesAnyPath(file, scopePaths) {
+			candidates = append(candidates, file)
+		}
+	}
+
+	return candidates, nil
+}
+
+func healCandidatesByProject(ix *sqlite.Index, scopeProjects []string) ([]string, []string) {
+	candidates := []string{}
+	warnings := []string{}
+	for _, project := range scopeProjects {
+		projectFiles, err := ix.FilesByProject(project)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("Warning: could not list registered files for embeddings refresh: %v", err))
+			continue
+		}
+		candidates = append(candidates, projectFiles...)
+	}
+
+	return candidates, warnings
+}
+
+func matchesAnyPath(file string, scopePaths []string) bool {
+	for _, p := range scopePaths {
+		abs, err := filepath.Abs(p)
+		if err == nil && (file == abs || strings.HasPrefix(file, abs+string(filepath.Separator))) {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,19 @@
+version: "2"
+sql:
+  - engine: "sqlite"
+    queries: "queries.sql"
+    schema: "schema.sql"
+    gen:
+      go:
+        package: "indexdb"
+        out: "."
+        sql_package: "database/sql"
+        overrides:
+          # Nullable columns scan into our Option[T] instead of
+          # sql.Null*. Option implements sql.Scanner/driver.Valuer
+          # (utils/option/sql.go). Per-column on purpose: a db_type
+          # override would also hit the NOT NULL integer columns.
+          - column: "files.missing"
+            go_type:
+              import: "github.com/p3rtang/org-mcp/utils/option"
+              type: "Option[int64]"

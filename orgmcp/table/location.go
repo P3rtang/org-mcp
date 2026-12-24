@@ -6,6 +6,15 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
+// SetName sets the table's short name (the part after #+NAME:), mirroring
+// codeblock.SetName. Used when a leading #+NAME: line was captured by the
+// caller before the table parser ran.
+func (t *Table) SetName(s string) {
+	if s != "" {
+		t.uid = NewUid(s)
+	}
+}
+
 func (t *Table) Uid() Uid {
 	if t.parent == nil {
 		return t.uid
@@ -16,6 +25,14 @@ func (t *Table) Uid() Uid {
 
 func (t *Table) ParentUid() Uid {
 	return t.parent.Uid()
+}
+
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (t *Table) ParentRender() Render {
+	if t.parent == nil {
+		return nil
+	}
+	return t.parent
 }
 
 func (t *Table) Level() int {
@@ -45,4 +62,34 @@ func (t *Table) Location(table map[Uid]int) (loc int) {
 
 func (t *Table) Path() string {
 	return t.parent.Path() + "/" + t.uid.String()
+}
+
+func (t *Table) TypeName() string { return "table" }
+
+func (t *Table) File() string {
+	if t.parent == nil {
+		return ""
+	}
+	return t.parent.File()
+}
+
+func (t *Table) FileType() SourceFormat {
+	if t.parent == nil {
+		return OrgSourceFormat
+	}
+	return t.parent.FileType()
+}
+
+func (t *Table) Project() string {
+	if t.parent == nil {
+		return ""
+	}
+	return t.parent.Project()
+}
+
+func (t *Table) MarkdownChildIndent() int {
+	if t.parent == nil {
+		return 0
+	}
+	return t.parent.MarkdownChildIndent()
 }

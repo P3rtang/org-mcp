@@ -1,0 +1,7 @@
+* Props
+  :PROPERTIES:
+  :OWNER: alice
+  :NOTE: a;b;c
+  :ID: 33333333
+  :ARROW: x-->y
+  :END:

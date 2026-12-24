@@ -58,7 +58,8 @@ func TestTableComplexScenarios(t *testing.T) {
 			},
 			Expected: []any{"X,Y\na,b\nc,d\ne,f"},
 		},
-		// We expect the tool to omit empty rows completely
+		// All-empty rows are real rows: they stay in the output
+		// (96523290.b10 - they previously vanished from ranges).
 		{
 			Name: "EmptyRowsTable",
 			Input: tools.QueryTableInput{
@@ -69,7 +70,7 @@ func TestTableComplexScenarios(t *testing.T) {
 				}),
 				Path: "./table_test_complex.org",
 			},
-			Expected: []any{"Col1,Col2\na,b\nc,d\ne,f"},
+			Expected: []any{"Col1,Col2\na,b\n,\nc,d\n,\ne,f"},
 		},
 		{
 			Name: "SingleRowTable",

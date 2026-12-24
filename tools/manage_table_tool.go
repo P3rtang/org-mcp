@@ -2,14 +2,17 @@ package tools
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
 	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/option"
 	"github.com/p3rtang/org-mcp/utils/result"
 )
 
@@ -36,10 +39,10 @@ func getTable(ctx context.Context, uid Uid) (*table.Table, error) {
 type TaggedUnion = mcp.GenericOneOf[*ManageTableInputUnion, TableApplicableTool]
 
 type ManageTableInput struct {
-	Items        []TaggedUnion `json:"items" jsonschema:"description=List of table operations to perform. Multiple operations can be performed in a single call."`
-	Path         string        `json:"path,omitempty" jsonschema:"description=The file path to the Org file to modify. It will target the ./.tasks.org by default and you don't have to pass this in unless you want to target a different file.,required=false"`
-	ShowDiff     bool          `json:"show_diff,omitempty" jsonschema:"description=Whether to return the diff of changes made to the file. Can be used to inform you and the user of what changed.,required=false"`
-	ShowAffected *bool         `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include direct neighbors of the affected item as well.,default=true,required=false"`
+	Items        []TaggedUnion       `json:"items" jsonschema:"description=Table operations; several per call (applied sequentially)."`
+	Path         string              `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool                `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,required=false"`
+	ShowAffected option.Option[bool] `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and neighbors) in response.,default=true,required=false"`
 }
 
 type ManageTableInputUnion struct {
@@ -201,12 +204,45 @@ func (u *ManageTableInputUnion) FromJSON(data []byte) error {
 
 type CreateTable struct {
 	Method string   `json:"method" jsonschema:"enum=create"`
-	Uid    Uid      `json:"uid" jsonschema:"description=The uid of the header under which to create the table."`
-	Name   string   `json:"name" jsonschema:"description=The name for the table; becomes the #+NAME: line and completes the table uid together with the header uid."`
-	Header []string `json:"cells" jsonschema:"description=The cell values for the header row of the new table."`
+	Uid    Uid      `json:"uid" jsonschema:"description=Header uid to create the table under."`
+	Name   string   `json:"name" jsonschema:"description=Table name; becomes #+NAME: and completes the table uid."`
+	Header []string `json:"cells" jsonschema:"description=Header-row cell values."`
+}
+
+// validateCells rejects cell values that would corrupt the table
+// on disk: a newline is written verbatim by the renderer and then
+// re-parses as a separate line, silently losing data. (`|` is fine:
+// the renderer escapes it as \vert{} and the parser unescapes it.)
+func validateCells(cells []string) error {
+	for _, cell := range cells {
+		if strings.Contains(cell, "\n") {
+			return fmt.Errorf(INVALID_TABLE_CELL, cell)
+		}
+	}
+	return nil
+}
+
+// validateCellCount rejects rows carrying more cells than the
+// table has columns: the extras cannot render (the header row
+// defines the width) and would be silently lost on write-back.
+func validateCellCount(uid Uid, cells []string, t *table.Table) error {
+	if n := len(t.GetHeader().Items()); len(cells) > n {
+		return fmt.Errorf(TOO_MANY_CELLS, len(cells), uid, n)
+	}
+
+	return nil
 }
 
 func (c *CreateTable) Apply(ctx context.Context) (res TableApplyResult) {
+	if res.err = validateCells(c.Header); res.err != nil {
+		return
+	}
+	// An empty/all-blank header renders as stray pipe lines
+	// that do not re-parse as a table.
+	if len(c.Header) == 0 || !slices.ContainsFunc(c.Header, func(cell string) bool { return strings.TrimSpace(cell) != "" }) {
+		res.err = fmt.Errorf(EMPTY_TABLE_HEADER)
+		return
+	}
 	var parent Render
 	parent, res.err = orgmcp.OrgFileFromContext(ctx).Try(func(of *orgmcp.OrgFile) result.Result[Render] {
 		return of.GetUid(c.Uid).OkOr(fmt.Errorf("Could not find %s in the specified org file.", c.Uid))
@@ -230,50 +266,69 @@ func (c *CreateTable) Apply(ctx context.Context) (res TableApplyResult) {
 
 type AddTableRow struct {
 	Method string   `json:"method" jsonschema:"enum=add"`
-	Uid    Uid      `json:"uid" jsonschema:"description=The uid of the table to modify."`
-	Row    int      `json:"row" jsonschema:"description=The row number you want this new element to sit at. Keep in mind this will bump row numbers for every row behind."`
-	Cells  []string `json:"cells" jsonschema:"description=The cell values for the new row."`
+	Uid    Uid      `json:"uid" jsonschema:"description=Table uid."`
+	Row    int      `json:"row" jsonschema:"description=Insert row index (0 = first below header); bumps later rows."`
+	Cells  []string `json:"cells" jsonschema:"description=New row cell values."`
 }
 
 type UpdateTableRow struct {
 	Method string   `json:"method" jsonschema:"enum=update"`
-	Uid    Uid      `json:"uid" jsonschema:"description=The uid of the table to modify."`
-	Row    int      `json:"row" jsonschema:"description=The row number of the table element you want to edit."`
-	Cells  []string `json:"cells" jsonschema:"description=The new cell values for the row."`
+	Uid    Uid      `json:"uid" jsonschema:"description=Table uid."`
+	Row    int      `json:"row" jsonschema:"description=Row index to edit."`
+	Cells  []string `json:"cells" jsonschema:"description=Replacement cell values."`
 }
 
 type RemoveTableRow struct {
 	Method string `json:"method" jsonschema:"enum=remove"`
-	Uid    Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
-	Row    int    `json:"row" jsonschema:"description=The row number of the table element you want to remove. Keep in mind this will bump row numbers for every row behind."`
+	Uid    Uid    `json:"uid" jsonschema:"description=Table uid."`
+	Row    int    `json:"row" jsonschema:"description=Row index to remove; bumps later rows up."`
 }
 
 type AddTableColumn struct {
 	Method  string `json:"method" jsonschema:"enum=add_col"`
-	Uid     Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
+	Uid     Uid    `json:"uid" jsonschema:"description=Table uid."`
 	Col     int    `json:"col" jsonschema:"description=The column number to add the new column at."`
 	Name    string `json:"name" jsonschema:"description=The header name for the new column."`
-	Default string `json:"default,omitempty" jsonschema:"description=The default value for the new column. This is only used in this tool call and not for future rows."`
+	Default string `json:"default,omitempty" jsonschema:"description=Default for existing rows only (not future rows)."`
 }
 
 type UpdateTableColumn struct {
 	Method string `json:"method" jsonschema:"enum=update_col"`
-	Uid    Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
+	Uid    Uid    `json:"uid" jsonschema:"description=Table uid."`
 	Col    int    `json:"col" jsonschema:"description=The column number to update."`
 	Name   string `json:"name" jsonschema:"description=The new header name for the column."`
 }
 
 type RemoveTableColumn struct {
 	Method string `json:"method" jsonschema:"enum=remove_col"`
-	Uid    Uid    `json:"uid" jsonschema:"description=The uid of the table to modify."`
+	Uid    Uid    `json:"uid" jsonschema:"description=Table uid."`
 	Col    int    `json:"col" jsonschema:"description=The column number to remove."`
 }
 
 func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if res.err = validateCells(a.Cells); res.err != nil {
+		return
+	}
+	if a.Row < 0 {
+		res.err = fmt.Errorf(ROW_NEGATIVE, a.Row)
+		return
+	}
+
 	var t *table.Table
 
 	t, res.err = getTable(ctx, a.Uid)
 	if res.err != nil {
+		return
+	}
+
+	if res.err = validateCellCount(a.Uid, a.Cells, t); res.err != nil {
+		return
+	}
+
+	// Inserting at row == content-row count appends; anything
+	// beyond would silently clamp to the end in AddRow.
+	if contentLen := len(t.ContentRows(false)); a.Row > contentLen {
+		res.err = fmt.Errorf(ROW_INSERT_OUT_OF_RANGE, a.Row, a.Uid, contentLen, contentLen)
 		return
 	}
 
@@ -291,10 +346,22 @@ func (a *AddTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 func (u *UpdateTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if res.err = validateCells(u.Cells); res.err != nil {
+		return
+	}
+	if u.Row < 0 {
+		res.err = fmt.Errorf(ROW_NEGATIVE, u.Row)
+		return
+	}
+
 	var t *table.Table
 
 	t, res.err = getTable(ctx, u.Uid)
 	if res.err != nil {
+		return
+	}
+
+	if res.err = validateCellCount(u.Uid, u.Cells, t); res.err != nil {
 		return
 	}
 
@@ -315,6 +382,11 @@ func (u *UpdateTableRow) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 func (r *RemoveTableRow) Apply(ctx context.Context) (res TableApplyResult) {
+	if r.Row < 0 {
+		res.err = fmt.Errorf(ROW_NEGATIVE, r.Row)
+		return
+	}
+
 	var t *table.Table
 
 	t, res.err = getTable(ctx, r.Uid)
@@ -387,25 +459,10 @@ func (r *RemoveTableColumn) Apply(ctx context.Context) (res TableApplyResult) {
 }
 
 var ManageTableTool = mcp.GenericTool[ManageTableInput]{
-	Name: "manage_table",
-	Description: "Add, update or remove rows and columns in a table, or create a new table, within an Org file.\n" +
-		"The method parameter defines the action to take: 'add', 'update', or 'remove' for rows; 'add_col', 'update_col', or 'remove_col' for columns; or 'create' for a new table.\n" +
-		"In these instructions:\n" +
-		"- 'add': Adds a new row at the specified index under the given table uid. Row 0 sits directly below the table header; row numbers refer to content rows only. An out-of-range row appends at the end, with the actual index reported back. Negative index errors.\n" +
-		"- 'update': Updates the cell values of an existing row. Out-of-range errors.\n" +
-		"- 'remove': Removes a row, bumping rows after it. Out-of-range errors.\n" +
-		"- 'add_col': Adds a new column at the given index with an optional default value; out-of-range appends the column at the end.\n" +
-		"- 'update_col': Renames a column heading. Out-of-range errors.\n" +
-		"- 'remove_col': Removes a column from every row.\n" +
-		"- 'create': Creates a new table under a header uid (pass the HEADER uid, not a table uid). Requires 'name' (becomes the #+NAME: line; completes the table uid as parent_uid.name) and 'cells' (the header row of the new table). Creating a second table under the same header is allowed; a name that already exists under that header errors.\n" +
-		"IMPORTANT: The input 'uid' always refers to a table unless method is 'create', which targets a header. Multiple operations can be performed in a single call; each returns its own result chunk. Check the response for per-op errors instead of assuming all operations succeeded.",
+	Name:        "manage_table",
+	Description: "Add/update/remove table rows (add/update/remove), columns (add_col/update_col/remove_col), or create a table (create). uid is the TABLE uid except for create, which takes the HEADER uid plus name (#+NAME: line; table uid = parent_uid.name; duplicate name under that header errors) and cells (new header row). Row 0 is the first content row below the header; negative rows error. add inserts at row (row equal to the content-row count appends; beyond errors); add_col inserts at col (col equal to the column count appends; beyond errors); update/remove/update_col out-of-range errors. Column names must be non-empty and unique; a row may carry at most as many cells as the table has columns. Ops run sequentially in one call, one result chunk each." + batchBestEffortNote + " Check per-op errors, don't assume all succeeded. Row indices are live within the call (inserting or removing rows re-numbers later rows immediately), so address removals bottom-up.",
 	Callback: func(ctx context.Context, input ManageTableInput, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		ctx = orgFile.OrgFileToContext(ctx)
@@ -417,11 +474,14 @@ var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 			res := i.Value.Apply(ctx)
 
 			if res.err != nil {
-				resp = append(resp, res.err)
+				// Append the message, not the error value: a raw error
+				// marshals to {} over JSON (unexported fields only).
+				resp = append(resp, res.err.Error())
 			} else if res.raw != "" {
 				resp = append(resp, res.raw)
 			} else if res.rows != nil {
 				b := strings.Builder{}
+				w := csv.NewWriter(&b)
 				l := len(res.rows[0].Items())
 
 				for _, row := range res.rows {
@@ -432,8 +492,12 @@ var ManageTableTool = mcp.GenericTool[ManageTableInput]{
 					items := make([]string, l)
 					copy(items, row.Items())
 
-					fmt.Fprintf(&b, "%s\n", strings.Join(items, ","))
+					// Proper CSV quoting, matching query_table:
+					// cells containing commas/quotes must not
+					// look like extra columns.
+					_ = w.Write(items)
 				}
+				w.Flush()
 				resp = append(resp, b.String())
 			}
 		}

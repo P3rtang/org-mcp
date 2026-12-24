@@ -2,13 +2,13 @@
   :PROPERTIES:
   :ID: 11111111
   :END:
+  #+NAME: table_82140322
+  #+TYPE: 
   | Lang   | Purpose   | Lines |
   |--------+-----------+-------|
   | python | scripting | 3     |
   | go     | services  | 5     |
   | rust   | systems   | 4     |
-  #+NAME: table_82140322
-  #+TYPE: 
 * Python utility
   :PROPERTIES:
   :ID: 22222222

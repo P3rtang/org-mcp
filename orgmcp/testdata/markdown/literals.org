@@ -1,0 +1,2 @@
+* URLs
+  See https://example.com/a and https://example.org/b.

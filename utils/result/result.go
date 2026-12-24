@@ -136,3 +136,20 @@ func (r Result[T]) Try[U any](fn func(T) Result[U]) Result[U] {
 
 	return fn(r.value)
 }
+
+// Collect combines independent results into one: Ok of all values in
+// order, or the first Err encountered. This is the combinator Try
+// cannot express — Try chains dependent steps where each output feeds
+// the next, while Collect gathers unrelated fallible computations
+// (e.g. marshaling several lists) without threading state through
+// closures.
+func Collect[T any](results []Result[T]) Result[[]T] {
+	values := make([]T, 0, len(results))
+	for _, r := range results {
+		if r.IsErr() {
+			return Err[[]T](r.err)
+		}
+		values = append(values, r.value)
+	}
+	return Ok(values)
+}

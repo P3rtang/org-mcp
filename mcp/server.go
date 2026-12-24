@@ -4,19 +4,41 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/p3rtang/org-mcp/orgmcp/sqlite"
 )
 
 type FuncOptions struct {
 	DefaultPath string
+	Workspace   string
 	Logger      *slog.Logger
+}
+
+// ResolvePath maps a tool's path argument to the client workspace.
+// Empty input keeps the configured default; absolute paths are left
+// untouched; relative paths are joined to the workspace when known.
+// An empty workspace preserves the historical cwd-relative behavior for
+// direct callback use/tests.
+func (o FuncOptions) ResolvePath(path string) string {
+	if path == "" {
+		if o.Workspace != "" && o.DefaultPath != "" && !filepath.IsAbs(o.DefaultPath) {
+			return filepath.Join(o.Workspace, o.DefaultPath)
+		}
+		return o.DefaultPath
+	}
+	if o.Workspace == "" || filepath.IsAbs(path) {
+		return path
+	}
+	return filepath.Join(o.Workspace, path)
 }
 
 type ToolFunc func(map[string]any, FuncOptions) ([]any, error)
@@ -61,12 +83,20 @@ type ServerState struct {
 // Handler is a function that handles a method request
 type Handler func(params json.RawMessage) (any, error)
 
-// NewServer creates a new MCP server
+// NewServer creates a new MCP server rooted at "." (the process
+// cwd). Use NewServerWithWorkspace to pin the workspace root —
+// the directory relative paths and the default .tasks.org
+// resolve against.
 func NewServer(reader io.Reader, sender *MessageSender, logger *slog.Logger) *Server {
-	flag.Parse()
-	workspace := flag.String("workspace", "", "Path to the current workspace, when using relative file paths this is the root directory.")
-	if *workspace == "" {
-		*workspace += "."
+	return NewServerWithWorkspace(reader, sender, logger, "")
+}
+
+// NewServerWithWorkspace creates a new MCP server rooted at the
+// given workspace path ("" or "." = process cwd; an initialize-
+// reported client workspace overrides "." — see handleInitialize).
+func NewServerWithWorkspace(reader io.Reader, sender *MessageSender, logger *slog.Logger, workspace string) *Server {
+	if workspace == "" {
+		workspace = "."
 	}
 
 	return &Server{
@@ -76,7 +106,7 @@ func NewServer(reader io.Reader, sender *MessageSender, logger *slog.Logger) *Se
 		state: ServerState{
 			Initialized: false,
 		},
-		workspace: *workspace,
+		workspace: workspace,
 		tools:     map[string]McpTool{},
 	}
 }
@@ -151,12 +181,22 @@ func (s *Server) handleToolCall(ctx context.Context, id any, params json.RawMess
 
 	s.log.Debug("Tool call: %s with arguments %v", toolCall.Name, toolCall.Arguments)
 
-	default_path := s.workspace + "/.tasks.org"
+	workspace := s.workspace
+	if abs, err := filepath.Abs(workspace); err == nil {
+		workspace = abs
+	}
+	default_path := filepath.Join(workspace, ".tasks.org")
+	if _, err := os.Stat(default_path); os.IsNotExist(err) {
+		markdownPath := filepath.Join(workspace, ".tasks.md")
+		if _, mdErr := os.Stat(markdownPath); mdErr == nil {
+			default_path = markdownPath
+		}
+	}
 
 	if tool := s.tools[toolCall.Name]; tool != nil {
 		startTime := time.Now()
 
-		resp, error := tool.Execute(ctx, toolCall.Arguments, FuncOptions{DefaultPath: default_path, Logger: s.log})
+		resp, error := tool.Execute(ctx, toolCall.Arguments, FuncOptions{DefaultPath: default_path, Workspace: workspace, Logger: s.log})
 
 		if error != nil {
 			s.log.Warn(fmt.Sprintf("Tool error: %v", error))
@@ -189,6 +229,23 @@ func (s *Server) handleInitialize(id any, params json.RawMessage) {
 	}
 	// a client that sends no clientInfo gets only the base instructions
 	json.Unmarshal(params, &req)
+
+	// Workspace resolution: an explicit -workspace flag wins; else
+	// the client's reported workspace (VS Code launches servers
+	// with cwd = install dir, so cwd is unreliable there). The
+	// resolved root also drives the index project label.
+	if ws := workspaceFromInitializeParams(params); ws != "" && (s.workspace == "" || s.workspace == ".") {
+		s.workspace = ws
+	}
+	if abs, err := filepath.Abs(s.workspace); err == nil {
+		sqlite.SetWorkspaceRootOverride(abs)
+		sqlite.SetProjectNameOverride(filepath.Base(abs))
+		// Workspace .env (VS Code launches the server with cwd =
+		// install dir, so the startup load may have missed it).
+		// Existing environment variables win.
+		LoadDotEnvFile(abs)
+	}
+	s.autoRefreshEmbeddings()
 
 	encodedTools := map[string]EncodeTool{}
 	for name, tool := range s.tools {
