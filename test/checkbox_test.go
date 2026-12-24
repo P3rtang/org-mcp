@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	. "github.com/p3rtang/org-mcp/orgmcp"
+	"github.com/p3rtang/org-mcp/utils/reader"
 )
 
 // TestBulletToggleCheckbox tests toggling checkbox state from Unchecked to Checked
@@ -33,7 +34,7 @@ func TestBulletToggleCheckbox(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Parse the bullet from string
-			bulletOpt := NewBulletFromString(tt.input)
+			bulletOpt := NewBulletFromReader(reader.NewFromString(tt.input + "\n"))
 			if bulletOpt.IsNone() {
 				t.Fatalf("expected BulletFromString to parse successfully")
 			}
@@ -79,7 +80,7 @@ func TestBulletCompleteCheckbox(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Parse the bullet from string
-			bulletOpt := NewBulletFromString(tt.input)
+			bulletOpt := NewBulletFromReader(reader.NewFromString(tt.input + "\n"))
 			if bulletOpt.IsNone() {
 				t.Fatalf("expected BulletFromString to parse successfully")
 			}
@@ -130,7 +131,7 @@ func TestBulletHasCheckbox(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Parse the bullet from string
-			bulletOpt := NewBulletFromString(tt.input)
+			bulletOpt := NewBulletFromReader(reader.NewFromString(tt.input + "\n"))
 			if bulletOpt.IsNone() {
 				t.Fatalf("expected BulletFromString to parse successfully")
 			}
@@ -190,14 +191,14 @@ func TestHeaderToggleCheckboxByIndex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Create header with bullet children
-			header := NewHeaderFromString("* Test header", nil).Unwrap()
+			header := NewHeaderFromReader(reader.NewFromString("* Test header" + "\n")).Unwrap()
 
 			// Add bullet children
 			for _, bulletStr := range tt.initialBullets {
-				bulletOpt := NewBulletFromString("* " + bulletStr)
+				bulletOpt := NewBulletFromReader(reader.NewFromString("* " + bulletStr + "\n"))
 				if bulletOpt.IsSome() {
 					bullet := bulletOpt.Unwrap()
-					header.AddChild(&bullet)
+					header.AddChild(bullet)
 				}
 			}
 
@@ -270,14 +271,14 @@ func TestHeaderCompleteCheckboxByIndex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Create header with bullet children
-			header := NewHeaderFromString("* Test header", nil).Unwrap()
+			header := NewHeaderFromReader(reader.NewFromString("* Test header" + "\n")).Unwrap()
 
 			// Add bullet children
 			for _, bulletStr := range tt.initialBullets {
-				bulletOpt := NewBulletFromString("* " + bulletStr)
+				bulletOpt := NewBulletFromReader(reader.NewFromString("* " + bulletStr + "\n"))
 				if bulletOpt.IsSome() {
 					bullet := bulletOpt.Unwrap()
-					header.AddChild(&bullet)
+					header.AddChild(bullet)
 				}
 			}
 
@@ -311,7 +312,7 @@ func TestCheckboxToggleRenderConsistency(t *testing.T) {
 	os.Stderr, _ = os.OpenFile("/dev/null", os.O_WRONLY, 0644)
 
 	// Create a bullet with Unchecked state
-	bulletOpt := NewBulletFromString("* [ ] Test bullet")
+	bulletOpt := NewBulletFromReader(reader.NewFromString("* [ ] Test bullet" + "\n"))
 	if bulletOpt.IsNone() {
 		t.Fatalf("expected BulletFromString to parse successfully")
 	}
@@ -352,7 +353,7 @@ func TestCheckboxCompleteRenderConsistency(t *testing.T) {
 	os.Stderr, _ = os.OpenFile("/dev/null", os.O_WRONLY, 0644)
 
 	// Create a bullet with Unchecked state
-	bulletOpt := NewBulletFromString("* [ ] Test bullet")
+	bulletOpt := NewBulletFromReader(reader.NewFromString("* [ ] Test bullet" + "\n"))
 	if bulletOpt.IsNone() {
 		t.Fatalf("expected BulletFromString to parse successfully")
 	}
@@ -597,7 +598,7 @@ func TestCheckboxEdgeCases(t *testing.T) {
 	os.Stderr, _ = os.OpenFile("/dev/null", os.O_WRONLY, 0644)
 
 	t.Run("Empty header children list", func(t *testing.T) {
-		header := NewHeaderFromString("* Empty header", nil).Unwrap()
+		header := NewHeaderFromReader(reader.NewFromString("* Empty header" + "\n")).Unwrap()
 
 		// Should fail gracefully
 		_, err := header.ToggleCheckboxByIndex(0)
@@ -612,12 +613,12 @@ func TestCheckboxEdgeCases(t *testing.T) {
 	})
 
 	t.Run("Negative index", func(t *testing.T) {
-		header := NewHeaderFromString("* Test header", nil).Unwrap()
+		header := NewHeaderFromReader(reader.NewFromString("* Test header" + "\n")).Unwrap()
 
-		bulletOpt := NewBulletFromString("* [ ] Test bullet")
+		bulletOpt := NewBulletFromReader(reader.NewFromString("* [ ] Test bullet" + "\n"))
 		if bulletOpt.IsSome() {
 			bullet := bulletOpt.Unwrap()
-			header.AddChild(&bullet)
+			header.AddChild(bullet)
 		}
 
 		// Should fail on negative index
@@ -633,11 +634,11 @@ func TestCheckboxEdgeCases(t *testing.T) {
 	})
 
 	t.Run("Non-bullet child in header", func(t *testing.T) {
-		header := NewHeaderFromString("* Test header", nil).Unwrap()
+		header := NewHeaderFromReader(reader.NewFromString("* Test header" + "\n")).Unwrap()
 
 		// Add a sub-header instead of a bullet
-		subheader := NewHeaderFromString("** Subheader", nil).Unwrap()
-		header.AddChild(&subheader)
+		subheader := NewHeaderFromReader(reader.NewFromString("** Subheader" + "\n")).Unwrap()
+		header.AddChild(subheader)
 
 		// Should fail because child is not a bullet
 		_, err := header.ToggleCheckboxByIndex(0)

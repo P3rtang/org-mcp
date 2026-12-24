@@ -1,0 +1,13 @@
+* Blocks
+  :PROPERTIES:
+  :ID: 99999999
+  :END:
+  #+NAME: sample-code
+  #+BEGIN_SRC go
+  fmt.Println("hi")
+  #+END_SRC
+  #+NAME: sample-table
+  #+TYPE: Name=text,Count=int
+  | Name | Count |
+  |------+-------|
+  | a    | 1     |

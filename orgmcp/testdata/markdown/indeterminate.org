@@ -1,0 +1,8 @@
+* Checklist
+  :PROPERTIES:
+  :ID: 55555555
+  :END:
+  - [ ] unchecked
+  - [x] checked
+  - [-] half
+  - [o] circle

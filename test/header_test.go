@@ -7,6 +7,7 @@ import (
 
 	. "github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/reader"
 )
 
 func TestHeaderFromString(t *testing.T) {
@@ -17,7 +18,7 @@ func TestHeaderFromString(t *testing.T) {
 	expectedStatus := RenderStatus(Todo)
 	expectedContent := "Example"
 
-	header := NewHeaderFromString(input, nil).Unwrap()
+	header := NewHeaderFromReader(reader.NewFromString(input + "\n")).Unwrap()
 
 	if header.Level() != expectedLevel {
 		t.Errorf("expected level %d, got %d", expectedLevel, header.Level())
@@ -32,7 +33,7 @@ func TestHeaderFromString(t *testing.T) {
 	}
 
 	builder := strings.Builder{}
-	header.Render(&builder, -1)
+	header.Render(&builder, 0)
 
 	if strings.TrimSpace(builder.String()) != input {
 		t.Errorf("expected rendered output '%s', got '%s'", input, builder.String())
@@ -88,7 +89,7 @@ func TestHeaderProgress(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			header := NewHeaderFromString(tt.input, nil).Unwrap()
+			header := NewHeaderFromReader(reader.NewFromString(tt.input + "\n")).Unwrap()
 
 			if tt.shouldHaveProgress {
 				if header.Progress.IsNone() {
@@ -149,7 +150,7 @@ func TestHeaderProgressCheckProgress(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			header := NewHeaderFromString(tt.input, nil).Unwrap()
+			header := NewHeaderFromReader(reader.NewFromString(tt.input + "\n")).Unwrap()
 			progress := header.CheckProgress()
 
 			if tt.shouldReturnProgress {

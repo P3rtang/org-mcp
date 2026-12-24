@@ -1,0 +1,95 @@
+{
+  "name": "org-mcp-search",
+  "displayName": "Org MCP Search",
+  "description": "Select a basket of Org/Markdown files and semantically search their embeddings through the org-mcp CLI.",
+  "version": "0.1.0",
+  "publisher": "p3rtang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onView:orgMcpSearch.view",
+    "onCommand:orgMcpSearch.addCurrentFile",
+    "onCommand:orgMcpSearch.addFiles",
+    "onCommand:orgMcpSearch.addFolder",
+    "onCommand:orgMcpSearch.searchBasket"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "org-mcp-search",
+          "title": "Org MCP Search",
+          "icon": "media/org-mcp.svg"
+        }
+      ]
+    },
+    "views": {
+      "org-mcp-search": [
+        {
+          "id": "orgMcpSearch.view",
+          "name": "Basket Search",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "orgMcpSearch.addCurrentFile",
+        "title": "Org MCP: Add Current File to Basket"
+      },
+      {
+        "command": "orgMcpSearch.addFiles",
+        "title": "Org MCP: Add Files to Basket"
+      },
+      {
+        "command": "orgMcpSearch.addFolder",
+        "title": "Org MCP: Add Folder to Basket"
+      },
+      {
+        "command": "orgMcpSearch.searchBasket",
+        "title": "Org MCP: Search Basket"
+      }
+    ],
+    "configuration": {
+      "title": "Org MCP Search",
+      "properties": {
+        "orgMcpSearch.binaryPath": {
+          "type": "string",
+          "default": "org-mcp",
+          "description": "Path to the org-mcp CLI binary."
+        },
+        "orgMcpSearch.limit": {
+          "type": "number",
+          "default": 10,
+          "minimum": 1,
+          "description": "Maximum number of search results."
+        },
+        "orgMcpSearch.embeddingMethod": {
+          "type": "string",
+          "enum": [
+            "depth1",
+            "node"
+          ],
+          "default": "depth1",
+          "description": "Embedding scoring method passed to org-mcp search."
+        },
+        "orgMcpSearch.autoIndexOnAdd": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically generate/update embeddings when files are added to the basket."
+        },
+        "orgMcpSearch.rerank": {
+          "type": "boolean",
+          "default": false,
+          "description": "Rerank a wider candidate shortlist before showing results (uses ORG_MCP_RERANK_* configuration)."
+        }
+      }
+    }
+  }
+}

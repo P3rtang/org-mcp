@@ -26,10 +26,31 @@ type WithChildren interface {
 type RenderBase interface {
 	Uid() Uid
 	ParentUid() Uid
+	// TypeName is the item's stable, consumer-facing type name
+	// ("header", "bullet", "text", "table", "codeblock", "file") —
+	// never a Go type string. The SQLite index category set mirrors
+	// these names (minus "file" for the root).
+	TypeName() string
 	Level() int
 	IndentLevel() int
 	Location(table map[Uid]int) int
 	Path() string
+	// File is the path of the org file this item belongs to ("" when the
+	// item is detached from any file). Implementations walk the parent
+	// chain to the OrgFile root, mirroring Path().
+	File() string
+	// FileType is the source format of the owning OrgFile root. Leaf
+	// implementations walk the parent chain like File() and fall back to
+	// OrgSourceFormat when detached.
+	FileType() SourceFormat
+	// Project is the index project label attached to the owning OrgFile
+	// root (empty unless populated by search_memory); leaf implementations
+	// walk the parent chain like File().
+	Project() string
+	// MarkdownChildIndent is the indentation for child blocks in Markdown
+	// output. Root/header bodies render flush-left (0); each bullet level
+	// adds two spaces. Implementations walk the parent chain like File().
+	MarkdownChildIndent() int
 
 	Status() RenderStatus
 	CheckProgress() option.Option[Progress]
@@ -41,15 +62,70 @@ type RenderOrg interface {
 	Render(builder *strings.Builder, depth int)
 }
 
+// MarkdownContentWriter writes item text content for Markdown
+// output and carries the render's tracking detail. The concrete
+// writer lives with the Org renderer (orgmcp.MarkdownWriter);
+// leaf packages (table, codeblock) depend only on this interface.
+// KeepTracking reports whether tracking comments (IDs, block
+// names, schedules) are emitted at the writer's detail level.
+type MarkdownContentWriter interface {
+	WriteContent(builder *strings.Builder, content string)
+	KeepTracking() bool
+	Detail() MarkdownDetail
+}
+
+// FullMarkdownWriter is the verbatim, full-detail writer used by
+// leaf items' plain RenderMarkdown entry points.
+type FullMarkdownWriter struct{}
+
+func (FullMarkdownWriter) WriteContent(builder *strings.Builder, content string) {
+	builder.WriteString(content)
+}
+
+func (FullMarkdownWriter) KeepTracking() bool { return true }
+
+func (FullMarkdownWriter) Detail() MarkdownDetail { return MarkdownDetailFull }
+
 type RenderMarkdown interface {
 	RenderBase
 	RenderMarkdown(builder *strings.Builder, depth int)
+	// RenderMarkdownWithWriter renders the item as Markdown through
+	// the given writer. Parent renderers dispatch through this
+	// method polymorphically — each item type handles its own
+	// content conversion and tracking detail — instead of callers
+	// type-asserting on concrete items.
+	RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter)
 }
 
 type Render interface {
 	Printable
 	RenderMarkdown
 	WithChildren
+}
+
+// CountNonBlankSiblings counts a parent's non-blank children.
+// Positional UIDs (bullets .b<n>, text .t<n>, codeblocks .c<n>)
+// index among these, so BlankLine items — tracked under their own
+// .n<n> counter — never shift the UIDs of real content items.
+func CountNonBlankSiblings(parent Render) int {
+	n := 0
+	for _, child := range parent.Children() {
+		if child.TypeName() != "blank" {
+			n++
+		}
+	}
+	return n
+}
+
+// CountBlankSiblings counts a parent's BlankLine children.
+func CountBlankSiblings(parent Render) int {
+	n := 0
+	for _, child := range parent.Children() {
+		if child.TypeName() == "blank" {
+			n++
+		}
+	}
+	return n
 }
 
 // Printable is the subset of Render that column printing reads, composed

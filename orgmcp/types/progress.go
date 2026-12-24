@@ -5,7 +5,6 @@ import (
 	"github.com/p3rtang/org-mcp/utils/option"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 type Progress struct {
@@ -19,38 +18,24 @@ func NewProgress(done option.Option[bool]) Progress {
 }
 
 func ProgressFromString(str string) option.Option[Progress] {
-	complete := ""
-	total := ""
-	seenSlash := false
-
-	if !strings.HasPrefix(str, "[") || !strings.HasSuffix(str, "]") {
+	if len(str) < 5 || !strings.HasPrefix(str, "[") || !strings.HasSuffix(str, "]") {
 		return option.None[Progress]()
 	}
 
-	for _, char := range str {
-		if unicode.IsDigit(char) {
-			if seenSlash {
-				total += string(char)
-			} else {
-				complete += string(char)
-			}
-		}
-
-		if char == '/' {
-			seenSlash = true
-		}
-	}
-
-	if !seenSlash {
+	parts := strings.Split(str[1:len(str)-1], "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
 		return option.None[Progress]()
 	}
 
-	totalInt, _ := strconv.ParseInt(total, 0, 0)
-	completeInt, _ := strconv.ParseInt(complete, 0, 0)
+	complete, completeErr := strconv.Atoi(parts[0])
+	total, totalErr := strconv.Atoi(parts[1])
+	if completeErr != nil || totalErr != nil || complete < 0 || total < 0 {
+		return option.None[Progress]()
+	}
 
 	return option.Some(Progress{
-		Total:    int(totalInt),
-		Complete: int(completeInt),
+		Total:    total,
+		Complete: complete,
 	})
 }
 

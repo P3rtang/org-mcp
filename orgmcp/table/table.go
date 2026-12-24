@@ -31,9 +31,21 @@ type Table struct {
 	parent Render
 	types  string
 
-	columns int
-	header  TableRow
-	rows    []TableRow
+	columns    int
+	header     TableRow
+	rows       []TableRow
+	alignments []string
+}
+
+// SetMarkdownAlignments records the per-column alignment from a Markdown
+// table delimiter row ("left", "right", "center", or "" for default).
+func (t *Table) SetMarkdownAlignments(alignments []string) {
+	t.alignments = append([]string(nil), alignments...)
+}
+
+// MarkdownAlignments returns the recorded Markdown column alignments.
+func (t *Table) MarkdownAlignments() []string {
+	return append([]string(nil), t.alignments...)
 }
 
 func NewTable(name string, header []string) *Table {
@@ -41,11 +53,11 @@ func NewTable(name string, header []string) *Table {
 		uid:     NewUid(name),
 		columns: len(header),
 		header: &ContentRow{
-			cells: header,
+			cells: escapePipe(header),
 		},
 		rows: []TableRow{
 			&ContentRow{
-				cells: header,
+				cells: escapePipe(header),
 			},
 			&DividerRow{},
 		},
@@ -83,6 +95,11 @@ func (t *Table) GetTypes() string {
 	return t.types
 }
 
+// SetTypes sets the table's #+TYPE: metadata hint row.
+func (t *Table) SetTypes(types string) {
+	t.types = types
+}
+
 // Assert Table is a Render interface
 var _ Render = (*Table)(nil)
 
@@ -99,7 +116,11 @@ type ContentRow struct {
 }
 
 func NewContentRow(cells []string) ContentRow {
-	return ContentRow{cells}
+	// Escape pipes here too: setCells (the parser/update path)
+	// already escapes, but constructing rows directly bypassed it
+	// and wrote raw `|` cell values into the file, corrupting the
+	// table on reparse.
+	return ContentRow{escapePipe(cells)}
 }
 
 func (tr *ContentRow) ColWidths() (widths []int) {
@@ -114,10 +135,11 @@ func (tr *ContentRow) Items() []string {
 	return tr.cells
 }
 
+// HasContent reports whether the row is a content row at all
+// (as opposed to a divider): a row of empty cells still occupies
+// a row index, so it counts — only zero-cell rows don't.
 func (tr *ContentRow) HasContent() bool {
-	return slice.Any(tr.cells, func(str string) bool {
-		return str != ""
-	})
+	return len(tr.cells) > 0
 }
 
 func (tr *ContentRow) setCells(cells []string) {

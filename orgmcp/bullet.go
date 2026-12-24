@@ -10,7 +10,7 @@ import (
 	"github.com/p3rtang/org-mcp/utils/reader"
 	"github.com/p3rtang/org-mcp/utils/slice"
 
-	// "os"
+	"os"
 	"slices"
 	"strings"
 )
@@ -21,6 +21,8 @@ const (
 	NoCheck BulletStatus = iota
 	Unchecked
 	Checked
+	Indeterminate
+	IndeterminateCircle
 )
 
 func NewBulletStatus(str string) BulletStatus {
@@ -31,8 +33,42 @@ func NewBulletStatus(str string) BulletStatus {
 		fallthrough
 	case "check":
 		return Checked
+	case "indeterminate":
+		return Indeterminate
+	case "indeterminatecircle":
+		return IndeterminateCircle
 	default:
 		return NoCheck
+	}
+}
+
+func bulletCheckboxStatus(marker byte) (BulletStatus, bool) {
+	switch marker {
+	case ' ':
+		return Unchecked, true
+	case 'x', 'X':
+		return Checked, true
+	case '-':
+		return Indeterminate, true
+	case 'o', 'O':
+		return IndeterminateCircle, true
+	default:
+		return NoCheck, false
+	}
+}
+
+func bulletCheckboxMarker(status BulletStatus) string {
+	switch status {
+	case Unchecked:
+		return "[ ]"
+	case Checked:
+		return "[x]"
+	case Indeterminate:
+		return "[-]"
+	case IndeterminateCircle:
+		return "[o]"
+	default:
+		return ""
 	}
 }
 
@@ -41,7 +77,46 @@ type bulletPrefix string
 const (
 	Star bulletPrefix = "*"
 	Dash bulletPrefix = "-"
+	Plus bulletPrefix = "+"
 )
+
+// configuredBulletPrefix resolves a bullet-marker env var:
+// "star"/"*" and "dash"/"-" force that marker, "keep" keeps the
+// marker a bullet already has (the caller decides the fallback
+// for brand-new bullets), and unset/unknown values fall back to
+// the category default. Bullets parsed from a file always keep
+// their source marker regardless — these settings only affect
+// bullets the tools create or convert.
+func configuredBulletPrefix(envVar string, fallback bulletPrefix) (bulletPrefix, bool) {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(envVar))) {
+	case "dash", "-":
+		return Dash, false
+	case "star", "*":
+		return Star, false
+	case "keep":
+		return fallback, true
+	default:
+		return fallback, false
+	}
+}
+
+// plainBulletPrefix is the marker for newly created plain
+// (checkbox=None) bullets. The default Star marker is
+// deliberate: it visually distinguishes plain bullets from
+// checkbox bullets. ORG_MCP_PLAIN_BULLET_MARKER=dash gives
+// uniform Dash markers instead.
+func plainBulletPrefix() bulletPrefix {
+	prefix, _ := configuredBulletPrefix("ORG_MCP_PLAIN_BULLET_MARKER", Star)
+	return prefix
+}
+
+// checkboxBulletPrefix is the marker for newly created or newly
+// checked bullets, from ORG_MCP_CHECKBOX_BULLET_MARKER (default
+// Dash).
+func checkboxBulletPrefix() bulletPrefix {
+	prefix, _ := configuredBulletPrefix("ORG_MCP_CHECKBOX_BULLET_MARKER", Dash)
+	return prefix
+}
 
 type Bullet struct {
 	checkbox BulletStatus
@@ -49,6 +124,7 @@ type Bullet struct {
 	prefix   bulletPrefix
 	index    int
 	location int
+	literal  bool
 
 	parent   o.Option[Render]
 	children []Render
@@ -66,7 +142,7 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 		return o.None[*Bullet]()
 	}
 
-	str := strings.TrimLeft(string(line), " ")
+	str := strings.TrimLeft(string(line), " \t")
 
 	if len(str) < 2 {
 		return o.None[*Bullet]()
@@ -82,16 +158,12 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 	}
 
 	if len(str) > 4 && str[2] == '[' && str[4] == ']' {
-		bullet.checkbox = Unchecked
-
-		switch str[3] {
-		case 'X':
-			fallthrough
-		case 'x':
-			bullet.checkbox = Checked
+		if status, ok := bulletCheckboxStatus(str[3]); ok {
+			bullet.checkbox = status
+			bullet.content = strings.TrimSpace(str[5:])
+		} else {
+			bullet.content = strings.TrimSpace(str[2:])
 		}
-
-		bullet.content = strings.TrimSpace(str[5:])
 	} else {
 		bullet.content = strings.TrimSpace(str[2:])
 	}
@@ -99,51 +171,18 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 	return option.Some(&bullet)
 }
 
-func NewBulletFromString(str string) o.Option[Bullet] {
-	bullet := Bullet{}
-
-	if str[1] != ' ' {
-		return o.None[Bullet]()
-	}
-
-	switch str[0] {
-	case '*':
-		bullet.prefix = Star
-	case '-':
-		bullet.prefix = Dash
-	default:
-		panic("unreachable")
-	}
-
-	if str[2] == '[' && str[4] == ']' {
-		bullet.checkbox = Unchecked
-
-		switch str[3] {
-		case 'X':
-			fallthrough
-		case 'x':
-			bullet.checkbox = Checked
-		}
-
-		bullet.content = strings.TrimSpace(str[5:])
-	} else {
-		bullet.content = strings.TrimSpace(str[2:])
-	}
-
-	return o.Some(bullet)
-}
-
 func NewBullet(parent Render, status BulletStatus) *Bullet {
-	prefix := Dash
+	prefix := checkboxBulletPrefix()
 	if status == NoCheck {
-		prefix = Star
+		prefix = plainBulletPrefix()
 	}
 
 	bullet := &Bullet{
-		index:    len(parent.Children()),
+		index:    CountNonBlankSiblings(parent),
 		parent:   o.Some(parent),
 		prefix:   prefix,
 		checkbox: status,
+		literal:  true,
 	}
 
 	parent.AddChildren(bullet)
@@ -157,16 +196,17 @@ func (b *Bullet) SetIndex(idx int) {
 
 func (b *Bullet) SetContent(content string) {
 	b.content = content
+	b.literal = true
 }
 
 func (b *Bullet) CheckProgress() o.Option[Progress] {
 	switch b.checkbox {
 	case NoCheck:
 		return o.None[Progress]()
-	case Unchecked:
-		return o.Some(NewProgress(o.Some(false)))
 	case Checked:
 		return o.Some(NewProgress(o.Some(true)))
+	case Unchecked, Indeterminate, IndeterminateCircle:
+		return o.Some(NewProgress(o.Some(false)))
 	default:
 		panic("unreachable")
 	}
@@ -176,17 +216,14 @@ func (b *Bullet) Render(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat(" ", b.IndentLevel()))
 
 	// Render checkbox status
-	switch b.checkbox {
-	case NoCheck:
+	if b.checkbox == NoCheck {
 		fmt.Fprintf(builder, "%s ", string(b.prefix))
-	case Unchecked:
-		fmt.Fprintf(builder, "%s [ ] ", string(b.prefix))
-	case Checked:
-		fmt.Fprintf(builder, "%s [x] ", string(b.prefix))
+	} else {
+		fmt.Fprintf(builder, "%s %s ", string(b.prefix), bulletCheckboxMarker(b.checkbox))
 	}
 
 	// Render content
-	builder.WriteString(b.content)
+	OrgWriter{}.WriteContent(builder, b.content)
 	builder.WriteRune('\n')
 
 	if depth == 0 {
@@ -267,7 +304,7 @@ func (b *Bullet) SetParent(render Render) error {
 		return nil
 	}
 
-	b.index = len(render.Children())
+	b.index = CountNonBlankSiblings(render)
 	b.parent = option.Some(render)
 
 	return nil
@@ -275,7 +312,7 @@ func (b *Bullet) SetParent(render Render) error {
 
 func (b *Bullet) RemoveChildren(uids ...Uid) error {
 	b.children = slice.Filter(b.children, func(r Render) bool {
-		return slices.Contains(uids, b.Uid())
+		return !slices.Contains(uids, r.Uid())
 	})
 
 	return nil
@@ -310,21 +347,54 @@ func (b *Bullet) ParentUid() Uid {
 	}).UnwrapOr(NewUid(0))
 }
 
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (b *Bullet) ParentRender() Render {
+	if parent, ok := b.parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
+func (b *Bullet) FileType() FileType {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.FileType()
+	}
+	return OrgFileType
+}
+
+func (b *Bullet) Project() string {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.Project()
+	}
+	return ""
+}
+
+func (b *Bullet) MarkdownChildIndent() int {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.MarkdownChildIndent() + 2
+	}
+	return 2
+}
+
 func (b *Bullet) SetCheckbox(s BulletStatus) {
 	if s == NoCheck {
 		b.checkbox = NoCheck
-		b.prefix = Star
+		if prefix, keep := configuredBulletPrefix("ORG_MCP_PLAIN_BULLET_MARKER", Star); !keep {
+			b.prefix = prefix
+		}
 	} else {
 		b.checkbox = s
-		b.prefix = Dash
+		if prefix, keep := configuredBulletPrefix("ORG_MCP_CHECKBOX_BULLET_MARKER", Dash); !keep {
+			b.prefix = prefix
+		}
 	}
 }
 
-// ToggleCheckbox toggles the checkbox state between Unchecked and Checked
-// Only works for bullets that already have a checkbox (not NoCheck)
+// ToggleCheckbox toggles the checkbox state between Unchecked and Checked.
+// Indeterminate variants become Checked when explicitly toggled.
 func (b *Bullet) ToggleCheckbox() {
 	switch b.checkbox {
-	case Unchecked:
+	case Unchecked, Indeterminate, IndeterminateCircle:
 		b.checkbox = Checked
 	case Checked:
 		b.checkbox = Unchecked
@@ -350,6 +420,8 @@ func (b *Bullet) Status() RenderStatus {
 		return "UNCHECKED"
 	case Checked:
 		return "CHECKED"
+	case Indeterminate, IndeterminateCircle:
+		return "INDETERMINATE"
 	default:
 		return ""
 	}
@@ -364,11 +436,7 @@ func (b *Bullet) TagList() (list TagList) {
 }
 
 func (b *Bullet) Preview(length int) string {
-	if length < 0 || length >= len(b.content) {
-		return b.content
-	}
-
-	return b.content[:length]
+	return truncatePreview(b.content, length)
 }
 
 func (b *Bullet) Path() string {
@@ -377,4 +445,14 @@ func (b *Bullet) Path() string {
 	}
 
 	return b.Uid().String()
+}
+
+func (b *Bullet) TypeName() string { return "bullet" }
+
+func (b *Bullet) File() string {
+	if parent, ok := b.parent.Split(); ok {
+		return parent.File()
+	}
+
+	return ""
 }

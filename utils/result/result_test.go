@@ -432,6 +432,34 @@ func TestTryWithError(t *testing.T) {
 	}
 }
 
+// TestCollect tests combining independent results
+func TestCollect(t *testing.T) {
+	// all Ok, order preserved
+	got, err := Collect([]Result[int]{Ok(1), Ok(2), Ok(3)}).Split()
+	if err != nil {
+		t.Fatalf("Collect(all ok) err = %v, want nil", err)
+	}
+	if len(got) != 3 || got[0] != 1 || got[1] != 2 || got[2] != 3 {
+		t.Errorf("Collect(all ok) = %v, want [1 2 3]", got)
+	}
+
+	// first error wins
+	testErr := errors.New("boom")
+	got, err = Collect([]Result[int]{Ok(1), Err[int](testErr), Ok(3)}).Split()
+	if !errors.Is(err, testErr) {
+		t.Errorf("Collect(with err) err = %v, want %v", err, testErr)
+	}
+	if got != nil {
+		t.Errorf("Collect(with err) values = %v, want nil", got)
+	}
+
+	// empty input is Ok of an empty (non-nil) slice
+	got, err = Collect([]Result[int]{}).Split()
+	if err != nil || got == nil || len(got) != 0 {
+		t.Errorf("Collect(empty) = %v, %v; want empty non-nil, nil", got, err)
+	}
+}
+
 // ============================================================================
 // GENERIC TYPE TESTS (ensuring generics work with various types)
 // ============================================================================

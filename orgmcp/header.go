@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -41,7 +40,6 @@ func StatusFromString(str string) HeaderStatus {
 func (h *HeaderStatus) UnmarshalJSON(input []byte) error {
 	switch strings.Trim(strings.ToLower(string(input)), "\"") {
 	case "todo":
-		fmt.Fprintf(os.Stderr, "Found todo")
 		*h = Todo
 	case "next":
 		*h = Next
@@ -64,7 +62,7 @@ func (h *HeaderStatus) UnmarshalJSON(input []byte) error {
 }
 
 func (s HeaderStatus) String() string {
-	if s == None {
+	if s == None || s == "" {
 		return ""
 	}
 
@@ -111,6 +109,7 @@ type Header struct {
 	Progress option.Option[Progress]
 	Tags     option.Option[TagList]
 	location int
+	literal  bool
 
 	Parent     option.Option[Render]
 	children   []Render
@@ -130,6 +129,7 @@ func NewHeader(status HeaderStatus, content string) Header {
 		status:   status,
 		Progress: option.None[Progress](),
 		Tags:     option.None[TagList](),
+		literal:  true,
 
 		Parent:    option.None[Render](),
 		children:  []Render{},
@@ -146,17 +146,21 @@ func NewHeader(status HeaderStatus, content string) Header {
 	return header
 }
 
-// TODO: remove str from arguments and parse from reader only (prob make a new constructor)
-func NewHeaderFromString(str string, reader *reader.PeekReader) option.Option[Header] {
-	// fmt.Fprintf(os.Stderr, "Parsing header %s\n", str)
-	if !strings.HasPrefix(str, "*") {
-		return option.None[Header]()
+// NewHeaderFromReader parses one Org header line and its optional trailing
+// schedule/properties drawer directly from the shared reader. No pre-read raw
+// string is threaded in by the caller.
+func NewHeaderFromReader(r *reader.PeekReader) option.Option[*Header] {
+	line, err := r.ReadBytes('\n')
+	if err != nil {
+		return option.None[*Header]()
 	}
 
-	// Trim the line to remove any trailing newline characters
-	str = strings.TrimSpace(str)
+	str := strings.TrimSpace(string(line))
+	if !strings.HasPrefix(str, "*") {
+		return option.None[*Header]()
+	}
 
-	header := Header{
+	header := &Header{
 		childrenUids: map[Uid]bool{},
 	}
 
@@ -175,14 +179,22 @@ func NewHeaderFromString(str string, reader *reader.PeekReader) option.Option[He
 	}
 
 	for end {
+		handled := false
 		if slice.Any(SPECIAL_TOKENS, func(char string) bool { return strings.HasPrefix(part, char) }) {
 			switch part[0] {
 			case '[':
-				header.Progress = ProgressFromString(part)
+				if parsed, ok := ProgressFromString(part).Split(); ok {
+					header.Progress = option.Some(parsed)
+					handled = true
+				}
 			case ':':
-				header.Tags = TagListFromString(part)
+				if parsed, ok := TagListFromString(part).Split(); ok {
+					header.Tags = option.Some(parsed)
+					handled = true
+				}
 			}
-		} else {
+		}
+		if !handled {
 			header.Content += part
 			header.Content += " "
 		}
@@ -193,17 +205,13 @@ func NewHeaderFromString(str string, reader *reader.PeekReader) option.Option[He
 
 	header.Content = strings.TrimSpace(header.Content)
 
-	if reader == nil {
-		return option.Some(header)
-	}
-
-	header.schedule = NewScheduleFromReader(reader).Map(func(s Schedule) Schedule {
-		s.parent = &header
+	header.schedule = NewScheduleFromReader(r).Map(func(s Schedule) Schedule {
+		s.parent = header
 		return s
 	})
 
-	header.properties = NewPropertiesFromReader(reader)
-	header.properties.parent = &header
+	header.properties = NewPropertiesFromReader(r)
+	header.properties.parent = header
 
 	return option.Some(header)
 }
@@ -230,7 +238,12 @@ func (h *Header) AddChildren(render ...Render) error {
 
 func (h *Header) SetParent(render Render) error {
 	h.Parent = option.Some(render)
-	h.level = render.Level() + 1
+	// Keep an explicitly parsed/assigned level (Org stars, Markdown heading
+	// depth, SetLevel, ...) and only derive one for newly created headers
+	// that do not have a level yet.
+	if h.level == 0 {
+		h.level = render.Level() + 1
+	}
 	h.location = len(render.Children())
 
 	return nil
@@ -250,16 +263,17 @@ func (h *Header) Schedule() option.Option[*Schedule] {
 
 func (h *Header) SetContent(c string) {
 	h.Content = c
+	h.literal = true
 }
 
 func (h *Header) Render(builder *strings.Builder, depth int) {
 	builder.WriteString(strings.Repeat("*", h.Level()))
 	builder.WriteString(" ")
-	if h.status != None {
+	if h.status != None && h.status != "" {
 		builder.WriteString(h.status.String())
 		builder.WriteString(" ")
 	}
-	builder.WriteString(h.Content)
+	OrgWriter{}.WriteContent(builder, h.Content)
 
 	h.Progress.Then(func(p Progress) {
 		builder.WriteRune(' ')
@@ -314,7 +328,7 @@ func (h *Header) Render(builder *strings.Builder, depth int) {
 }
 
 func (h *Header) CheckProgress() option.Option[Progress] {
-	if h.Progress.IsNone() && h.status != None {
+	if h.Progress.IsNone() && h.status != None && h.status != "" {
 		return option.Some(NewProgress(option.Some(h.status == Done)))
 	}
 
@@ -406,7 +420,15 @@ func (b *Header) ChildrenRec(depth int) (children []Render) {
 }
 
 func (b *Header) Uid() Uid {
-	return NewUid(b.properties.content["ID"].String())
+	if prop, ok := b.properties.content["ID"]; ok && prop != nil {
+		return NewUid(prop.String())
+	}
+	for key, prop := range b.properties.content {
+		if strings.EqualFold(key, "ID") && prop != nil {
+			return NewUid(prop.String())
+		}
+	}
+	return NewUid("")
 }
 
 // GetParentUid returns the UID of the parent header, if it exists
@@ -415,6 +437,32 @@ func (h *Header) ParentUid() Uid {
 		return r.Uid()
 	}).UnwrapOr(NewUid(0))
 }
+
+// ParentRender returns the parent item for embedding breadcrumb traversal.
+func (h *Header) ParentRender() Render {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent
+	}
+	return nil
+}
+
+// FileType inherits the source format of the owning OrgFile root.
+func (h *Header) FileType() FileType {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent.FileType()
+	}
+	return OrgFileType
+}
+
+// Project inherits the project label attached to the owning OrgFile root.
+func (h *Header) Project() string {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent.Project()
+	}
+	return ""
+}
+
+func (h *Header) MarkdownChildIndent() int { return 0 }
 
 // CreateSubheader creates a new header as a child of the current header
 // The new header's level will be one more than the parent's level
@@ -492,18 +540,26 @@ func (h *Header) TagList() (list TagList) {
 	}
 
 	if tags, ok := h.Tags.Split(); ok {
-		list = append(list, tags...)
+		// Tags inherit down the tree (org-mode default), but the
+		// union must not repeat a tag the parent already contributed
+		// (or one repeated in this header's own tag list).
+		seen := make(map[string]bool, len(list)+len(tags))
+		for _, tag := range list {
+			seen[tag] = true
+		}
+		for _, tag := range tags {
+			if !seen[tag] {
+				seen[tag] = true
+				list = append(list, tag)
+			}
+		}
 	}
 
 	return
 }
 
 func (h *Header) Preview(length int) string {
-	if length < 0 || length >= len(h.Content) {
-		return h.Content
-	}
-
-	return h.Content[:length]
+	return truncatePreview(h.Content, length)
 }
 
 func (h *Header) Path() string {
@@ -514,15 +570,30 @@ func (h *Header) Path() string {
 	return h.Uid().String()
 }
 
-func (h *Header) SetProperty(key string, value string) {
-	h.properties.content[key] = &stringProperty{
-		str: value,
+func (h *Header) TypeName() string { return "header" }
+
+func (h *Header) File() string {
+	if parent, ok := h.Parent.Split(); ok {
+		return parent.File()
 	}
+
+	return ""
+}
+
+func (h *Header) SetProperty(key string, value string) {
+	h.properties.set(key, &stringProperty{
+		str: value,
+	})
 }
 
 func (h *Header) GetProperty(key string) option.Option[string] {
-	if prop, ok := h.properties.content[key]; ok {
+	if prop, ok := h.properties.content[key]; ok && prop != nil {
 		return option.Some(prop.String())
+	}
+	for candidate, prop := range h.properties.content {
+		if strings.EqualFold(candidate, key) && prop != nil {
+			return option.Some(prop.String())
+		}
 	}
 
 	return option.None[string]()

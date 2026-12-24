@@ -56,6 +56,9 @@ func (c *ColumnRangeIndexed) cols(t *Table) (cols []int, err error) {
 	if c.from > c.to {
 		err = fmt.Errorf(BACKWARDS_INDECES)
 	}
+	if c.from < 0 {
+		err = fmt.Errorf(COLUMN_OUT_OF_RANGE, t, t.Uid(), len(t.header.Items()), c.from)
+	}
 
 	for i := c.from; i <= c.to; i += 1 {
 		cols = append(cols, i)
@@ -85,8 +88,9 @@ type ColumnIndex struct {
 }
 
 func (c *ColumnIndex) cols(t *Table) (cols []int, err error) {
-	if c.idx > t.columns {
-		err = fmt.Errorf(COLUMN_OUT_OF_RANGE, t, t.Uid(), t.columns, c.idx)
+	ncols := len(t.header.Items())
+	if c.idx < 0 || c.idx >= ncols {
+		err = fmt.Errorf(COLUMN_OUT_OF_RANGE, t, t.Uid(), ncols, c.idx)
 		return
 	}
 
@@ -200,7 +204,6 @@ func (cs *ColumnSelector) UnmarshalText(bytes []byte) (err error) {
 	c, err := newToColumns(bytes)
 
 	if err != nil {
-		fmt.Printf("\n%s\n", err.Error())
 		return err
 	}
 

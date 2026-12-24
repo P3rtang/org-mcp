@@ -13,14 +13,15 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 type BulletInput struct {
 	Bullets      []mcp.OneOf[*BulletInputUnion] `json:"bullets" jsonschema:"description=List of bullet point operations to perform."`
-	Path         string                         `json:"path,omitempty" jsonschema:"description=Optional file path; defaults to ./.tasks.org."`
-	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Whether to show the diff of changes made to the Org file.,default=false"`
-	ShowAffected *bool                          `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include all items that were modified as well as their children.,default=true"`
-	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID | PREVIEW]."`
+	Path         string                         `json:"path,omitempty" jsonschema:"description=Optional Org/Markdown file path; defaults to ./.tasks.org."`
+	ShowDiff     bool                           `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
+	ShowAffected option.Option[bool]            `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true"`
+	Columns      []*orgmcp.Column               `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type BulletInputUnion struct {
@@ -74,11 +75,49 @@ type BulletInputAdd struct {
 	Parent   string `json:"parent" jsonschema:"description=UID of the parent header or bullet under which to add the new bullet point."`
 	Content  string `json:"content" jsonschema:"description=Text content of the new bullet point."`
 	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the new bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Uncheked;Checked"`
+	Status   string `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
+}
+
+// resolveCheckbox maps the checkbox/status alias pair to a
+// BulletStatus. It runs BEFORE NewBullet (which immediately
+// registers the bullet with its parent): validating after creation
+// reported an error but still inserted the bullet.
+func resolveCheckbox(checkbox, status string) (orgmcp.BulletStatus, error) {
+	if checkbox == "" && status == "" {
+		return orgmcp.NoCheck, nil
+	}
+	s := status
+	if checkbox != "" {
+		s = checkbox
+	}
+	switch strings.ToLower(s) {
+	case "none":
+		return orgmcp.NoCheck, nil
+	case "unchecked":
+		return orgmcp.Unchecked, nil
+	case "checked":
+		return orgmcp.Checked, nil
+	default:
+		return orgmcp.NoCheck, fmt.Errorf(INVALID_CHECKBOX, s)
+	}
 }
 
 func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
 	res.affectedItems = make(map[Uid]Render)
+
+	if b.Content == "" {
+		res.err = fmt.Errorf(EMPTY_CONTENT, "bullet")
+		return
+	}
+	if strings.Contains(b.Content, "\n") {
+		res.err = fmt.Errorf(MULTILINE_CONTENT, "Bullet")
+		return
+	}
+	checkboxStatus, err := resolveCheckbox(b.Checkbox, b.Status)
+	if err != nil {
+		res.err = err
+		return
+	}
 
 	parent, ok := of.GetUid(NewUid(b.Parent)).Split()
 	if !ok {
@@ -86,27 +125,21 @@ func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res App
 		return
 	}
 
-	bullet := orgmcp.NewBullet(parent, orgmcp.NewBulletStatus(b.Status))
+	// NewBullet registers itself with the parent and ignores
+	// AddChildren errors, so validate here: only headers, bullets and
+	// the file root can hold bullets. (Tables/plain text reported a
+	// phantom success before — the bullet was parented but never
+	// attached anywhere it would render.)
+	switch parent.(type) {
+	case *orgmcp.Header, *orgmcp.Bullet, *orgmcp.OrgFile:
+	default:
+		res.err = fmt.Errorf("Parent uid %s is a %T, which cannot contain bullets; parent must be a header, a bullet, or the file root (uid 0).", b.Parent, parent)
+		return
+	}
+
+	bullet := orgmcp.NewBullet(parent, checkboxStatus)
 
 	bullet.SetContent(b.Content)
-	if b.Checkbox != "" || b.Status != "" {
-		s := b.Status
-		if b.Checkbox != "" {
-			s = b.Checkbox
-		}
-
-		switch strings.ToLower(s) {
-		case "none":
-			bullet.SetCheckbox(orgmcp.NoCheck)
-		case "unchecked":
-			bullet.SetCheckbox(orgmcp.Unchecked)
-		case "checked":
-			bullet.SetCheckbox(orgmcp.Checked)
-		default:
-			res.err = fmt.Errorf("invalid checkbox value: %s", s)
-			return
-		}
-	}
 
 	res.affectedItems[bullet.Uid()] = bullet
 
@@ -114,11 +147,13 @@ func (b *BulletInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res App
 }
 
 type BulletInputUpdate struct {
-	Method   string `json:"method" jsonschema:"description=The action to perform on the bullet point.,enum=update,required=true"`
-	Uid      string `json:"uid" jsonschema:"description=UID of the bullet point to modify.,required=true"`
-	Content  string `json:"content,omitempty" jsonschema:"description=Text content of the bullet."`
-	Checkbox string `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the bullet.,enum=None;Unchecked;Checked"`
-	Status   string `json:"status,omitempty" jsonschema:"description=Alias for Checkbox will be ingored if Checkbox has a value.,enum=None;Uncheked;Checked"`
+	Method string `json:"method" jsonschema:"description=The action to perform on the bullet point.,enum=update,required=true"`
+	Uid    string `json:"uid" jsonschema:"description=UID of the bullet point to modify.,required=true"`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content  option.Option[string] `json:"content,omitempty" jsonschema:"description=Text content of the bullet; omit to keep unchanged; explicit empty string is an error."`
+	Checkbox string                `json:"checkbox,omitempty" jsonschema:"description=Checkbox status for the bullet.,enum=None;Unchecked;Checked"`
+	Status   string                `json:"status,omitempty" jsonschema:"description=Alias for checkbox; ignored if checkbox set.,enum=None;Unchecked;Checked"`
 }
 
 func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -132,31 +167,38 @@ func (b *BulletInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 
 	bullet, ok := selected.(*orgmcp.Bullet)
 	if !ok {
-		res.err = fmt.Errorf("UID %s does not correspond to a bullet, skipping update.", b.Uid)
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, b.Uid, "bullet")
 		return
 	}
 
-	if b.Content != "" {
-		bullet.SetContent(b.Content)
-	}
-
-	if b.Checkbox != "" || b.Status != "" {
-		s := b.Status
-		if b.Checkbox != "" {
-			s = b.Checkbox
-		}
-
-		switch strings.ToLower(s) {
-		case "none":
-			bullet.SetCheckbox(orgmcp.NoCheck)
-		case "unchecked":
-			bullet.SetCheckbox(orgmcp.Unchecked)
-		case "checked":
-			bullet.SetCheckbox(orgmcp.Checked)
-		default:
-			res.err = fmt.Errorf("invalid checkbox value: %s", b.Checkbox)
+	if content, ok := b.Content.Split(); ok {
+		if content == "" {
+			res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "bullet")
 			return
 		}
+		if strings.Contains(content, "\n") {
+			res.err = fmt.Errorf(MULTILINE_CONTENT, "Bullet")
+			return
+		}
+	}
+	// Validate before mutating anything: previously a bad checkbox
+	// value errored after the content had already been changed.
+	checkboxSet := b.Checkbox != "" || b.Status != ""
+	var checkboxStatus orgmcp.BulletStatus
+	if checkboxSet {
+		var err error
+		if checkboxStatus, err = resolveCheckbox(b.Checkbox, b.Status); err != nil {
+			res.err = err
+			return
+		}
+	}
+
+	b.Content.Then(func(content string) {
+		bullet.SetContent(content)
+	})
+
+	if checkboxSet {
+		bullet.SetCheckbox(checkboxStatus)
 	}
 
 	res.affectedItems[bullet.Uid()] = bullet
@@ -178,6 +220,14 @@ func (b *BulletInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 		return
 	}
 
+	// Type-check: removing by a header/text UID previously deleted
+	// that item (or, after index shifts, whatever now sat at the
+	// positional UID) instead of erroring.
+	if _, isBullet := selected.(*orgmcp.Bullet); !isBullet {
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, b.Uid, "bullet")
+		return
+	}
+
 	header, ok := of.GetUid(selected.ParentUid()).Split()
 	if !ok {
 		res.err = fmt.Errorf("Parent header for bullet with UID %s not found, skipping removal.", b.Uid)
@@ -192,29 +242,13 @@ func (b *BulletInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res 
 }
 
 var BulletTool = mcp.GenericTool[BulletInput]{
-	Name: "manage_bullet",
-		Description: "Add, remove or complete bullet points.\n" +
-		"The method parameter defines the action to take: 'add', 'remove' or 'update'.\n" +
-		"- 'add': Adds a new bullet point at the specified index under the given parent (can be another bullet). Requires 'content' and 'checkbox' parameters.\n" +
-		"- 'remove': Removes the bullet point identified by its uid.\n" +
-		"- 'update': Updates the content of the bullet point. Requires 'content' parameter.\n\n" +
-		"When targeting a bullet, the uid is constructed as `parent_uid + '.b' + bullet_index`.\n" +
-		"The 'bullet_index' specifies the position of the bullet point under the header (0-based index).\n\n" +
-		"Bullets are hierarchical meaning that bullets can have sub-bullets. Sub-bullets will use parent_bullet_uid + '.b' + bullet_sub_index like parent_uid.b0.b1\n\n" +
-		"IMPORTANT: Bullet UIDs are positional and unstable — adding or removing a bullet shifts the indices of its neighbors. " +
-		"Bulk ops apply sequentially, so subsequent bullets stay valid while earlier ones are processed (remove bottom-up to keep indices stable). " +
-		"Re-query the parent header before further edits once the structure changed.\n",
-	Callback: bulletFunc,
+	Name:        "manage_bullet",
+	Description: "Add, remove or update bullet points under a header/bullet. Bullet uid = parent_uid + '.b' + index, where index is the bullet's position among ALL of the parent's children (0-based; sub-bullets nest, e.g. parent.b0.b1). IMPORTANT: these UIDs are positional and unstable — inserting/removing siblings shifts indices, so a uid from an earlier response may then point at a different bullet or nothing." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote + " Remove bottom-up across calls to keep later uids valid.",
+	Callback:    bulletFunc,
 }
 
 func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions) (resp []any, err error) {
-	var path string
-
-	if input.Path == "" {
-		path = options.DefaultPath
-	} else {
-		path = input.Path
-	}
+	path := options.ResolvePath(input.Path)
 
 	orgFile, err := mcp.LoadOrgFile(ctx, path)
 	if err != nil {
@@ -229,15 +263,17 @@ func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions)
 
 		switch mt.Value.Tag() {
 		case "add":
-			res = mt.Value.Add.Apply(ctx, &orgFile)
+			res = mt.Value.Add.Apply(ctx, orgFile)
 		case "update":
-			res = mt.Value.Update.Apply(ctx, &orgFile)
+			res = mt.Value.Update.Apply(ctx, orgFile)
 		case "remove":
-			res = mt.Value.Remove.Apply(ctx, &orgFile)
+			res = mt.Value.Remove.Apply(ctx, orgFile)
 		}
 
 		if res.err != nil {
-			resp = append(resp, res.err)
+			// Append the message, not the error value: a raw error
+			// marshals to {} over JSON (unexported fields only).
+			resp = append(resp, res.err.Error())
 		}
 
 		maps.Copy(affectedItems, res.affectedItems)
@@ -246,7 +282,7 @@ func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions)
 
 	ordered := []Render{}
 
-	if input.ShowAffected == nil || *input.ShowAffected == true {
+	if input.ShowAffected.UnwrapOr(true) {
 		locationTable := orgFile.BuildLocationTable()
 		ordered = append(ordered, itertools.Collect(maps.Values(affectedItems))...)
 
@@ -258,7 +294,7 @@ func bulletFunc(ctx context.Context, input BulletInput, options mcp.FuncOptions)
 			input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
 		}
 
-		resp = append(resp, orgmcp.PrintCsv(ordered, input.Columns))
+		resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
 		resp = append(resp, map[string]any{
 			"affected_count": affectedCount,
 		})

@@ -11,6 +11,7 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/tools"
 	. "github.com/p3rtang/org-mcp/tools/test/utils"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 const codeBlockManageTestPath = "./codeblock_test_manage.org"
@@ -112,7 +113,7 @@ func TestManageCodeBlock(t *testing.T) {
 			ops: newCodeBlockUnionArray(tools.NewManageCodeBlockInputUnion(tools.UpdateCodeBlock{
 				Method:  "update",
 				Uid:     NewUid("11111111.c1"),
-				Content: "print(\"updated\")\n",
+				Content: option.Some("print(\"updated\")\n"),
 			})),
 			expectedResp:   []string{"updated"},
 			expectedInFile: []string{"updated"},
@@ -130,7 +131,7 @@ func TestManageCodeBlock(t *testing.T) {
 			ops: newCodeBlockUnionArray(tools.NewManageCodeBlockInputUnion(tools.UpdateCodeBlock{
 				Method:  "update",
 				Uid:     NewUid("11111111.c99"),
-				Content: "x",
+				Content: option.Some("x"),
 			})),
 			expectedResp: []string{fmt.Sprintf(tools.ITEM_NOT_FOUND, "11111111.c99")},
 		},

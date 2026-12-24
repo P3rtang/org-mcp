@@ -63,8 +63,8 @@ func TestManageTableColumnOperations(t *testing.T) {
 			ops: []mcp.GenericOneOf[*tools.ManageTableInputUnion, tools.TableApplicableTool]{
 				{Value: tools.NewManageTableInputUnion(tools.AddTableColumn{Method: "add_col", Uid: NewUid("55555555.table_manage_test"), Col: 99, Name: "Extra"})},
 			},
-			expectedResp:  []string{"Extra"},
-			expectedTable: "Name,Status,Value,Extra\nAlice,TODO,10,\nBob,DONE,20,\nCarol,TODO,30,",
+			expectedResp:  []string{fmt.Sprintf(COLUMN_OUT_OF_RANGE, &table.Table{}, NewUid("55555555.table_manage_test"), 3, 99)},
+			expectedTable: "Name,Status,Value\nAlice,TODO,10\nBob,DONE,20\nCarol,TODO,30",
 		},
 		{
 			name: "UpdateColumnHeader",

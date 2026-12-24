@@ -13,14 +13,15 @@ import (
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 	"github.com/p3rtang/org-mcp/utils/itertools"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 type TextInputSchema struct {
 	Texts        []mcp.OneOf[*TextInputUnion] `json:"texts" jsonschema:"description=The list of text modifications to perform"`
-	Path         string                       `json:"path,omitempty" jsonschema:"description=The path to the Org file to modify; if not provided it will default to the current workspace file,required=false"`
-	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Whether to show a diff of the changes made; default is false,default=false"`
-	ShowAffected *bool                        `json:"show_affected,omitempty" jsonschema:"description=Whether to include the affected items in the response. This will include all items that were modified as well as their children.,default=true,required=false"`
-	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=List of columns to include in the output. If not specified defaults to [UID ; PREVIEW]."`
+	Path         string                       `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool                         `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
+	ShowAffected option.Option[bool]          `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
+	Columns      []*orgmcp.Column             `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
 }
 
 type TextInputUnion struct {
@@ -107,12 +108,18 @@ func (t *TextInputUnion) FromJSON(data []byte) error {
 
 type TextInputAdd struct {
 	Method  string `json:"method" jsonschema:"description=Add new text content under the specified parent element.,enum=add"`
-	Parent  string `json:"parent" jsonschema:"description=The UID of the parent element under which the text will be added. This can be either a header or a bullet point."`
-	Content string `json:"content" jsonschema:"description=The text content to add. Newlines will result in multiple plain text elements being added, one for each line of text."`
+	Parent  string `json:"parent" jsonschema:"description=Parent uid (header or bullet) to add text under."`
+	Content string `json:"content" jsonschema:"description=Text to add; newlines split into one element per line."`
 }
 
 func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
 	res.affectedItems = make(map[Uid]Render)
+
+	if t.Content == "" {
+		res.err = fmt.Errorf(EMPTY_CONTENT, "text element")
+		return
+	}
+
 	parentUid, ok := of.GetUid(NewUid(t.Parent)).Split()
 
 	if !ok {
@@ -122,7 +129,11 @@ func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Apply
 
 	for c := range strings.SplitSeq(t.Content, "\n") {
 		newPlainText := orgmcp.NewPlainText(c)
-		parentUid.AddChildren(&newPlainText)
+		// Propagate: ignoring this reported a phantom success when the
+		// parent cannot hold text (table, plain text).
+		if res.err = parentUid.AddChildren(&newPlainText); res.err != nil {
+			return
+		}
 
 		res.affectedItems[newPlainText.Uid()] = &newPlainText
 	}
@@ -131,9 +142,11 @@ func (t *TextInputAdd) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Apply
 }
 
 type TextInputUpdate struct {
-	Uid     string `json:"uid" jsonschema:"description=The UID of the element to modify or remove."`
-	Method  string `json:"method" jsonschema:"description=Update the content of a text element.,enum=update"`
-	Content string `json:"content,omitempty" jsonschema:"description=The new content of the text element."`
+	Uid    string `json:"uid" jsonschema:"description=The UID of the element to modify or remove."`
+	Method string `json:"method" jsonschema:"description=Update the content of a text element.,enum=update"`
+	// Content is Option so omitted (None, keep unchanged) is
+	// distinguishable from an explicit "" (Some, an error).
+	Content option.Option[string] `json:"content,omitempty" jsonschema:"description=The new content of the text element; omit to keep unchanged; explicit empty string is an error."`
 }
 
 func (t *TextInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
@@ -144,16 +157,25 @@ func (t *TextInputUpdate) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 		res.err = fmt.Errorf("Item with uid %s not found in %s.", t.Uid, of.Name())
 		return
 	}
-	if strings.Contains(t.Content, "\n") {
-		res.err = fmt.Errorf("Content with newlines is not allowed for the update method, these will be replaced with spaces. If you want to add content with newlines you should use the 'add' method to add new text elements for each line of text.")
-		t.Content = strings.ReplaceAll(t.Content, "\n", " ")
+	if content, ok := t.Content.Split(); ok {
+		if content == "" {
+			res.err = fmt.Errorf(EMPTY_UPDATE_CONTENT, "text element")
+			return
+		}
+		if strings.Contains(content, "\n") {
+			res.err = fmt.Errorf("Content with newlines is not allowed for the update method, these will be replaced with spaces. If you want to add content with newlines you should use the 'add' method to add new text elements for each line of text.")
+			t.Content = option.Some(strings.ReplaceAll(content, "\n", " "))
+		}
 	}
 
 	if plain, ok := selected.(*orgmcp.PlainText); ok {
-		plain.SetContent(t.Content)
+		// Omitted content keeps the existing text, like the
+		// other update tools; previously it silently cleared the
+		// element to a blank line.
+		t.Content.Then(plain.SetContent)
 		res.affectedItems[plain.Uid()] = plain
 	} else {
-		res.err = fmt.Errorf("Uid %s is not a plain text element, cannot update content", t.Uid)
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, t.Uid, "plain text element")
 	}
 
 	return
@@ -173,6 +195,13 @@ func (t *TextInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 		return
 	}
 
+	// Type-check: removing by a header/bullet UID previously
+	// deleted that item instead of erroring.
+	if _, isText := selected.(*orgmcp.PlainText); !isText {
+		res.err = fmt.Errorf(ITEM_NOT_OF_TYPE, t.Uid, "plain text element")
+		return
+	}
+
 	p_uid := selected.ParentUid()
 	if parent, ok := of.GetUid(p_uid).Split(); ok {
 		parent.RemoveChildren(selected.Uid())
@@ -185,39 +214,10 @@ func (t *TextInputRemove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Ap
 }
 
 var TextTool = mcp.GenericTool[TextInputSchema]{
-	Name: "manage_text",
-	Description: `
-Add, update or remove text content in an Org file.
-Plain text is a special type of content that cannot contain any nested elements.
-It is solely used for storing text content within a header or bullet point.
-
-Most of the time it will be more correct to use a bullet point to store text content as it allows for better organization and structuring of the content.
-But there are situations where plain text is more appropriate, such as large block of text without structure, like github issues etc.
-
-## Methods
-` +
-		"`add`: Adds new text content to the specified parent element. The parent is passed via the parent parameter.\n" +
-		"`update`: Updates the text content of the specified element. The element is identified by its uid.\n" +
-		"`remove`: Removes the text content of the specified element. The element is identified by its uid.\n" +
-		`
-## UID Constructions
-You can target either a header or a bullet point when adding text content. The uid will be the parent itself.
-Otherwise the uid construction is similar to the bullet tool.
-The text index is relative to the parent element, you can have multiple text elements under the same parent.
-The index is based on newline separation, but is deligneated by the parent element.
-
-## Diff
-You always have the options with any modification to show a diff of the changes made.
-This can inform both you as well as the user about what exactly a tool call changed, and always you to undo changes if needed.
-` +
-		"`parent_uid + .t + text_index`\n",
+	Name:        "manage_text",
+	Description: "Add, update or remove plain-text content (unstructured text directly under a header or bullet; prefer bullets for structured content). add takes a parent (header or bullet uid) and content (newlines split into multiple text elements); update/remove address an element by uid. Text uid = parent_uid + '.t' + index among ALL of the parent's children — positional like bullet uids, so it shifts when siblings are inserted/removed: re-query after structural changes. show_diff returns the file diff of the change." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
 	Callback: func(ctx context.Context, input TextInputSchema, options mcp.FuncOptions) (resp []any, err error) {
-		var path string
-		if input.Path == "" {
-			path = options.DefaultPath
-		} else {
-			path = input.Path
-		}
+		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
 		if err != nil {
@@ -232,11 +232,11 @@ This can inform both you as well as the user about what exactly a tool call chan
 
 			switch mt.Value.Tag() {
 			case "add":
-				res = mt.Value.Add.Apply(ctx, &orgFile)
+				res = mt.Value.Add.Apply(ctx, orgFile)
 			case "update":
-				res = mt.Value.Update.Apply(ctx, &orgFile)
+				res = mt.Value.Update.Apply(ctx, orgFile)
 			case "remove":
-				res = mt.Value.Remove.Apply(ctx, &orgFile)
+				res = mt.Value.Remove.Apply(ctx, orgFile)
 			}
 
 			if res.err != nil {
@@ -249,7 +249,7 @@ This can inform both you as well as the user about what exactly a tool call chan
 
 		ordered := []Render{}
 
-		if input.ShowAffected == nil || *input.ShowAffected == true {
+		if input.ShowAffected.UnwrapOr(true) {
 			locationTable := orgFile.BuildLocationTable()
 			ordered = append(ordered, itertools.Collect(maps.Values(affectedItems))...)
 
@@ -257,7 +257,14 @@ This can inform both you as well as the user about what exactly a tool call chan
 				return (*locationTable)[a.Uid()] - (*locationTable)[b.Uid()]
 			})
 
-			resp = append(resp, orgmcp.PrintCsv(ordered, input.Columns))
+			// Same default as the other manage tools; without it
+			// the affected chunk was blank lines only and callers
+			// never learned the new/edited UID.
+			if len(input.Columns) == 0 {
+				input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
+			}
+
+			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
 			resp = append(resp, map[string]any{
 				"affected_count": affectedCount,
 			})

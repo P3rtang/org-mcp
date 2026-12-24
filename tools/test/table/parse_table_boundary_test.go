@@ -7,6 +7,7 @@ import (
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
+	codeblock "github.com/p3rtang/org-mcp/orgmcp/code-block"
 	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
@@ -27,12 +28,24 @@ func TestParseTableBoundaries(t *testing.T) {
 		expectCount int
 		expectUIDs  []string
 		expectRows  []int
+		// codeblocks expected by uid, for the table/codeblock name boundary
+		expectCodeblocks []string
 	}{
 		{
 			name:        "AdjacentTableLinesMergeIntoOneTable",
 			content:     "* Header with existing table\n  :PROPERTIES:\n  :ID: 55555555\n  :END:\n  | Name  | Status | Value |\n  |-------+--------+-------|\n  | Alice | TODO   | 10    |\n  | Bob   | DONE   | 20    |\n  #+NAME: existing_table\n  | A | B |\n  #+NAME: another_table\n",
 			expectCount: 1,
-			expectUIDs:  []string{"55555555.another_table"}, // trailing #+NAME wins
+			// The first trailing #+NAME: binds to the table; a second
+			// #+NAME: belongs to the following block, so it must not
+			// overwrite the table's name.
+			expectUIDs: []string{"55555555.existing_table"},
+		},
+		{
+			name:             "NamedCodeblockAfterTableKeepsBothNames",
+			content:          "* Header with table and codeblock\n  :PROPERTIES:\n  :ID: 55555555\n  :END:\n  | Name | Value |\n  |------+-------|\n  | Alice | 10    |\n  #+NAME: my_table\n  #+TYPE: \n  #+NAME: my_script\n  #+BEGIN_SRC js\n  console.log('hi');\n  #+END_SRC\n",
+			expectCount:      1,
+			expectUIDs:       []string{"55555555.my_table"},
+			expectCodeblocks: []string{"55555555.my_script"},
 		},
 		{
 			name:        "BlankLineSeparatesTwoTables",
@@ -56,7 +69,7 @@ func TestParseTableBoundaries(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			tables := orgmcp.GetByType[*table.Table](&of)
+			tables := orgmcp.GetByType[*table.Table](of)
 			if len(tables) != tt.expectCount {
 				t.Errorf("expected %d tables, got %d: %v", tt.expectCount, len(tables), tables)
 				return
@@ -64,6 +77,12 @@ func TestParseTableBoundaries(t *testing.T) {
 			for _, expected := range tt.expectUIDs {
 				if _, ok := tables[NewUid(expected)]; !ok {
 					t.Errorf("expected table %s to exist, got uids %v", expected, tables)
+				}
+			}
+			blocks := orgmcp.GetByType[*codeblock.CodeBlock](of)
+			for _, expected := range tt.expectCodeblocks {
+				if _, ok := blocks[NewUid(expected)]; !ok {
+					t.Errorf("expected codeblock %s to exist, got uids %v", expected, blocks)
 				}
 			}
 			for i, expected := range tt.expectUIDs {
