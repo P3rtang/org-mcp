@@ -82,10 +82,10 @@ Flags: `--paths` (repeatable), `--paths-from <file|->` (newline-separated paths 
 Install the bundled plugins with the CLI:
 
 ```bash
-./org-mcp plugin install vscode      # ~/.vscode/extensions (override with --extensions-dir)
-./org-mcp plugin install nvim        # stdpath('data')/site/pack/... (override with --data-dir)
-./org-mcp plugin uninstall vscode    # remove extension dir, extensions.json entry, .obsolete entry
-./org-mcp plugin uninstall nvim      # remove the installed start package
+org-mcp plugin install vscode      # ~/.vscode/extensions (override with --extensions-dir)
+org-mcp plugin install nvim        # stdpath('data')/site/pack/... (override with --data-dir)
+org-mcp plugin uninstall vscode    # remove extension dir, extensions.json entry, .obsolete entry
+org-mcp plugin uninstall nvim      # remove the installed start package
 ```
 
 Both plugins keep the selected file basket in memory and call the stateless `org-mcp search`/`embed` CLI with the basket paths on stdin.
@@ -163,11 +163,15 @@ Every file the server loads or writes is also registered in a central SQLite ind
 
 ## Quick Start
 
-### 1. Build the Server
+### 1. Install org-mcp
 
 ```bash
-go build -o org-mcp .
+go install github.com/p3rtang/org-mcp
 ```
+
+This installs the `org-mcp` binary into `$(go env GOPATH)/bin` — make sure that directory is on your `PATH`; the editor configs below assume plain `org-mcp` resolves (use the full path there if it doesn't). From a clone you can also build directly with `go build -o org-mcp .`.
+
+For semantic search and reranking, run a local Ollama server and pull the models you use, e.g. `ollama pull qwen3-embedding:0.6b` (embeddings, default) and `ollama pull gemma3:4b` (reranking, default).
 
 ### 2. Configure Your Editor
 
@@ -179,7 +183,7 @@ Add to your `~/.config/zed/settings.json`:
 {
   "mcp_servers": {
     "org-mcp": {
-      "command": "/path/to/org-mcp",
+      "command": "org-mcp",
       "args": ["serve"]
     }
   }
@@ -194,7 +198,7 @@ Use the MCP client extension and configure:
 {
   "mcpServers": {
     "org-mcp": {
-      "command": "/path/to/org-mcp",
+      "command": "org-mcp",
       "args": ["serve"]
     }
   }
@@ -203,7 +207,21 @@ Use the MCP client extension and configure:
 
 (VS Code launches MCP servers with the install directory as cwd; org-mcp detects the workspace from the client at startup, so no extra config is normally needed. Pin it explicitly with `"args": ["--workspace", "/path/to/project", "serve"]` if your harness reports no workspace.)
 
-### 3. Start Chatting with AI
+### 3. Install the Editor Search Plugins (optional)
+
+The same binary ships semantic-search plugins for Neovim (Telescope) and VS Code. Install them with:
+
+```bash
+org-mcp plugin install nvim      # Neovim start package (override location with --data-dir)
+org-mcp plugin install vscode    # VS Code extension dir (override with --extensions-dir)
+
+org-mcp plugin uninstall nvim    # remove again
+org-mcp plugin uninstall vscode
+```
+
+Restart your editor afterwards: Neovim gains `:OrgMcpSearch` (plus `:OrgMcpBasket`, `:OrgMcpIndex`, `:OrgMcpTopK`, `:OrgMcpStrategy`, `:OrgMcpRerank`, `:OrgMcpQuickfix`, …) and VS Code gains the **Org MCP Search** activity-bar sidebar. Both keep a basket of Org/Markdown files or folders and search it through the stateless `org-mcp search` CLI, with Top K, embedding strategy (`depth1`/`node`), and opt-in reranking controls. See [Editor plugins](#editor-plugins) under Search Mode for the full command and settings reference.
+
+### 4. Start Chatting with AI
 
 ```
 AI: Show me my TODO tasks
@@ -280,6 +298,7 @@ AI: What is scheduled for next week?
 | `ORG_MCP_RERANK_API_KEY` | Optional Bearer token for the HTTP reranker endpoint |
 | `ORG_MCP_RERANK_CANDIDATES` | Rerank shortlist size override (default `max(20, 3*limit)`, capped at 50) |
 | `ORG_MCP_INDEX_DB` | Central index path (default `<user cache>/org-mcp/index.sqlite`); `off` disables the index |
+| `ORG_MCP_INDEX_NO_MIGRATE` | Internal: when set, opening the index skips auto-applying pending migrations (set by `migrate-index down` itself so opening the DB does not immediately roll the migration back up) |
 | `ORG_MCP_PLAIN_BULLET_MARKER` | Marker for created plain bullets: `star` (default), `dash`, or `keep` |
 | `ORG_MCP_CHECKBOX_BULLET_MARKER` | Marker for created checkbox bullets: `dash` (default), `star`, or `keep` |
 | `MARKDOWN_COLOR` | Render markdown with github compatible colors |
