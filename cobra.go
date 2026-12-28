@@ -47,6 +47,7 @@ func init() {
 	itemCmd.Flags().String("path", "", "Org/Markdown file to resolve the UID in (default .tasks.org)")
 	itemCmd.Flags().Bool("content", false, "Include the rendered subtree (item plus descendants) in the file's own format")
 	itemCmd.Flags().Int("max-lines", 0, "Cap --content at this many lines (0 = unlimited)")
+	itemCmd.Flags().String("format", "", "Content format: org or markdown (default: the file's own format)")
 	rootCmd.AddCommand(&itemCmd)
 
 	pruneIndexCmd.Flags().Bool("all", false, "Clear the entire index (every registered file), not just files missing from disk")
