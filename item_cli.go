@@ -22,6 +22,7 @@ type itemInfo struct {
 	Preview   string `json:"preview"`
 	Status    string `json:"status,omitempty"`
 	Level     int    `json:"level"`
+	Line      int    `json:"line"`
 	ParentUID string `json:"parent_uid"`
 	Path      string `json:"path"`
 }
@@ -33,10 +34,11 @@ var itemCmd = cobra.Command{
 	Long: `
 Resolves a single item UID (as reported by query_items and the manage
 tools) in one Org/Markdown file and prints it as a single-line JSON
-object: uid, type, preview, status (headers only), level,
-parent_uid, and the file path. Exits non-zero when the UID is not
-found. Primarily used by the bundled OpenCode pins plugin; defaults
-to .tasks.org when --path is omitted.
+object: uid, type, preview, status (headers only), level, 1-based
+source line, parent_uid, and the file path. Exits non-zero when the
+UID is not found. Used by the bundled editor pins surfaces (OpenCode
+TUI plugin, VS Code sidebar); defaults to .tasks.org when --path is
+omitted.
 `,
 	SilenceUsage:  true,
 	SilenceErrors: true,
@@ -85,6 +87,7 @@ func lookupItem(ctx context.Context, path, uid string) (itemInfo, error) {
 		Type:      item.TypeName(),
 		Preview:   strings.TrimSpace(item.Preview(80)),
 		Level:     item.Level(),
+		Line:      orgFile.SourceLine(item),
 		ParentUID: item.ParentUid().String(),
 		Path:      path,
 	}
