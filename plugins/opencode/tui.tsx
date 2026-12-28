@@ -271,21 +271,7 @@ export default Plugin.define({
           const line = out.stdout.trim().split("\n").pop() ?? ""
           item = JSON.parse(line) as ResolvedItem
         }
-        if (item) {
-          // Markdown rendering for table-aware display in the panel.
-          try {
-            const mdOut = spawnSync(
-              binary,
-              ["item", pin.uid, "--path", pin.path, "--content", "--format", "markdown", "--max-lines", "200"],
-              { encoding: "utf8", timeout: 5000 },
-            )
-            if (mdOut.status === 0 && mdOut.stdout) {
-              const mdLine = mdOut.stdout.trim().split("\n").pop() ?? ""
-              const mdItem = JSON.parse(mdLine) as ResolvedItem
-              item = { ...item, contentMarkdown: mdItem.content }
-            }
-          } catch {}
-        }
+
       } catch {
         item = null
       }
@@ -380,28 +366,41 @@ export default Plugin.define({
       return rows
     }
 
+    // Split a rendered subtree into table blocks (contiguous pipe
+    // lines outside fenced code) and everything else. Tables render
+    // as real tables via <markdown>; the rest stays in the file's own
+    // mode (<code> highlighting or wrapped text).
+    function segmentSubtree(lines: string[]): { kind: "table" | "code"; text: string }[] {
+      const segments: { kind: "table" | "code"; text: string }[] = []
+      let inFence = false
+      for (const line of lines) {
+        const fenceLine = line.trimStart().startsWith("```")
+        const kind = !inFence && !fenceLine && /^\s*\|/.test(line) ? "table" : "code"
+        const last = segments[segments.length - 1]
+        if (last && last.kind === kind) {
+          last.text += "\n" + line
+        } else {
+          segments.push({ kind, text: line })
+        }
+        if (fenceLine) inFence = !inFence
+      }
+      return segments
+    }
+
     function PinExcerpt(props: { pin: Pin; width?: number }) {
       // Reactive: props.pin is a getter that changes as the selection
       // moves; memos reading it keep the excerpt in sync (a plain body
       // read would freeze on the first pin ever shown).
       const item = createMemo(() => resolvePin(props.pin))
-      const lines = createMemo(() => {
-        const resolved = item()
-        if (!resolved) return []
-        const width = Math.max(20, (props.width || 72) - 2)
-        return subtreeLines(props.pin, resolved).flatMap((line) => wrapLine(line, width))
-      })
-      const plainContent = createMemo(() => {
-        const resolved = item()
-        return resolved ? subtreeLines(props.pin, resolved).join("\n") : ""
-      })
       const codeFiletype = () => (/\.(md|markdown)$/i.test(props.pin.path) ? "markdown" : "org")
       const useCode = () =>
         syntaxStyle !== null &&
         (codeFiletype() === "markdown" || orgParserReady)
-      const markdown = createMemo(() =>
-        syntaxStyle ? item()?.contentMarkdown : undefined,
-      )
+      const segments = createMemo(() => {
+        const resolved = item()
+        return resolved ? segmentSubtree(subtreeLines(props.pin, resolved)) : []
+      })
+      const wrapWidth = () => Math.max(20, (props.width || 72) - 2)
       const title = () => {
         const resolved = item()
         // Location only: the rendered first line already carries the
@@ -412,12 +411,17 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text fg={context.theme.text.base}>{title()}</text>
-          {markdown() ? (
-            <markdown content={markdown()} syntaxStyle={syntaxStyle} />
-          ) : useCode() ? (
-            <code content={plainContent()} filetype={codeFiletype()} syntaxStyle={syntaxStyle} />
-          ) : (
-            lines().map((line) => <text fg={context.theme.text.base}>{line || " "}</text>)
+          {segments().map((seg) =>
+            seg.kind === "table" && syntaxStyle ? (
+              <markdown content={seg.text} syntaxStyle={syntaxStyle} />
+            ) : useCode() ? (
+              <code content={seg.text} filetype={codeFiletype()} syntaxStyle={syntaxStyle} />
+            ) : (
+              seg.text
+                .split("\n")
+                .flatMap((line) => wrapLine(line, wrapWidth()))
+                .map((line) => <text fg={context.theme.text.base}>{line || " "}</text>)
+            ),
           )}
         </box>
       )
