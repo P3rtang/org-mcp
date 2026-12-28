@@ -271,6 +271,23 @@ export default Plugin.define({
           const line = out.stdout.trim().split("\n").pop() ?? ""
           item = JSON.parse(line) as ResolvedItem
         }
+        if (item) {
+          // Server-rendered Markdown for table segments: the panel's
+          // <markdown> renderer parses those reliably, unlike raw
+          // dedented org pipe lines fed as a fragment.
+          try {
+            const mdOut = spawnSync(
+              binary,
+              ["item", pin.uid, "--path", pin.path, "--content", "--format", "markdown", "--max-lines", "200"],
+              { encoding: "utf8", timeout: 5000 },
+            )
+            if (mdOut.status === 0 && mdOut.stdout) {
+              const mdLine = mdOut.stdout.trim().split("\n").pop() ?? ""
+              const mdItem = JSON.parse(mdLine) as ResolvedItem
+              item = { ...item, contentMarkdown: mdItem.content }
+            }
+          } catch {}
+        }
 
       } catch {
         item = null
@@ -379,7 +396,21 @@ export default Plugin.define({
         .filter((l) => l.trim())
         .map((l) => l.match(/^ */)?.[0].length || 0)
       const min = indents.length ? Math.min(...indents) : 0
-      return min === 0 ? text : lines.map((l) => l.slice(min)).join("\n")
+      return lines
+        .map((l) => {
+          const line = min === 0 ? l : l.slice(min)
+          // Org ruler rows (|---+---|) are invalid Markdown delimiter
+          // rows (the '+' intersections fail the GFM delimiter cell
+          // grammar); rewrite each ruler cell as " --- ".
+          if (/^[\s|+\-]*$/.test(line) && line.includes("-") && line.includes("|")) {
+            let parts = line.trim().split("|")
+            if (parts[0] === "") parts = parts.slice(1)
+            if (parts[parts.length - 1] === "") parts = parts.slice(0, -1)
+            if (parts.length > 0) return "|" + parts.map(() => " --- ").join("|") + "|"
+          }
+          return line
+        })
+        .join("\n")
     }
 
     function segmentSubtree(lines: string[]): { kind: "table" | "code"; text: string }[] {
@@ -410,7 +441,19 @@ export default Plugin.define({
         (codeFiletype() === "markdown" || orgParserReady)
       const segments = createMemo(() => {
         const resolved = item()
-        return resolved ? segmentSubtree(subtreeLines(props.pin, resolved)) : []
+        if (!resolved) return []
+        const orgSegments = segmentSubtree(subtreeLines(props.pin, resolved))
+        const mdTables = resolved.contentMarkdown
+          ? segmentSubtree(resolved.contentMarkdown.replace(/\n$/, "").split("\n"))
+              .filter((s) => s.kind === "table")
+              .map((s) => s.text)
+          : []
+        let tableIndex = 0
+        return orgSegments.map((seg) =>
+          seg.kind === "table"
+            ? { ...seg, text: mdTables[tableIndex++] ?? dedent(seg.text) }
+            : seg,
+        )
       })
       const wrapWidth = () => Math.max(20, (props.width || 72) - 2)
       const title = () => {
