@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -17,9 +18,23 @@ type PinInputSchema struct {
 	List  bool   `json:"list,omitempty" jsonschema:"description=List current pins instead of modifying them."`
 }
 
+// PinToolEnabled reports whether pin_item should be registered at
+// server startup. Registration is opt-in (ORG_MCP_INCLUDE_PIN_TOOL=1)
+// so the tool's schema/description stay out of the default tool list
+// — and its token cost — for users who don't use editor pins. The
+// editor surfaces themselves don't need this tool: they read the
+// shared pins file directly.
+func PinToolEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ORG_MCP_INCLUDE_PIN_TOOL"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 var PinTool = mcp.GenericTool[PinInputSchema]{
 	Name:        "pin_item",
-	Description: "Pin an Org/Markdown item UID for display in editor sidebars. Pins are stored as absolute {path, uid} pairs in a shared pins file (~/.config/org-mcp/pins.json, override ORG_MCP_PINS_FILE) consumed by per-editor surfaces — the bundled OpenCode pins TUI plugin (`org-mcp plugin install opencode`) and the VS Code Org MCP Search sidebar — so agents in any MCP harness (OpenCode, VS Code/Copilot, Copilot CLI) can pin and list; surfaces watching the file update live. Exactly one action per call: uid alone pins (validated against the file first), uid with unpin=true removes every pin for that UID, list=true returns current pins. Positional UIDs (.b0, .t1) resolve against the file as loaded at call time; after structural edits on disk they may point at a different item on reparse — prefer stable header IDs for long-lived pins.",
+	Description: "Pin an Org/Markdown item UID for display in editor sidebars. Pins are stored as absolute {path, uid} pairs in a shared pins file (~/.config/org-mcp/pins.json, override ORG_MCP_PINS_FILE) consumed by per-editor surfaces — the bundled OpenCode pins TUI plugin (`org-mcp plugin install opencode`) and the VS Code Org MCP Search sidebar — so agents in any MCP harness (OpenCode, VS Code/Copilot, Copilot CLI) can pin and list; surfaces watching the file update live. Only registered when the server is started with ORG_MCP_INCLUDE_PIN_TOOL=1 (opt-in; editor surfaces work without it). Exactly one action per call: uid alone pins (validated against the file first), uid with unpin=true removes every pin for that UID, list=true returns current pins. Positional UIDs (.b0, .t1) resolve against the file as loaded at call time; after structural edits on disk they may point at a different item on reparse — prefer stable header IDs for long-lived pins.",
 	Callback: func(ctx context.Context, input PinInputSchema, options mcp.FuncOptions) (resp []any, err error) {
 		input.UID = strings.TrimSpace(input.UID)
 		fail := func(format string, args ...any) ([]any, error) {
