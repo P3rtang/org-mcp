@@ -19,13 +19,13 @@ func OutlineOf(root orgmcp_types.Render) string {
 
 func outlineWalk(r orgmcp_types.Render, depth int, sb *strings.Builder) {
 	for _, child := range r.Children() {
-		if child.TypeName() == "blank" {
+		if orgmcp_types.IsBlank(child) {
 			continue
 		}
 
 		line := fmt.Sprintf("%s%s %s", strings.Repeat("  ", depth), child.TypeName(), child.Preview(60))
 
-		if child.TypeName() == "header" {
+		if orgmcp_types.IsHeader(child) {
 			line += fmt.Sprintf(" lvl=%d", child.Level())
 		}
 

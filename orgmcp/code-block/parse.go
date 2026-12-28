@@ -32,7 +32,9 @@ func parseBeginSrc(r *reader.PeekReader) (*CodeBlockBegin, error) {
 
 	indent := len(strings.TrimRight(string(bytes), "\n")) - len(line)
 
-	if err != nil {
+	// An unterminated final line arrives with io.EOF alongside its
+	// bytes; only a read with no bytes is a genuine unexpected end.
+	if err != nil && len(bytes) == 0 {
 		return nil, fmt.Errorf(UNEXPECTED_END, "CodeBlock")
 	}
 
@@ -49,10 +51,25 @@ func parseBeginSrc(r *reader.PeekReader) (*CodeBlockBegin, error) {
 	)
 
 	if CODE_BLOCK_BEGIN != strings.ToUpper(parts[0]) {
+		// A truncated begin line at EOF is an unexpected end, not
+		// an invalid prefix (the line never finished arriving).
+		if err != nil {
+			return nil, fmt.Errorf(UNEXPECTED_END, "CodeBlock")
+		}
 		return nil, fmt.Errorf(INVALID_PREFIX, parts[0], "CodeBlock")
 	}
 
 	return &CodeBlockBegin{indent: indent, lang: parts[1]}, nil
+}
+
+// langOption wraps the begin line's language token: empty means
+// the block declared no language.
+func langOption(begin *CodeBlockBegin) option.Option[string] {
+	if begin.lang == "" {
+		return option.None[string]()
+	}
+
+	return option.Some(begin.lang)
 }
 
 func NewCodeBlockFromReader(r *reader.PeekReader) (cb CodeBlock, err error) {
@@ -63,27 +80,31 @@ func NewCodeBlockFromReader(r *reader.PeekReader) (cb CodeBlock, err error) {
 		return
 	}
 
-	indent_prefix := strings.Repeat(" ", begin.indent)
+	indentPrefix := strings.Repeat(" ", begin.indent)
 
 	builder := strings.Builder{}
 
 	var line []byte
 	for line, err = r.ReadBytes('\n'); ; line, err = r.ReadBytes('\n') {
 		if strings.ToUpper(strings.TrimSpace(string(line))) == CODE_BLOCK_END {
-			var lang option.Option[string]
-			if begin.lang == "" {
-				lang = option.None[string]()
-			} else {
-				lang = option.Some(begin.lang)
-			}
-
-			return NewCodeBlock(builder.String(), option.None[string](), lang), nil
+			return NewCodeBlock(builder.String(), option.None[string](), langOption(begin)), nil
 		}
 
 		if err == io.EOF {
-			return cb, fmt.Errorf(UNEXPECTED_END, "CodeBlock")
+			// Unterminated block at EOF: org-mode tolerates a
+			// missing #+END_SRC (the block runs to end of input and
+			// does nothing special). Preserve the collected content
+			// as the block instead of silently dropping it — the
+			// round-2 battle test found accepted inserts losing
+			// unterminated blocks entirely. The final line arrives
+			// with the EOF, so flush it first.
+			if len(line) > 0 {
+				builder.Write([]byte(strings.TrimPrefix(string(line), indentPrefix)))
+			}
+
+			return NewCodeBlock(builder.String(), option.None[string](), langOption(begin)), nil
 		}
 
-		builder.Write([]byte(strings.TrimPrefix(string(line), indent_prefix)))
+		builder.Write([]byte(strings.TrimPrefix(string(line), indentPrefix)))
 	}
 }

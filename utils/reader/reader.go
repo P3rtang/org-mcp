@@ -131,7 +131,11 @@ func (p *PeekReader) ReadBytes(delim byte) ([]byte, error) {
 	chunk, err := p.reader.ReadBytes(delim)
 	if err != nil {
 		p.linesRead += countNewlines(chunk)
-		return chunk, err
+		// Return the buffered peek bytes together with the final
+		// chunk: dropping `result` here silently lost an
+		// unterminated last line that a prior PeekBytes had cached
+		// (peek-then-read at EOF returned empty).
+		return append(result, chunk...), err
 	}
 
 	result = append(result, chunk...)

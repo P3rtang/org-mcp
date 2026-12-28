@@ -116,7 +116,7 @@ func TestMarkdownContentColumnUsesMarkdownRenderer(t *testing.T) {
 	if strings.Contains(out, "* TODO") {
 		t.Errorf("markdown CONTENT rendered Org header syntax:\n%s", out)
 	}
-	if !strings.Contains(out, "# TODO Ship Markdown edits") {
+	if !strings.Contains(out, "# PROG Ship Markdown edits") {
 		t.Errorf("markdown header CONTENT missing markdown form:\n%s", out)
 	}
 	if !strings.Contains(out, "- [ ] write parser") {
@@ -141,7 +141,7 @@ func TestMarkdownContentColumnUsesMarkdownRenderer(t *testing.T) {
 	if strings.Contains(searchOut, "* TODO") {
 		t.Errorf("indexed markdown CONTENT rendered Org syntax:\n%s", searchOut)
 	}
-	if !strings.Contains(searchOut, "# TODO Ship Markdown edits") {
+	if !strings.Contains(searchOut, "# PROG Ship Markdown edits") {
 		t.Errorf("indexed markdown CONTENT missing markdown form:\n%s", searchOut)
 	}
 }

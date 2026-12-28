@@ -183,6 +183,45 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			return currentHeader
 		}
 
+		// emitHeading builds a header from a heading title (ATX
+		// `#`-form or setext underlined form) and yields it with its
+		// resolved parent. Setext headings keep the Setext property
+		// so Markdown rendering reproduces the underline; the level
+		// alone decides === (1) vs --- (2). Returns false when the
+		// consumer stops iteration.
+		emitHeading := func(level int, rawTitle string, lineNo int, setext bool) bool {
+			resetBlockMetadata()
+			lastListLine = false
+
+			clear, comments := extractMarkdownMetadataComments(rawTitle)
+			if !setext {
+				clear = stripMarkdownATXClosingHashes(clear)
+			}
+
+			header := parseMarkdownHeader(level, clear)
+			header.Setext = setext
+
+			defaultID := markdownHeadingDefaultID(headerIDCounts, level, clear)
+
+			entries := markdownHeadingEntries(pendingHeaderEntries, comments)
+			pendingHeaderEntries = nil
+
+			prepareMarkdownHeader(&header, entries, defaultID)
+
+			for deeper := range headersByLevel {
+				if deeper > level {
+					delete(headersByLevel, deeper)
+				}
+			}
+
+			headingParent := markdownHeadingParent(headersByLevel, level)
+			headersByLevel[level] = &header
+			currentHeader = &header
+			bulletStack = nil
+
+			return yield(ParsedItem{Item: &header, Parent: headingParent, Line: lineNo}, nil)
+		}
+
 		tryReadTable := func(firstLine string) (*table.Table, bool, error) {
 			if !hasUnescapedMarkdownPipe(firstLine) {
 				return nil, false, nil
@@ -287,55 +326,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			insideListIndent := len(bulletStack) > 0 && indent > bulletStack[0].indent
 
 			if level, title, ok := parseMarkdownHeading(trimmed); ok && indent <= 3 && !topLevelIndentedCode && !insideListIndent {
-				resetBlockMetadata()
-				lastListLine = false
-				clear, comments := extractMarkdownMetadataComments(title)
-				clear = stripMarkdownATXClosingHashes(clear)
-				header := parseMarkdownHeader(level, clear)
-				baseID := markdownHeaderFallbackID(level, clear)
-				count := headerIDCounts[baseID]
-				headerIDCounts[baseID] = count + 1
-				defaultID := baseID
-				if count > 0 {
-					defaultID = fmt.Sprintf("%s_%d", baseID, count+1)
-				}
-				header.SetProperty("ID", defaultID)
-				header.properties.parent = &header
-
-				headerEntries := append([]markdownMetadataEntry{}, pendingHeaderEntries...)
-				pendingHeaderEntries = nil
-				for _, comment := range comments {
-					headerEntries = append(headerEntries, parseMarkdownMetadataEntries(comment)...)
-				}
-				headerEntries = filterMarkdownHeaderEntries(headerEntries)
-				if markdownEntriesHaveHeaderProperties(headerEntries) {
-					header.properties = Properties{parent: &header}
-					if !markdownEntriesHaveKey(headerEntries, "ID") {
-						header.SetProperty("ID", defaultID)
-					}
-				}
-				applyMarkdownHeaderEntries(&header, headerEntries)
-				if header.GetProperty("ID").UnwrapOrDefault() == "" {
-					header.SetProperty("ID", defaultID)
-				}
-
-				for deeper := range headersByLevel {
-					if deeper > level {
-						delete(headersByLevel, deeper)
-					}
-				}
-				var parent Render
-				for parentLevel := level - 1; parentLevel >= 1; parentLevel-- {
-					if candidate, exists := headersByLevel[parentLevel]; exists {
-						parent = candidate
-						break
-					}
-				}
-				headersByLevel[level] = &header
-				currentHeader = &header
-				bulletStack = nil
-
-				if !yield(ParsedItem{Item: &header, Parent: parent, Line: lineNo}, nil) {
+				if !emitHeading(level, title, lineNo, false) {
 					return
 				}
 				continue
@@ -429,6 +420,21 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 				continue
 			}
 
+			// Thematic break (---, ***, ___): always a Divider item,
+			// whatever the indentation (round-2 decision: inside a
+			// bullet it parents to that bullet via containerFor). A
+			// --- directly under a text line never reaches here —
+			// the setext lookahead at the text fallthrough consumes
+			// it as a heading underline first.
+			if isMarkdownThematicBreak(trimmed) && !topLevelIndentedCode {
+				lastListLine = false
+				parent := containerFor(indent)
+				if !yield(ParsedItem{Item: &Divider{}, Parent: parent, Line: lineNo}, nil) {
+					return
+				}
+				continue
+			}
+
 			if bullet, ok := parseMarkdownBulletLine(trimmed); ok && !topLevelIndentedCode {
 				resetBlockMetadata()
 				parent := containerFor(indent)
@@ -451,6 +457,48 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 						return
 					}
 					continue
+				}
+			}
+
+			// Setext heading: this text line directly underlined by
+			// === (level 1) or --- (level 2) is a heading. Peek the
+			// next line before yielding the text; only single-line
+			// titles convert (earlier paragraph lines stay text).
+			// Eligible only when no bullet frame survives popping at
+			// this indent (the title is not list content) — frames
+			// still on the stack from a preceding list at deeper
+			// indents do not block it.
+			setextEligible := indent <= 3
+
+			for _, frame := range bulletStack {
+				if frame.indent < indent {
+					setextEligible = false
+					break
+				}
+			}
+
+			// A lazy continuation line of a bullet (flush-left text
+			// directly after a list item) is bullet content, not a
+			// setext title — the underline must not promote it out
+			// of the bullet into a sibling header.
+			if lastListLine && indent == 0 && len(bulletStack) > 0 {
+				setextEligible = false
+			}
+
+			if setextEligible && !topLevelIndentedCode && !strings.HasPrefix(trimmed, ">") {
+				next, more, err := readLine()
+				if err != nil {
+					yield(ParsedItem{}, err)
+					return
+				}
+				if more {
+					if lvl, isSetext := markdownSetextLevel(next.text); isSetext {
+						if !emitHeading(lvl, trimmed, lineNo, true) {
+							return
+						}
+						continue
+					}
+					unreadLine(next)
 				}
 			}
 
@@ -618,6 +666,71 @@ func parseMarkdownHeader(level int, title string) Header {
 		header.Tags = option.Some(tags)
 	}
 	return header
+}
+
+// markdownHeadingDefaultID returns the fallback ID for a heading
+// title, uniquified against the counts seen so far this parse
+// (first occurrence keeps the bare hash, repeats get _2, _3, ...).
+func markdownHeadingDefaultID(counts map[string]int, level int, clear string) string {
+	baseID := markdownHeaderFallbackID(level, clear)
+
+	count := counts[baseID]
+	counts[baseID] = count + 1
+
+	if count == 0 {
+		return baseID
+	}
+
+	return fmt.Sprintf("%s_%d", baseID, count+1)
+}
+
+// markdownHeadingEntries collects a heading's metadata entries:
+// the pending entries carried from preceding comments plus the
+// entries in comments embedded in the title line, block metadata
+// (#+NAME/#+TYPE) filtered out.
+func markdownHeadingEntries(pending []markdownMetadataEntry, comments []string) []markdownMetadataEntry {
+	entries := append([]markdownMetadataEntry{}, pending...)
+
+	for _, comment := range comments {
+		entries = append(entries, parseMarkdownMetadataEntries(comment)...)
+	}
+
+	return filterMarkdownHeaderEntries(entries)
+}
+
+// prepareMarkdownHeader installs a heading's ID and metadata
+// entries: the fallback ID is the default, an explicit ID entry
+// wins, and a properties-bearing entry set resets the property
+// drawer so scheduled/property comments do not inherit stale
+// parse-time properties.
+func prepareMarkdownHeader(header *Header, entries []markdownMetadataEntry, defaultID string) {
+	header.SetProperty("ID", defaultID)
+	header.properties.parent = header
+
+	if markdownEntriesHaveHeaderProperties(entries) {
+		header.properties = Properties{parent: header}
+		if !markdownEntriesHaveKey(entries, "ID") {
+			header.SetProperty("ID", defaultID)
+		}
+	}
+
+	applyMarkdownHeaderEntries(header, entries)
+
+	if header.GetProperty("ID").UnwrapOrDefault() == "" {
+		header.SetProperty("ID", defaultID)
+	}
+}
+
+// markdownHeadingParent finds the nearest surviving ancestor
+// header for a heading at level (nil = file root).
+func markdownHeadingParent(headersByLevel map[int]*Header, level int) Render {
+	for parentLevel := level - 1; parentLevel >= 1; parentLevel-- {
+		if candidate, exists := headersByLevel[parentLevel]; exists {
+			return candidate
+		}
+	}
+
+	return nil
 }
 
 type markdownMetadataEntry struct {
@@ -995,12 +1108,61 @@ func markdownAlignmentsFromDelimiter(cells []string) []string {
 	return alignments
 }
 
+// markdownSetextLevel reports whether a line is a setext heading
+// underline: ===… for level 1, ---… for level 2 (indent <= 3).
+func markdownSetextLevel(line string) (int, bool) {
+	if markdownIndent(line) > 3 {
+		return 0, false
+	}
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return 0, false
+	}
+	allSame := func(ch byte) bool {
+		for i := 0; i < len(trimmed); i++ {
+			if trimmed[i] != ch {
+				return false
+			}
+		}
+		return true
+	}
+	switch {
+	case allSame('='):
+		return 1, true
+	case allSame('-'):
+		return 2, true
+	}
+	return 0, false
+}
+
+// isMarkdownThematicBreak reports whether a trimmed line is a
+// Markdown thematic break: 3+ of the same -, * or _ character,
+// optionally spaced apart.
+func isMarkdownThematicBreak(trimmed string) bool {
+	compact := strings.ReplaceAll(strings.ReplaceAll(trimmed, " ", ""), "\t", "")
+	if len(compact) < 3 {
+		return false
+	}
+	ch := compact[0]
+	if ch != '-' && ch != '*' && ch != '_' {
+		return false
+	}
+	for i := 0; i < len(compact); i++ {
+		if compact[i] != ch {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeMarkdownRow pads short rows to the header width but
+// keeps over-wide rows whole: truncating silently dropped extra
+// cells (battle-test refinement). The org parser keeps ragged rows
+// whole and both renderers widen for them, so the md front-end
+// matches that contract instead of losing data.
 func normalizeMarkdownRow(cells []string, columns int) []string {
 	if len(cells) < columns {
 		cells = append(cells, make([]string, columns-len(cells))...)
-	}
-	if len(cells) > columns {
-		cells = cells[:columns]
 	}
 	return cells
 }

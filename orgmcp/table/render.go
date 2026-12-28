@@ -32,7 +32,12 @@ func (t *Table) Render(
 	// name the next block instead (and our own parser would eat a
 	// following codeblock's #+NAME: line into this table).
 	fmt.Fprintf(builder, "%s#+NAME: %s\n", indentStr, t.uid)
-	fmt.Fprintf(builder, "%s#+TYPE: %s\n", indentStr, t.types)
+	// An empty #+TYPE: line is pure noise on every untyped table;
+	// only emit the binding when a type is actually set (mirrors
+	// the Markdown metadata rendering).
+	if t.types != "" {
+		fmt.Fprintf(builder, "%s#+TYPE: %s\n", indentStr, t.types)
+	}
 
 	for _, row := range t.rows {
 		builder.WriteString(indentStr)

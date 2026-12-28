@@ -116,6 +116,14 @@ func (c Column) Value(r Printable, quoteChars string) (val string) {
 			val = fmt.Sprintf("\"%s\"", val)
 		}
 	case ColStatus:
+		// Header status is DERIVED from progress (CheckProgress
+		// recomputes the cookie from checkbox children and flips
+		// the status word to DONE/PROG accordingly). Recompute
+		// before reading so STATUS never lags the derivation that
+		// CONTENT/PROGRESS columns (evaluated later) would show —
+		// previously a response could read STATUS=TODO while its
+		// own CONTENT already rendered DONE.
+		r.CheckProgress()
 		val = r.Status().String()
 	case ColProgress:
 		if p, ok := r.CheckProgress().Split(); ok && p.Total > 0 {

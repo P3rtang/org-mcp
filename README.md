@@ -137,6 +137,7 @@ can be edited and managed without a separate import step.
 | `manage_code_block` | Add, update, remove `#+BEGIN_SRC` blocks (named blocks included) |
 | `manage_table` | Create tables and add/update/remove rows and columns |
 | `move_item` | Move/reorder items within or across parents by index, before/after anchor, swap, or top/bottom |
+| `insert_raw` | Paste a raw org/markdown subtree under a parent in one call (explicit `format`); grafted content renders in the destination file's format, so Markdown can be pasted into Org files and vice versa. Illegal fragments (e.g. headers under a bullet) and header-ID collisions are rejected atomically without writing the file |
 | `pin_item` | Pin/unpin/list Org/Markdown items in the shared editor pins file (`~/.config/org-mcp/pins.json`), rendered by the OpenCode and VS Code sidebars (opt-in tool: set `ORG_MCP_INCLUDE_PIN_TOOL=1` on the server; the editor surfaces work without it) |
 | `query_table` | Read tables by range/column selectors, or with SQL — `SELECT` queries calculate; `INSERT`/`UPDATE`/`DELETE`/`ALTER` execute **and persist back** into the table and file (typed by the `#+TYPE:` row, under the full uid, short name, or `t`) |
 | `query_items` | Query items with filters (status/tags/text/date), pagination, and return token-efficient CSV |

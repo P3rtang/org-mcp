@@ -17,7 +17,7 @@ func (c *CodeBlock) Move(MoveOperation) error       { return fmt.Errorf(NO_CHILD
 func (c *CodeBlock) SetParent(parent Render) error {
 	c.parent = parent
 
-	c.index = CountNonBlankSiblings(parent)
+	c.SetIndex(CountPositionalSiblings(parent))
 
 	return nil
 }

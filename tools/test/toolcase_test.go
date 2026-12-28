@@ -42,6 +42,11 @@ type toolCase struct {
 	wantFile        []string
 	wantFileNot     []string
 	wantPresentUIDs []string // UIDs that must resolve after save + reparse
+
+	// wantFileUnchanged asserts the rejected op left the fixture
+	// byte-identical on disk (stronger than an unchanged outline:
+	// no canonicalizing rewrite slipped through either).
+	wantFileUnchanged bool
 }
 
 func (c toolCase) name() string { return c.caseName }
@@ -130,6 +135,9 @@ func (h toolHarness) runCase(t *testing.T, tc toolCase) {
 			}
 
 			checks := []testutil.Check{}
+			if tc.wantFileUnchanged && string(after) != content {
+				t.Errorf("rejected op modified the file:\n--- before ---\n%s\n--- after ---\n%s", content, after)
+			}
 			if len(tc.wantResp) > 0 {
 				checks = append(checks, testutil.Contains("response", resp, tc.wantResp))
 			}

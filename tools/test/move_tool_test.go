@@ -323,6 +323,49 @@ header Beta lvl=1
 `,
 		},
 		{
+			// Unrepresentable placement (refinements-2 b4 decision):
+			// root content can only render as preamble before the
+			// first header, so an explicit bottom slot is rejected
+			// with guidance instead of silently relocating.
+			caseName:    "error: bullet to root bottom is unrepresentable and rejected",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","target_parent_uid":"0","position":"bottom"}]`,
+			wantResp:    []string{fmt.Sprintf(MOVE_TOOL_UNREPRESENTABLE, "bullet `one`", "file", NewUid("0"))},
+			wantOutline: bulletsOutlineOriginal,
+		},
+		{
+			// Swap positional fidelity (refinements-2 b4 decision):
+			// swapping a divider with a header would put the header
+			// mid-body in Alpha, where following body bullets cannot
+			// be represented after it — rejected atomically.
+			caseName:       "error: swap divider with header is unrepresentable and rejected",
+			fixtureContent: "* Alpha\n:PROPERTIES:\n:ID: aaaa1111\n:END:\n- one\n-----\n- after\n* Beta\n:PROPERTIES:\n:ID: bbbb2222\n:END:\n- bee one\n",
+			fixtureFile:    "tasks.org",
+			ops:            `[{"source_uid":"aaaa1111.d1","swap_with_uid":"bbbb2222"}]`,
+			wantResp:       []string{fmt.Sprintf(MOVE_TOOL_UNREPRESENTABLE, "header `Beta`", "header", NewUid("aaaa1111"))},
+			wantOutline: `header Alpha lvl=1
+  bullet one
+  divider -----
+  bullet after
+header Beta lvl=1
+  bullet bee one
+`,
+		},
+		{
+			caseName:       "error: header anchored after a divider among bullets is rejected",
+			fixtureContent: "* Alpha\n:PROPERTIES:\n:ID: aaaa1111\n:END:\n- one\n-----\n- after\n* Beta\n:PROPERTIES:\n:ID: bbbb2222\n:END:\n- bee one\n",
+			fixtureFile:    "tasks.org",
+			ops:            `[{"source_uid":"bbbb2222","target_parent_uid":"aaaa1111","after_uid":"aaaa1111.d1"}]`,
+			wantResp:       []string{fmt.Sprintf(MOVE_TOOL_UNREPRESENTABLE, "header `Beta`", "header", NewUid("aaaa1111"))},
+			wantOutline: `header Alpha lvl=1
+  bullet one
+  divider -----
+  bullet after
+header Beta lvl=1
+  bullet bee one
+`,
+		},
+		{
 			// Triage 91925568: a bullet may be the target parent for
 			// other bullets (and text/tables/codeblocks), just never
 			// for headers.

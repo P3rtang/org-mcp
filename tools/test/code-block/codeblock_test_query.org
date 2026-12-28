@@ -3,7 +3,6 @@
   :ID: 11111111
   :END:
   #+NAME: table_82140322
-  #+TYPE: 
   | Lang   | Purpose   | Lines |
   |--------+-----------+-------|
   | python | scripting | 3     |

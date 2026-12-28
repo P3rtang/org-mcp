@@ -184,6 +184,11 @@ func (b *BlankLine) Path() string {
 
 func (b *BlankLine) TypeName() string { return "blank" }
 
+// IsBlank is a capability marker (see Header.IsHeader): packages
+// that cannot import this concrete type assert it instead of
+// comparing TypeName() strings.
+func (b *BlankLine) IsBlank() bool { return true }
+
 // Blank lines appear under the root, headers, and bullets.
 func (b *BlankLine) CanBeChildOf(parent Render) bool {
 	switch parent.(type) {

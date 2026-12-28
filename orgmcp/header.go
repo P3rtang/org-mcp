@@ -110,6 +110,15 @@ type Header struct {
 	Tags     option.Option[TagList]
 	location int
 	literal  bool
+	// Setext marks a header parsed from a Markdown setext heading
+	// (title underlined with === for level 1, --- for level 2).
+	// Markdown rendering reproduces the underline form while the
+	// property is set; org rendering ignores it (org has no setext
+	// syntax), so the style does not survive a trip through an .org
+	// file — by design, it is not expressible there. No separate
+	// underline field is needed: in CommonMark === is always level
+	// 1 and --- always level 2, so Level alone encodes the glyph.
+	Setext bool
 
 	Parent     option.Option[Render]
 	children   []Render
@@ -150,8 +159,10 @@ func NewHeader(status HeaderStatus, content string) Header {
 // schedule/properties drawer directly from the shared reader. No pre-read raw
 // string is threaded in by the caller.
 func NewHeaderFromReader(r *reader.PeekReader) option.Option[*Header] {
+	// An unterminated final line arrives with io.EOF alongside its
+	// bytes; only a read with no bytes at all means "no header".
 	line, err := r.ReadBytes('\n')
-	if err != nil {
+	if err != nil && len(line) == 0 {
 		return option.None[*Header]()
 	}
 
@@ -267,6 +278,12 @@ func (h *Header) SetContent(c string) {
 }
 
 func (h *Header) Render(builder *strings.Builder, depth int) {
+	// The progress cookie is 100% derived from checkbox children
+	// (and the status word from the cookie): refresh it here so a
+	// save never writes a stale cookie after children changed.
+	// Previously only print paths (STATUS/PROGRESS columns) called
+	// CheckProgress, so writes could persist outdated cookies.
+	h.CheckProgress()
 	builder.WriteString(strings.Repeat("*", h.Level()))
 	builder.WriteString(" ")
 	if h.status != None && h.status != "" {
@@ -601,6 +618,12 @@ func (h *Header) Path() string {
 }
 
 func (h *Header) TypeName() string { return "header" }
+
+// IsHeader is a capability marker for packages that cannot import
+// this concrete type (orgmcp/types, leaf packages): code that must
+// distinguish headers from other Render items asserts this instead
+// of comparing TypeName() strings (TypeName is output text).
+func (h *Header) IsHeader() bool { return true }
 
 // Headers nest under the file root and other headers — never under
 // bullets (or any other content).
