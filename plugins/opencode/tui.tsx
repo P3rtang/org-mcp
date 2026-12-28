@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, write
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { Show, createMemo, createSignal } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, on } from "solid-js"
 
 // Org MCP pins: pinned Org/Markdown item UIDs rendered in the session
 // sidebar, so key tasks stay visible and referenceable across a long
@@ -517,21 +517,40 @@ export default Plugin.define({
         return list[Math.min(pinIndex(), list.length - 1)]
       }
 
+      // The whole panel scrolls as one (pin list, divider, excerpt) via
+      // an outer scrollbox: the session-panel host provides none, and
+      // <code> segments were effectively the only scrollable part —
+      // <markdown> table segments overflowed past the panel bottom.
+      // Reset to the top whenever the selection changes.
+      let scrollBox: any = null
+      createEffect(
+        on(selected, () => {
+          if (scrollBox) scrollBox.scrollTop = 0
+        }),
+      )
+
       return (
-        <box flexDirection="column">
-          <text fg={context.theme.text.base}>Org pins — j/k or click navigate, f fullscreen, q close</text>
-          {pins().map((pin, i) => (
-            <box onMouseDown={pinMouseDown(i, false)}>
-              <text fg={context.theme.text.base} selectable={false}>
-                {(i === pinIndex() ? "▸ " : "  ") + pinLabel(pin, 0)}
-              </text>
-            </box>
-          ))}
-          <text fg={context.theme.text.base}>
-            {"─".repeat(Math.max(10, props.panel?.width || 72))}
-          </text>
-          {selected() ? <PinExcerpt pin={selected() as Pin} width={props.panel?.width} /> : null}
-        </box>
+        <scrollbox
+          ref={(r: any) => (scrollBox = r)}
+          flexGrow={1}
+          minHeight={0}
+          horizontalScrollbarOptions={{ visible: false }}
+        >
+          <box flexDirection="column" flexShrink={0}>
+            <text fg={context.theme.text.base}>Org pins — j/k or click navigate, f fullscreen, q close</text>
+            {pins().map((pin, i) => (
+              <box onMouseDown={pinMouseDown(i, false)}>
+                <text fg={context.theme.text.base} selectable={false}>
+                  {(i === pinIndex() ? "▸ " : "  ") + pinLabel(pin, 0)}
+                </text>
+              </box>
+            ))}
+            <text fg={context.theme.text.base}>
+              {"─".repeat(Math.max(10, props.panel?.width || 72))}
+            </text>
+            {selected() ? <PinExcerpt pin={selected() as Pin} width={props.panel?.width} /> : null}
+          </box>
+        </scrollbox>
       )
     }
 
