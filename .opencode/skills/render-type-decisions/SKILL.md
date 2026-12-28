@@ -1,14 +1,18 @@
 ---
 name: render-type-decisions
-description: Use when adding a new Render item type or touching central type switches in org-mcp (move parents, bullet children, sibling indexing, level/indent handling, org/markdown rendering, parsing, indexing). Forces an explicit per-type decision at every central switch instead of silently inheriting behavior.
+description: Use when adding a new Render item type or touching central type switches in org-mcp (move parents, bullet children, sibling indexing, level/indent handling, org/markdown rendering, parsing, indexing). Applies the compiler-remembers ethos — encode per-type decisions so missing one fails the build instead of relying on grep or memory to find every switch.
 ---
 
 # Render type decisions
 
-org-mcp's behavior is governed by several central type switches.
-Adding a new `Render` type (or changing an existing one's nature)
-silently inherits whatever those switches do today — usually wrong.
-Work this checklist deliberately for the new type instead:
+Ethos first (see the global `compiler-remembers` skill): the
+compiler must carry this checklist, not your memory. If a design
+here relies on someone remembering to grep for a type switch,
+that's the bug — restructure it so the type system forces the
+decision. The checklist below is what that looks like applied to
+org-mcp's `Render` types; most of it is already encoded
+mechanically, and your job when adding a type is to *answer the
+compiler's questions deliberately*, not to hunt switches down.
 
 ## 1. Child-of legality is a per-type method (compile-forced)
 
@@ -68,7 +72,6 @@ own `.n<n>` counter). If the type has a positional UID:
 
 ## Rule of thumb
 
-Default deny, explicit allow, decide centrally. If a change needs a
-new type switch somewhere, ask whether it belongs in
-`predicates.go` (or another central registry) instead — future
-readers should find the whole decision in one place.
+Default deny, explicit allow, decide in the type. If a change
+needs a new type switch somewhere, ask whether the compiler can
+be made to ask the question instead of a human grepping for it.
