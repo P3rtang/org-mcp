@@ -25,6 +25,9 @@ type itemInfo struct {
 	Line      int    `json:"line"`
 	ParentUID string `json:"parent_uid"`
 	Path      string `json:"path"`
+	// Content is the rendered subtree (item plus descendants) in the
+	// file's own format, present only with --content.
+	Content string `json:"content,omitempty"`
 }
 
 var itemCmd = cobra.Command{
@@ -35,15 +38,19 @@ var itemCmd = cobra.Command{
 Resolves a single item UID (as reported by query_items and the manage
 tools) in one Org/Markdown file and prints it as a single-line JSON
 object: uid, type, preview, status (headers only), level, 1-based
-source line, parent_uid, and the file path. Exits non-zero when the
-UID is not found. Used by the bundled editor pins surfaces (OpenCode
-TUI plugin, VS Code sidebar); defaults to .tasks.org when --path is
-omitted.
+source line, parent_uid, and the file path. With --content, also
+render the item's full subtree (descendants included, in the file's
+own format), optionally capped with --max-lines. Exits non-zero when
+the UID is not found. Used by the bundled editor pins surfaces
+(OpenCode TUI plugin, VS Code sidebar); defaults to .tasks.org when
+--path is omitted.
 `,
 	SilenceUsage:  true,
 	SilenceErrors: true,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		path, _ := cmd.Flags().GetString("path")
+		content, _ := cmd.Flags().GetBool("content")
+		maxLines, _ := cmd.Flags().GetInt("max-lines")
 		if path == "" {
 			path = ".tasks.org"
 		}
@@ -51,7 +58,7 @@ omitted.
 			path = filepath.Join(workspace, path)
 		}
 
-		info, err := lookupItem(cmd.Context(), path, args[0])
+		info, err := lookupItem(cmd.Context(), path, args[0], content, maxLines)
 		if err != nil {
 			return err
 		}
@@ -59,7 +66,7 @@ omitted.
 	},
 }
 
-func lookupItem(ctx context.Context, path, uid string) (itemInfo, error) {
+func lookupItem(ctx context.Context, path, uid string, withContent bool, maxLines int) (itemInfo, error) {
 	if !orgmcp.IsSupportedPath(path) {
 		return itemInfo{}, fmt.Errorf("ERROR | org-mcp item: unsupported input format for %s; expected .org, .md, or .markdown", path)
 	}
@@ -95,6 +102,24 @@ func lookupItem(ctx context.Context, path, uid string) (itemInfo, error) {
 		if status := header.Status().String(); status != "" && status != "NONE" {
 			info.Status = status
 		}
+	}
+
+	if withContent {
+		var rendered strings.Builder
+		if orgFile.FileType() == orgmcp_types.MarkdownSourceFormat {
+			item.RenderMarkdown(&rendered, -1)
+		} else {
+			item.Render(&rendered, -1)
+		}
+		content := rendered.String()
+		if maxLines > 0 {
+			lines := strings.Split(content, "\n")
+			if len(lines) > maxLines {
+				lines = append(lines[:maxLines], "…")
+				content = strings.Join(lines, "\n")
+			}
+		}
+		info.Content = content
 	}
 	return info, nil
 }
