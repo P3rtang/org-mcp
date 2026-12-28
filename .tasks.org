@@ -609,7 +609,6 @@
     :ID: 91925568
     :END:
     - [ ] Context: leftovers from the 2026-12-28 move_item black-box triage (4 subagents). Fixed: #1 org demote corruption (a2326f5), #2/#3 positional-index desync incl. silent deletion (ecda9c5 + snapshot regression 12bac96), #4 md bullet-captures-paragraph (4b44320). #5 write-on-failure decided no-fix -> TODO 95425731 (byte-identical stability).
-    - [ ] Root-placement finding (2026-12-28): both parsers attach pre-header bullets/text to root (org: 0.b0 bullet, 0.t1 text; md: 0.b0 bullet, but a following text line lazy-continues into the bullet). The renderer emits root non-header children before all headers regardless of target_index, so moving a bullet to root at index >0 saves as a preamble bullet at index 0 on reparse (pre-save reporting may show the in-memory UID). Decide: restrict non-header root moves to the before-first-header region, or document the preamble normalization.
 **** Decisions needed
      :PROPERTIES:
      :ID: 15885506
@@ -636,6 +635,13 @@
      | Batch error attribution | Errors hoisted first, no op index                                                         |
      | Error wording           | move: vs move_item: prefixes; Go type leaks; phantom 0 affected row                       |
      | New-UID addressing      | Snapshot semantics documented; collision silently moves snapshot item instead of live one |
+*** TODO Restrict non-header root moves to the preamble region, or document root normalization
+    :PROPERTIES:
+    :ID: 13819457
+    :END:
+    - [ ] Finding (2026-12-28, from triage 91925568): both parsers attach pre-header bullets/text to root (org: bullet 0.b0, text 0.t1; md: bullet 0.b0, but a following text line lazy-continues into the bullet). So root (0) as preamble is representable for non-headers in both formats.
+    - [ ] Problem: the renderer emits root non-header children before all headers regardless of target_index, so moving a bullet/text/table to root at index >0 saves as preamble position on reparse, and pre-save reporting may show the in-memory UID (e.g. 0.b1) for what lands as 0.b0. Headers at root are stable at any index.
+    - [ ] Decide: restrict non-header root moves to insertions before the first header (error otherwise), or document that root for non-headers always means preamble (index normalized). Related: 91925568 decisions table (root kept as preamble), 95425731 (byte-identical rendering).
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
