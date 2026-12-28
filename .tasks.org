@@ -609,13 +609,32 @@
     :ID: 91925568
     :END:
     - [ ] Context: leftovers from the 2026-12-28 move_item black-box triage (4 subagents). Fixed: #1 org demote corruption (a2326f5), #2/#3 positional-index desync incl. silent deletion (ecda9c5 + snapshot regression 12bac96), #4 md bullet-captures-paragraph (4b44320). #5 write-on-failure decided no-fix -> TODO 95425731 (byte-identical stability).
-    - [ ] Decide: bullet/text movable to file root (target_parent_uid 0) — currently accepted, creating orphan content before the first header. Restrict to headers or document as preamble?
-    - [ ] Decide: cross-type swaps (header<->bullet) succeed silently: bullet orphaned at root, header demoted. Reject type-mismatched swaps, or document literal slot exchange?
-    - [ ] Decide: table under bullet accepted (mirrors Bullet.AddChildren legality); empty-string target_parent_uid silently treated as omitted. Keep, reject, or document?
-    - [ ] Reporting polish: affected_count counts per-op incidences and does not match rows shown; no-op moves count the same as real moves.
-    - [ ] Reporting polish: show_affected=false success returns bare null with no count; empty moves [] silently succeeds (and rewrites); batch errors are hoisted first with no op index.
-    - [ ] Reporting polish: error prefix inconsistency (move: vs move_item:), Go type leaks (*orgmcp.Header, *table.Table), phantom `0,` affected row for root moves.
-    - [ ] Within-batch addressing by NEW (post-op1) UIDs: snapshot semantics are documented, but the collision case silently moves the snapshot item instead of the live one — strengthen docs or warn?
+**** Decisions needed
+     :PROPERTIES:
+     :ID: 15885506
+     :END:
+     #+NAME: decisions
+     #+TYPE: 
+     | Item                    | Current behavior                                                        | Options                                                         |
+     |-------------------------+-------------------------------------------------------------------------+-----------------------------------------------------------------|
+     | Root targets            | Bullet/text accepted under root (0), orphan content before first header | Restrict root to headers, or document as preamble               |
+     | Cross-type swaps        | Header<->bullet swaps silently; bullet orphaned at root, header demoted | Reject type-mismatched swaps, or document literal slot exchange |
+     | Table under bullet      | Accepted (mirrors Bullet.AddChildren legality)                          | Keep, reject, or document                                       |
+     | Empty target_parent_uid | Empty string silently treated as omitted                                | Reject empty value, or document as omitted                      |
+**** Reporting polish
+     :PROPERTIES:
+     :ID: 62229940
+     :END:
+     #+NAME: polish
+     #+TYPE: 
+     | Item                    | Current behavior                                                                          |
+     |-------------------------+-------------------------------------------------------------------------------------------|
+     | affected_count          | Counts per-op incidences, mismatches rows shown; no-op moves count like real moves        |
+     | show_affected=false     | Success returns bare null with no count                                                   |
+     | Empty moves             | moves=[] silently succeeds (and rewrites file)                                            |
+     | Batch error attribution | Errors hoisted first, no op index                                                         |
+     | Error wording           | move: vs move_item: prefixes; Go type leaks; phantom 0 affected row                       |
+     | New-UID addressing      | Snapshot semantics documented; collision silently moves snapshot item instead of live one |
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
