@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { spawnSync } from "node:child_process"
-import { mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -61,35 +61,91 @@ export default Plugin.define({
     // (grammars/, @krisfremen/tree-sitter-org WASM, ABI 14 compatible
     // with web-tree-sitter 0.25) on the shared global client.
     let orgParserReady = false
+    let orgError = ""
     try {
       const core: any = await import("@opentui/core")
       const client = core.getTreeSitterClient()
       await client.initialize()
-      const grammarDir = join(dirname(fileURLToPath(import.meta.url)), "grammars")
+      const pluginDir = dirname(fileURLToPath(import.meta.url))
+      const candidates = [
+        join(pluginDir, "grammars"),
+        join(homedir(), ".config", "opencode", "plugins", "org-mcp-pins", "grammars"),
+      ]
+      const grammarDir =
+        candidates.find((d) => existsSync(join(d, "tree-sitter-org.wasm"))) || candidates[0]
       await client.addFiletypeParser({
         filetype: "org",
         wasm: join(grammarDir, "tree-sitter-org.wasm"),
         queries: { highlights: [join(grammarDir, "highlights.scm")] },
       })
       orgParserReady = true
-    } catch {
-      orgParserReady = false
+    } catch (e: any) {
+      orgError = String(e?.message || e)
     }
 
+    // Palette for capture names our queries emit (org + standard).
+    const paletteDefs = (RGBA: any) => ({
+      default: { fg: RGBA.fromHex("#E6EDF3") },
+      keyword: { fg: RGBA.fromHex("#FF7B72"), bold: true },
+      string: { fg: RGBA.fromHex("#A5D6FF") },
+      comment: { fg: RGBA.fromHex("#8B949E"), italic: true },
+      number: { fg: RGBA.fromHex("#79C0FF") },
+      constant: { fg: RGBA.fromHex("#79C0FF") },
+      title: { fg: RGBA.fromHex("#79C0FF"), bold: true },
+      tag: { fg: RGBA.fromHex("#FFA657") },
+      property: { fg: RGBA.fromHex("#79C0FF") },
+      type: { fg: RGBA.fromHex("#FFA657") },
+      function: { fg: RGBA.fromHex("#D2A8FF") },
+      variable: { fg: RGBA.fromHex("#E6EDF3") },
+      operator: { fg: RGBA.fromHex("#FF7B72") },
+      punctuation: { fg: RGBA.fromHex("#F0F6FC") },
+      "punctuation.special": { fg: RGBA.fromHex("#FF7B72") },
+      "punctuation.bracket": { fg: RGBA.fromHex("#FF7B72") },
+      "punctuation.delimiter": { fg: RGBA.fromHex("#8B949E") },
+    })
+
     let syntaxStyle: any = null
+    let styleSource = "none"
     try {
       const themePkg: any = await import("@opentui/theme/tui")
       syntaxStyle = themePkg.generateSyntax(context.theme, context.renderer.nativeScene)
+      styleSource = "theme"
     } catch {
       try {
         const core: any = await import("@opentui/core")
         syntaxStyle = core.SyntaxStyle.fromStyles(
-          { default: { fg: context.theme.text.base } },
+          paletteDefs(core.RGBA),
           context.renderer.nativeScene,
         )
+        styleSource = "palette"
       } catch {
         syntaxStyle = null
       }
+    }
+    if (syntaxStyle) {
+      // Fill in capture names the theme style may not register (our
+      // org queries use title/tag/property/punctuation.* heavily).
+      try {
+        const core: any = await import("@opentui/core")
+        const defs = paletteDefs(core.RGBA)
+        for (const [name, def] of Object.entries(defs)) {
+          try {
+            if (!syntaxStyle.getStyle?.(name)) syntaxStyle.registerStyle(name, def)
+          } catch {}
+        }
+      } catch {}
+    }
+    if (!orgParserReady) {
+      context.ui.toast.show({
+        message: `Org pins: org grammar registration failed: ${orgError || "unknown error"}`,
+        variant: "error",
+      })
+    }
+    if (!syntaxStyle) {
+      context.ui.toast.show({
+        message: "Org pins: no syntax style available, showing plain text",
+        variant: "error",
+      })
     }
     const binary =
       typeof context.options?.binary === "string" && context.options.binary
@@ -518,7 +574,10 @@ export default Plugin.define({
           run: async () => {
             cache.clear()
             await syncFromFile(true)
-            context.ui.toast.show({ message: "Org pins refreshed", variant: "success" })
+            context.ui.toast.show({
+              message: `Org pins refreshed (org grammar: ${orgParserReady ? "ok" : orgError || "failed"}, style: ${styleSource})`,
+              variant: "success",
+            })
           },
         },
       ],
