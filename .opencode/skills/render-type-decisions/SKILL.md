@@ -24,11 +24,13 @@ any new container), not just bullets — e.g. headers: root+headers
 only; text/codeblocks/tables: root+headers+bullets; root itself:
 never a child.
 
-The one remaining central predicate is structural:
-`orgmcp.CanAcceptChildren(item)` in `predicates.go` (root, headers,
-bullets) — used to classify invalid move targets. Never grow a new
-inline type switch at a call site when a per-type method or this
-predicate belongs.
+The parent-side question is likewise a per-type method:
+`CanAcceptChildren() bool` — can items be moved under this type at
+all? (root/headers/bullets: true; leaves: false). Both methods
+together mean a new type cannot compile until it has explicitly
+answered both "where can I live?" and "can anything live under
+me?". Never grow a new inline type switch at a call site when a
+per-type method belongs.
 
 ## 2. Sibling indexing
 

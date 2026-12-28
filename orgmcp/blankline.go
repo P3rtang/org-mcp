@@ -193,6 +193,8 @@ func (b *BlankLine) CanBeChildOf(parent Render) bool {
 	return false
 }
 
+func (b *BlankLine) CanAcceptChildren() bool { return false }
+
 func (b *BlankLine) File() string {
 	if parent, ok := b.parent.Split(); ok {
 		return parent.File()

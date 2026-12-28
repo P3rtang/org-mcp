@@ -217,7 +217,7 @@ func (of *OrgFile) resolveMoveTarget(op SwapParentOperation) (Render, error) {
 		return nil, fmt.Errorf(MOVE_TARGET_PARENT_NOT_FOUND, op.NewParent)
 	}
 
-	if !CanAcceptChildren(target) {
+	if !target.CanAcceptChildren() {
 		return nil, fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target.TypeName())
 	}
 
