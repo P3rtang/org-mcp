@@ -595,6 +595,15 @@
     - [ ] Caveats to weigh: opencode-specific behaviour (skills may not load in Copilot or VS Code the same way), sync burden between skill text and tool definitions, and the risk that a model skips loading the skill and loses the reference.
     - [ ] Install ergonomics: idempotent, versioned skill file (safe to re-run and overwrite), --dry-run or diff preview before writing, and print the exact paths written so the user can review or delete them.
     - [ ] Open questions: which editors and directories to target first, whether to embed the skill in the binary or ship it in the repo, and how to detect/update stale installed copies after org-mcp upgrades.
+*** TODO Migrate remaining tool test suites onto toolHarness/toolCase :ux:design:testing:
+    :PROPERTIES:
+    :ID: 78198041
+    :END:
+    - [ ] Context: toolHarness/toolCase (tools/test/toolcase_test.go) owns the fixture-to-invoke-to-reparse-to-check loop; migrated precedents are move_tool_test.go and batch_semantics_test.go (batchCase is a toolCase alias). Remaining tool suites still hand-roll their own loops, temp trees, and response joins.
+    - [ ] Scope first — mutating-tool suites: header_tool_test.go, text_tool_test.go, empty_update_test.go, table_validation_test.go, mutation_errors_test.go, validation_test.go, auto_closed_test.go, cold_fixes_test.go; tools/test/table/* suites (manage_table_*, column_select_tool, query_table_*); tools/test/code-block/* (manage_codeblock_test, codeblock_bullet_test).
+    - [ ] Scope second — read-only and search suites may need harness variants or stay bespoke: view_tool_test.go, vector_search_tool_test.go, memory_search_test.go, multi_file_search_test.go, heal_embeddings_test.go, markdown_dispatch/tool_dispatch/tool_safety tests. Evaluate fit per suite; extend toolCase only when a shape repeats, per the testutil convention.
+    - [ ] Per suite: replace the bespoke runner loop with toolCase data plus invoker funcs; move inline fixture strings into test_fixtures/ pairs (.org/.md) where a suite should cover both formats; keep suite subjects only as thin invoker adapters over the tool Callbacks; preserve every existing assertion verbatim — migration must not change coverage, only structure.
+    - [ ] Done when: no tools/test suite hand-rolls fixture write/invoke/readback loops, and go test ./... is green with identical coverage.
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
