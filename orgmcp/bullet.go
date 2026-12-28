@@ -282,12 +282,7 @@ func (p *Bullet) Location(table map[Uid]int) (loc int) {
 
 func (b *Bullet) AddChildren(r ...Render) error {
 	for _, child := range r {
-		_, ok_bullet := child.(*Bullet)
-		_, ok_text := child.(*PlainText)
-		_, ok_code_block := child.(*CodeBlock)
-		_, ok_table := child.(*Table)
-
-		if !ok_bullet && !ok_text && !ok_code_block && !ok_table {
+		if !child.CanBeBulletChild() {
 			return errors.New("only bullets and plain text can be added as children to a bullet")
 		}
 
@@ -448,6 +443,9 @@ func (b *Bullet) Path() string {
 }
 
 func (b *Bullet) TypeName() string { return "bullet" }
+
+func (b *Bullet) CanAcceptChildren() bool { return true }
+func (b *Bullet) CanBeBulletChild() bool  { return true }
 
 func (b *Bullet) File() string {
 	if parent, ok := b.parent.Split(); ok {

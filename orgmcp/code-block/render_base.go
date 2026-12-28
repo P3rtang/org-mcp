@@ -25,6 +25,9 @@ func (c *CodeBlock) IndentLevel() int { return c.parent.ChildIndentLevel() }
 func (c *CodeBlock) Path() string     { return c.parent.Path() + "/" + c.Uid().String() }
 func (c *CodeBlock) TypeName() string { return "codeblock" }
 
+func (c *CodeBlock) CanAcceptChildren() bool { return false }
+func (c *CodeBlock) CanBeBulletChild() bool  { return true }
+
 func (c *CodeBlock) File() string {
 	if c.parent == nil {
 		return ""

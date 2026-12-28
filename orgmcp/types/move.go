@@ -52,80 +52,83 @@ func NewSwapParentOperation(uid, newParent Uid, index int) SwapParentOperation {
 	return SwapParentOperation{Uid: uid, NewParent: newParent, Index: index}
 }
 
-func (op MoveOperation) MoveSlice(slice []Render) (res []Render, err error) {
+// MoveSlice applies a single-slice move operation. It only
+// delegates: each match arm is implemented by its own method below,
+// sharing the find/relocate primitives where the operations agree.
+func (op MoveOperation) MoveSlice(slice []Render) ([]Render, error) {
 	switch {
 	case op.Swap != nil:
-		leftIndex := -1
-		rightIndex := -1
-
-		for i, item := range slice {
-			if item.Uid() == op.Swap.UidLeft {
-				leftIndex = i
-			}
-			if item.Uid() == op.Swap.UidRight {
-				rightIndex = i
-			}
-		}
-
-		if leftIndex == -1 {
-			return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.Swap.UidLeft)
-		}
-		if rightIndex == -1 {
-			return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.Swap.UidRight)
-		}
-
-		slice[leftIndex], slice[rightIndex] = slice[rightIndex], slice[leftIndex]
-		res = slice
+		return op.moveSwap(slice)
 	case op.Index != nil:
-		if op.Index.To < 0 || op.Index.To >= len(slice) {
-			return slice, fmt.Errorf(INDEX_OUT_OF_RANGE, op.Index.To, len(slice))
-		}
-
-		index := -1
-
-		for i, item := range slice {
-			if item.Uid() == op.Index.Uid {
-				index = i
-				break
-			}
-		}
-
-		if index == -1 {
-			return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.Index.Uid)
-		}
-
-		item := slice[index]
-		slice = append(slice[:index], slice[index+1:]...)
-		res = append(slice[:op.Index.To], append([]Render{item}, slice[op.Index.To:]...)...)
+		return op.moveIndex(slice)
 	case op.IndexRelative != nil:
-		index := -1
-
-		for i, item := range slice {
-			if item.Uid() == op.IndexRelative.Uid {
-				index = i
-				break
-			}
-		}
-
-		if index == -1 {
-			return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.IndexRelative.Uid)
-		}
-
-		newIndex := index + op.IndexRelative.Offset
-		if newIndex < 0 || newIndex >= len(slice) {
-			return slice, fmt.Errorf(INDEX_OUT_OF_RANGE, newIndex, len(slice))
-		}
-
-		item := slice[index]
-		slice = append(slice[:index], slice[index+1:]...)
-		res = append(slice[:newIndex], append([]Render{item}, slice[newIndex:]...)...)
+		return op.moveIndexRelative(slice)
 	case op.SwapParent != nil:
-		err = errors.New(MOVE_SWAP_PARENT_ON_SLICE)
+		return slice, errors.New(MOVE_SWAP_PARENT_ON_SLICE)
 	default:
-		err = errors.New(MOVE_OPERATION_EMPTY)
+		return slice, errors.New(MOVE_OPERATION_EMPTY)
+	}
+}
+
+func (op MoveOperation) moveSwap(slice []Render) ([]Render, error) {
+	leftIndex, found := indexOfUid(slice, op.Swap.UidLeft)
+	if !found {
+		return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.Swap.UidLeft)
 	}
 
-	return
+	rightIndex, found := indexOfUid(slice, op.Swap.UidRight)
+	if !found {
+		return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.Swap.UidRight)
+	}
+
+	slice[leftIndex], slice[rightIndex] = slice[rightIndex], slice[leftIndex]
+	return slice, nil
+}
+
+func (op MoveOperation) moveIndex(slice []Render) ([]Render, error) {
+	if op.Index.To < 0 || op.Index.To >= len(slice) {
+		return slice, fmt.Errorf(INDEX_OUT_OF_RANGE, op.Index.To, len(slice))
+	}
+
+	index, found := indexOfUid(slice, op.Index.Uid)
+	if !found {
+		return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.Index.Uid)
+	}
+
+	return relocate(slice, index, op.Index.To), nil
+}
+
+func (op MoveOperation) moveIndexRelative(slice []Render) ([]Render, error) {
+	index, found := indexOfUid(slice, op.IndexRelative.Uid)
+	if !found {
+		return slice, fmt.Errorf(MOVE_UID_NOT_FOUND, op.IndexRelative.Uid)
+	}
+
+	newIndex := index + op.IndexRelative.Offset
+	if newIndex < 0 || newIndex >= len(slice) {
+		return slice, fmt.Errorf(INDEX_OUT_OF_RANGE, newIndex, len(slice))
+	}
+
+	return relocate(slice, index, newIndex), nil
+}
+
+// indexOfUid returns the slice position of the item with uid.
+func indexOfUid(slice []Render, uid Uid) (int, bool) {
+	for i, item := range slice {
+		if item.Uid() == uid {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// relocate moves the item at from to position to in the shortened
+// slice (final-position semantics shared by index and index-relative
+// moves). Callers validate bounds against the original slice first.
+func relocate(slice []Render, from, to int) []Render {
+	item := slice[from]
+	slice = append(slice[:from], slice[from+1:]...)
+	return append(slice[:to], append([]Render{item}, slice[to:]...)...)
 }
 
 type SwapOperation struct {

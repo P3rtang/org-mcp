@@ -109,21 +109,36 @@ func (p *PlainText) Move(op MoveOperation) (err error) {
 // reparented — is only findable by its current UID here. Callers that
 // snapshot-resolve pointers first (the tool layer) pass current UIDs.
 func (of *OrgFile) findByCurrentUid(uid Uid) (item, parent Render, found bool) {
-	var walk func(parent Render) bool
-	walk = func(p Render) bool {
-		for _, child := range p.Children() {
-			if child.Uid() == uid {
-				item, parent, found = child, p, true
-				return true
-			}
-			if walk(child) {
-				return true
-			}
+	return of.findByCurrentUidIn(of, uid)
+}
+
+// findItemByCurrentUid is findByCurrentUid for callers that only
+// need the item; findParentByCurrentUid likewise for the parent.
+// Both still do the same single walk — separate methods for the
+// separate questions, without forcing every caller through the
+// three-result form.
+func (of *OrgFile) findItemByCurrentUid(uid Uid) (item Render, found bool) {
+	item, _, found = of.findByCurrentUid(uid)
+	return item, found
+}
+
+func (of *OrgFile) findParentByCurrentUid(uid Uid) (parent Render, found bool) {
+	_, parent, found = of.findByCurrentUid(uid)
+	return parent, found
+}
+
+func (of *OrgFile) findByCurrentUidIn(parent Render, uid Uid) (Render, Render, bool) {
+	for _, child := range parent.Children() {
+		if child.Uid() == uid {
+			return child, parent, true
 		}
-		return false
+
+		if item, foundParent, found := of.findByCurrentUidIn(child, uid); found {
+			return item, foundParent, true
+		}
 	}
-	walk(of)
-	return item, parent, found
+
+	return nil, nil, false
 }
 
 func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
@@ -136,29 +151,16 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 		return fmt.Errorf(MOVE_SOURCE_NOT_FOUND, op.Uid)
 	}
 
-	target, _, ok := of.findByCurrentUid(op.NewParent)
-	if op.NewParent == NewUid(0) || op.NewParent == NewUid("root") {
-		target, ok = of, true
-	}
-	if !ok {
-		return fmt.Errorf(MOVE_TARGET_PARENT_NOT_FOUND, op.NewParent)
-	}
-
-	switch target.(type) {
-	case *OrgFile, *Header, *Bullet:
-	default:
-		return fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target.TypeName())
+	target, err := of.resolveMoveTarget(op)
+	if err != nil {
+		return err
 	}
 
 	// Mirror Bullet.AddChildren legality for bullet targets. Checked
 	// before the same-parent delegation below so reordering within a
 	// bullet cannot smuggle in an illegal child type either.
-	if _, isBullet := target.(*Bullet); isBullet {
-		switch source.(type) {
-		case *Bullet, *PlainText, *CodeBlock, *Table:
-		default:
-			return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), op.Uid, op.NewParent)
-		}
+	if _, isBullet := target.(*Bullet); isBullet && !source.CanBeBulletChild() {
+		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), op.Uid, op.NewParent)
 	}
 
 	// Same-parent moves delegate to the slice operation so index semantics
@@ -167,21 +169,8 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 		return target.Move(NewMoveOperation(NewIndexOperation(op.Uid, op.Index)))
 	}
 
-	// Cycle check: the target must not be the source itself or inside the
-	// source's subtree. Ancestors are resolved by current UID (see
-	// findByCurrentUid) so the walk stays correct mid-batch.
-	for cur := target; cur != nil; {
-		if cur.Uid() == source.Uid() {
-			return fmt.Errorf(MOVE_CYCLE, op.Uid, op.NewParent)
-		}
-		if _, isRoot := cur.(*OrgFile); isRoot {
-			break
-		}
-		_, parent, found := of.findByCurrentUid(cur.Uid())
-		if !found {
-			break
-		}
-		cur = parent
+	if err := of.checkMoveCycle(source, target, op); err != nil {
+		return err
 	}
 
 	if op.Index < 0 || op.Index > len(target.Children()) {
@@ -213,6 +202,50 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 	// Target children were reindexed by Insert; the old parent's are not
 	// (its remaining items shifted positions when the source detached).
 	reindexChildren(oldParent)
+
+	return nil
+}
+
+// resolveMoveTarget resolves a cross-parent move's target parent by
+// current UID (the file root for `0`/`root`) and rejects targets
+// that cannot accept children.
+func (of *OrgFile) resolveMoveTarget(op SwapParentOperation) (Render, error) {
+	if op.NewParent == NewUid(0) || op.NewParent == NewUid("root") {
+		return of, nil
+	}
+
+	target, found := of.findItemByCurrentUid(op.NewParent)
+	if !found {
+		return nil, fmt.Errorf(MOVE_TARGET_PARENT_NOT_FOUND, op.NewParent)
+	}
+
+	if !target.CanAcceptChildren() {
+		return nil, fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target.TypeName())
+	}
+
+	return target, nil
+}
+
+// checkMoveCycle rejects moves whose target is the source itself or
+// inside the source's subtree. Ancestors are resolved by current UID
+// (see findByCurrentUid) so the walk stays correct mid-batch.
+func (of *OrgFile) checkMoveCycle(source, target Render, op SwapParentOperation) error {
+	for cur := target; cur != nil; {
+		if cur.Uid() == source.Uid() {
+			return fmt.Errorf(MOVE_CYCLE, op.Uid, op.NewParent)
+		}
+
+		if _, isRoot := cur.(*OrgFile); isRoot {
+			break
+		}
+
+		parent, found := of.findParentByCurrentUid(cur.Uid())
+		if !found {
+			break
+		}
+
+		cur = parent
+	}
 
 	return nil
 }
