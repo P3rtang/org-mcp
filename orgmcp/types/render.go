@@ -31,6 +31,14 @@ type RenderBase interface {
 	// never a Go type string. The SQLite index category set mirrors
 	// these names (minus "file" for the root).
 	TypeName() string
+	// CanBeChildOf reports whether this item type may live under the
+	// given parent. Every Render type implements it explicitly, so
+	// adding a new type forces a conscious decision about every
+	// parent kind (and the compiler rejects the type until it does).
+	// This replaces central allow-list switches for child legality
+	// (e.g. only bullets/text/codeblocks/tables under a bullet,
+	// never headers).
+	CanBeChildOf(parent Render) bool
 	Level() int
 	IndentLevel() int
 	Location(table map[Uid]int) int

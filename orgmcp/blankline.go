@@ -184,6 +184,15 @@ func (b *BlankLine) Path() string {
 
 func (b *BlankLine) TypeName() string { return "blank" }
 
+// Blank lines appear under the root, headers, and bullets.
+func (b *BlankLine) CanBeChildOf(parent Render) bool {
+	switch parent.(type) {
+	case *OrgFile, *Header, *Bullet:
+		return true
+	}
+	return false
+}
+
 func (b *BlankLine) File() string {
 	if parent, ok := b.parent.Split(); ok {
 		return parent.File()

@@ -602,6 +602,16 @@ func (h *Header) Path() string {
 
 func (h *Header) TypeName() string { return "header" }
 
+// Headers nest under the file root and other headers — never under
+// bullets (or any other content).
+func (h *Header) CanBeChildOf(parent Render) bool {
+	switch parent.(type) {
+	case *OrgFile, *Header:
+		return true
+	}
+	return false
+}
+
 func (h *Header) File() string {
 	if parent, ok := h.Parent.Split(); ok {
 		return parent.File()

@@ -73,13 +73,14 @@ func moveIsChild(parent, child Render) bool {
 
 // moveBulletTargetAllows mirrors the legality rule in
 // Bullet.AddChildren: only bullets, plain text, code blocks and
-// tables may live under a bullet (see orgmcp.CanBeBulletChild).
+// tables may live under a bullet (each type decides via its own
+// CanBeChildOf method).
 func moveBulletTargetAllows(parent, item Render) bool {
 	if _, isBullet := parent.(*orgmcp.Bullet); !isBullet {
 		return true
 	}
 
-	return orgmcp.CanBeBulletChild(item)
+	return item.CanBeChildOf(parent)
 }
 
 func moveIsAncestor(of *orgmcp.OrgFile, maybeAncestor, item Render) bool {

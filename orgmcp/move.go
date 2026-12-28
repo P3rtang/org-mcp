@@ -22,19 +22,17 @@ func reindexChildren(parent Render) {
 	blank := 0
 	for _, child := range parent.Children() {
 		if child.TypeName() == "blank" {
-			if blankLine, ok := child.(*BlankLine); ok {
-				blankLine.SetIndex(blank)
+			if setter, ok := child.(interface{ SetIndex(int) }); ok {
+				setter.SetIndex(blank)
 			}
 			blank++
 			continue
 		}
 		switch c := child.(type) {
-		case *Bullet:
-			c.SetIndex(nonBlank)
-		case *PlainText:
-			c.SetIndex(nonBlank)
-		case *CodeBlock:
-			c.SetIndex(nonBlank)
+		case *Bullet, *PlainText, *CodeBlock:
+			// Multi-type case: c keeps the switch expression's
+			// Render type, so assert the shared SetIndex interface.
+			c.(interface{ SetIndex(int) }).SetIndex(nonBlank)
 		}
 		nonBlank++
 	}
@@ -159,7 +157,7 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 	// Mirror Bullet.AddChildren legality for bullet targets. Checked
 	// before the same-parent delegation below so reordering within a
 	// bullet cannot smuggle in an illegal child type either.
-	if _, isBullet := target.(*Bullet); isBullet && !CanBeBulletChild(source) {
+	if _, isBullet := target.(*Bullet); isBullet && !source.CanBeChildOf(target) {
 		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), op.Uid, op.NewParent)
 	}
 

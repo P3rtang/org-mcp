@@ -66,6 +66,16 @@ func (t *Table) Path() string {
 
 func (t *Table) TypeName() string { return "table" }
 
+// Tables live under the root, headers, and bullets. (TypeName
+// switch: concrete parent types live in the parent package.)
+func (t *Table) CanBeChildOf(parent Render) bool {
+	switch parent.TypeName() {
+	case "file", "header", "bullet":
+		return true
+	}
+	return false
+}
+
 func (t *Table) File() string {
 	if t.parent == nil {
 		return ""
