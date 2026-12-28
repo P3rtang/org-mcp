@@ -94,23 +94,17 @@ func (c moveCase) Run(t *testing.T) {
 
 			switch {
 			case c.wantErrExact != "":
-				if err == nil || err.Error() != c.wantErrExact {
-					t.Fatalf("move error = %v, want %q", err, c.wantErrExact)
-				}
+				testutil.WantErrExact(t, err, c.wantErrExact)
 			case c.wantErrContains != "":
-				if err == nil || !strings.Contains(err.Error(), c.wantErrContains) {
-					t.Fatalf("move error = %v, want containing %q", err, c.wantErrContains)
-				}
-			case err != nil:
-				t.Fatalf("move failed: %v", err)
+				testutil.WantErrContains(t, err, c.wantErrContains)
+			default:
+				testutil.WantNoErr(t, err)
 			}
 
 			if c.wantOutline != "" {
 				var sb strings.Builder
 				moveOutline(of, 0, &sb)
-				if sb.String() != c.wantOutline {
-					t.Fatalf("outline after move:\n%s\nwant:\n%s", sb.String(), c.wantOutline)
-				}
+				testutil.EqualString(t, sb.String(), c.wantOutline)
 			}
 			if c.check != nil {
 				c.check(t, of)

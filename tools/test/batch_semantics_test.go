@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/p3rtang/org-mcp/internal/testutil"
@@ -115,25 +114,13 @@ func (c batchCase) Run(t *testing.T) {
 	default:
 		t.Fatalf("unknown tool %q", c.tool)
 	}
-	for _, want := range c.wantResp {
-		if !strings.Contains(resp, want) {
-			t.Errorf("response missing %q, got:\n%s", want, resp)
-		}
-	}
+	testutil.ContainsAll(t, "response", resp, c.wantResp)
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range c.wantFile {
-		if !strings.Contains(string(after), want) {
-			t.Errorf("file missing %q, got:\n%s", want, after)
-		}
-	}
-	for _, unwanted := range c.wantFileNot {
-		if strings.Contains(string(after), unwanted) {
-			t.Errorf("file unexpectedly contains %q, got:\n%s", unwanted, after)
-		}
-	}
+	testutil.ContainsAll(t, "file", string(after), c.wantFile)
+	testutil.NotContainsAll(t, "file", string(after), c.wantFileNot)
 }
 
 const batchFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - [ ] alpha\n  - [ ] bravo\n  - [ ] charlie\n  plain text body\n  #+NAME: blk\n  #+BEGIN_SRC go\n  code line\n  #+END_SRC\n  #+NAME: t1\n  | A | B |\n  |---+---|\n  | 1 | 2 |\n"
