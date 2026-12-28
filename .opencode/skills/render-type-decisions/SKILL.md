@@ -10,20 +10,21 @@ Adding a new `Render` type (or changing an existing one's nature)
 silently inherits whatever those switches do today — usually wrong.
 Work this checklist deliberately for the new type instead:
 
-## 1. Central predicates (default deny)
+## 1. Child-of legality is a per-type method (compile-forced)
 
-`orgmcp/predicates.go` holds the explicit allow-lists:
+Every `Render` type implements `CanBeChildOf(parent Render) bool`:
+may this type live under that parent? The compiler rejects a new
+`Render` type until it answers, so the decision cannot be
+forgotten. Decide for *every* parent kind (root/header/bullet and
+any new container), not just bullets — e.g. headers: root+headers
+only; text/codeblocks/tables: root+headers+bullets; root itself:
+never a child.
 
-- `CanAcceptChildren(item)` — may items be moved under this type?
-  (file root, headers, bullets today)
-- `CanBeBulletChild(item)` — may this type live under a bullet?
-  (bullets, text, codeblocks, tables today)
-
-Both are multicase-true with default `false`: a new type that
-nobody has thought about yet gets the safe answer everywhere.
-**Add your case consciously, with a reason** — that moment of
-deciding is the point of the central function. Never grow a new
-inline type switch at a call site when a predicate belongs here.
+The one remaining central predicate is structural:
+`orgmcp.CanAcceptChildren(item)` in `predicates.go` (root, headers,
+bullets) — used to classify invalid move targets. Never grow a new
+inline type switch at a call site when a per-type method or this
+predicate belongs.
 
 ## 2. Sibling indexing
 

@@ -193,6 +193,15 @@ func (p *PlainText) Path() string {
 
 func (p *PlainText) TypeName() string { return "text" }
 
+// Plain text lives under the root, headers, and bullets.
+func (p *PlainText) CanBeChildOf(parent Render) bool {
+	switch parent.(type) {
+	case *OrgFile, *Header, *Bullet:
+		return true
+	}
+	return false
+}
+
 func (p *PlainText) File() string {
 	if parent, ok := p.parent.Split(); ok {
 		return parent.File()

@@ -20,13 +20,6 @@ func CanAcceptChildren(item Render) bool {
 	return false
 }
 
-// CanBeBulletChild reports whether item's type may live under a
-// bullet (bullets, text, codeblocks, tables — never headers).
-// Mirrors Bullet.AddChildren legality, which moves enforce too.
-func CanBeBulletChild(item Render) bool {
-	switch item.(type) {
-	case *Bullet, *PlainText, *CodeBlock, *Table:
-		return true
-	}
-	return false
-}
+// Child-legality (may this type live under that parent?) is NOT
+// decided here: it is the per-type Render.CanBeChildOf(parent)
+// method, so every Render type must answer it explicitly.
