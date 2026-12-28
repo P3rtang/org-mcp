@@ -35,8 +35,11 @@ func TestHeaderFromString(t *testing.T) {
 	builder := strings.Builder{}
 	header.Render(&builder, 0)
 
-	if strings.TrimSpace(builder.String()) != input {
-		t.Errorf("expected rendered output '%s', got '%s'", input, builder.String())
+	// The cookie is 100% children-derived: a standalone header with
+	// no children derives [0/0], which flips the status to DONE.
+	wantRendered := "* DONE Example [0/0] :tag1:tag2:"
+	if strings.TrimSpace(builder.String()) != wantRendered {
+		t.Errorf("expected rendered output '%s', got '%s'", wantRendered, builder.String())
 	}
 }
 

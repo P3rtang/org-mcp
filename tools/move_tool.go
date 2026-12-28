@@ -159,6 +159,55 @@ func moveAddAffected(res *ApplyResult, item Render) {
 	res.affectedItems[item.Uid()] = item
 }
 
+// placementRepresentable reports whether a children sequence is in
+// render order: every non-header item before every header item
+// (blank lines ignored — they are invisible in either group).
+// OrgFile/Header rendering emits body content before subheaders, so
+// a slice violating this cannot be written at the promised position:
+// reload would silently relocate the item. Explicitly addressed
+// placements (move_item modes, insert_raw addressing, swaps) that
+// would break the partition are rejected instead of being silently
+// relocated on save.
+func placementRepresentable(seq []Render) bool {
+	seenHeader := false
+	for _, c := range seq {
+		if c.TypeName() == "blank" {
+			continue
+		}
+		if c.TypeName() == "header" {
+			seenHeader = true
+			continue
+		}
+		if seenHeader {
+			return false
+		}
+	}
+	return true
+}
+
+// splicedSequence builds the children sequence that results from
+// inserting items at insertAt in children (skipping exclude).
+func splicedSequence(children []Render, exclude Render, insertAt int, items ...Render) []Render {
+	base := make([]Render, 0, len(children))
+	for _, c := range children {
+		if c != exclude {
+			base = append(base, c)
+		}
+	}
+	if insertAt > len(base) {
+		insertAt = len(base)
+	}
+	out := make([]Render, 0, len(base)+len(items))
+	out = append(out, base[:insertAt]...)
+	out = append(out, items...)
+	out = append(out, base[insertAt:]...)
+	return out
+}
+
+func moveItemDesc(item Render) string {
+	return item.TypeName() + " `" + item.Preview(60) + "`"
+}
+
 func moveRawIndexOf(children []Render, target Render) int {
 	for i, c := range children {
 		if c == target {
@@ -303,6 +352,10 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		if intended == moveNonBlankIndexOf(targetParent.Children(), source) {
 			return
 		}
+		if !placementRepresentable(splicedSequence(children, nil, rawTo, source)) {
+			res.err = fmt.Errorf(MOVE_TOOL_UNREPRESENTABLE, moveItemDesc(source), targetParent.TypeName(), targetParent.Uid())
+			return
+		}
 		res.err = targetParent.Move(NewMoveOperation(NewIndexOperation(source.Uid(), rawTo)))
 	} else {
 		var rawIndex int
@@ -322,6 +375,10 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 			rawIndex = moveRawIndexForNonBlank(targetParent.Children(), 0)
 		default: // bottom
 			rawIndex = len(targetParent.Children())
+		}
+		if !placementRepresentable(splicedSequence(targetParent.Children(), nil, rawIndex, source)) {
+			res.err = fmt.Errorf(MOVE_TOOL_UNREPRESENTABLE, moveItemDesc(source), targetParent.TypeName(), targetParent.Uid())
+			return
 		}
 		res.err = of.Move(NewMoveOperation(NewSwapParentOperation(source.Uid(), targetParent.Uid(), rawIndex)))
 	}
@@ -387,6 +444,28 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), source.Uid(), partnerParent.Uid())
 	}
 
+	// Both resulting sequences must stay render-ordered, or the swap
+	// would silently relocate an item on save (body content renders
+	// before subheaders). Checked before any mutation so a rejected
+	// swap never half-applies.
+	if sourceParent == partnerParent {
+		seq := slices.Clone(sourceParent.Children())
+		seq[moveRawIndexOf(seq, source)] = partner
+		seq[moveRawIndexOf(sourceParent.Children(), partner)] = source
+		if !placementRepresentable(seq) {
+			return fmt.Errorf(MOVE_TOOL_UNREPRESENTABLE, moveItemDesc(source)+" swapped with "+moveItemDesc(partner), sourceParent.TypeName(), sourceParent.Uid())
+		}
+	} else {
+		srcSeq := splicedSequence(sourceParent.Children(), source, moveRawIndexOf(sourceParent.Children(), source), partner)
+		if !placementRepresentable(srcSeq) {
+			return fmt.Errorf(MOVE_TOOL_UNREPRESENTABLE, moveItemDesc(partner), sourceParent.TypeName(), sourceParent.Uid())
+		}
+		prtSeq := splicedSequence(partnerParent.Children(), partner, moveRawIndexOf(partnerParent.Children(), partner), source)
+		if !placementRepresentable(prtSeq) {
+			return fmt.Errorf(MOVE_TOOL_UNREPRESENTABLE, moveItemDesc(source), partnerParent.TypeName(), partnerParent.Uid())
+		}
+	}
+
 	sourceIndex := moveRawIndexOf(sourceParent.Children(), source)
 	partnerIndex := moveRawIndexOf(partnerParent.Children(), partner)
 
@@ -414,7 +493,7 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 
 var MoveTool = mcp.GenericTool[MoveInputSchema]{
 	Name:        "move_item",
-	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent; an explicit empty target_parent_uid is an error. target_parent_uid `0` targets the file root (top-level/preamble content). A bullet parent may only contain bullets, plain text, code blocks and tables — never headers; plain text and other leaf items can never be parents. Cross-type swaps (e.g. header with bullet) are allowed when both resulting placements obey those parent rules. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change. An empty moves array is an error (nothing is written); a move to the item's current position within its parent is a no-op and does not count as affected; failing ops are reported prefixed with their batch index and source_uid." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
+	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent; an explicit empty target_parent_uid is an error. target_parent_uid `0` targets the file root (top-level/preamble content). A bullet parent may only contain bullets, plain text, code blocks and tables — never headers; plain text and other leaf items can never be parents. Cross-type swaps (e.g. header with bullet) are allowed when both resulting placements obey those parent rules. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change. Placements file syntax cannot represent are rejected with an explanatory error instead of silently landing elsewhere on save: a parent's body content renders before its subheaders, so e.g. a header swapped/anchored into the middle of a parent's body, or body content explicitly addressed to the root's bottom (root content is preamble, before the first header), cannot be honored — address body content after the parent's last body item and headers with the subheaders (last) instead. An empty moves array is an error (nothing is written); a move to the item's current position within its parent is a no-op and does not count as affected; failing ops are reported prefixed with their batch index and source_uid." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
 	Callback: func(ctx context.Context, input MoveInputSchema, options mcp.FuncOptions) (resp []any, err error) {
 		// Empty batch: report and return before touching the file at
 		// all (no load, no canonicalizing rewrite).

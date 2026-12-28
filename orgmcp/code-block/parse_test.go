@@ -249,9 +249,15 @@ func TestParseSrcBlock(t *testing.T) {
 			},
 		},
 		{
-			name:        "MissingEndSrc",
-			input:       NO_END_BLOCK,
-			expectError: fmt.Errorf(UNEXPECTED_END, "CodeBlock"),
+			// Unterminated block at EOF is preserved (org-mode
+			// tolerates a missing #+END_SRC; round-2 refinement:
+			// never silently drop accepted content).
+			name:  "MissingEndSrcPreservedAtEOF",
+			input: NO_END_BLOCK,
+			expect: expectedParseSrcBlock{
+				lang:    "rust",
+				content: "content\n",
+			},
 		},
 		{
 			name:        "FailureInvalidPrefix",
@@ -269,9 +275,14 @@ func TestParseSrcBlock(t *testing.T) {
 			expectError: fmt.Errorf(UNEXPECTED_END, "CodeBlock"),
 		},
 		{
-			name:        "FailureMismatchedEnd",
-			input:       "#+BEGIN_SRC rust\ncontent\n#+END_SC",
-			expectError: fmt.Errorf(UNEXPECTED_END, "CodeBlock"),
+			// Truncated end marker at EOF is unterminated content,
+			// preserved verbatim like any other unterminated block.
+			name:  "TruncatedEndMarkerAtEOF",
+			input: "#+BEGIN_SRC rust\ncontent\n#+END_SC",
+			expect: expectedParseSrcBlock{
+				lang:    "rust",
+				content: "content\n#+END_SC",
+			},
 		},
 	}
 

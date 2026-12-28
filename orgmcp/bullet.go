@@ -138,7 +138,9 @@ func NewBulletFromReader(r *reader.PeekReader) o.Option[*Bullet] {
 
 	line, err := r.ReadBytes('\n')
 
-	if err != nil {
+	// Unterminated final line: io.EOF arrives with the line's bytes;
+	// only an empty read means "no bullet".
+	if err != nil && len(line) == 0 {
 		return o.None[*Bullet]()
 	}
 
@@ -178,12 +180,13 @@ func NewBullet(parent Render, status BulletStatus) *Bullet {
 	}
 
 	bullet := &Bullet{
-		index:    CountNonBlankSiblings(parent),
+		index:    CountPositionalSiblings(parent),
 		parent:   o.Some(parent),
 		prefix:   prefix,
 		checkbox: status,
 		literal:  true,
 	}
+	bullet.guardRootMarker(parent)
 
 	parent.AddChildren(bullet)
 
@@ -294,13 +297,29 @@ func (b *Bullet) AddChildren(r ...Render) error {
 	return nil
 }
 
+// guardRootMarker demotes the configured plain-bullet marker at the
+// file root: a `-`-less `*` item at column 0 reparses as a headline,
+// so a star plain bullet under the root (manage_bullet add with
+// parent "0", or a move to the root) would round-trip into a header
+// with a generated ID drawer instead of staying a bullet. Root
+// parentage renders at column 0, where only Dash is a bullet.
+func (b *Bullet) guardRootMarker(parent Render) {
+	if _, isRoot := parent.(*OrgFile); isRoot && b.checkbox == NoCheck && b.prefix == Star {
+		b.prefix = Dash
+	}
+}
+
 func (b *Bullet) SetParent(render Render) error {
-	if b.parent.Map(func(r Render) Uid { return r.Uid() }) == option.Some(render.Uid()) {
+	// Identity, not UID equality: a detached fragment's root and the
+	// destination file's root share UID `0` but are different parents,
+	// and reparenting across them must actually take effect.
+	if existing, ok := b.parent.Split(); ok && existing == render {
 		return nil
 	}
 
-	b.SetIndex(CountNonBlankSiblings(render))
+	b.SetIndex(CountPositionalSiblings(render))
 	b.parent = option.Some(render)
+	b.guardRootMarker(render)
 
 	return nil
 }
@@ -376,6 +395,9 @@ func (b *Bullet) SetCheckbox(s BulletStatus) {
 		b.checkbox = NoCheck
 		if prefix, keep := configuredBulletPrefix("ORG_MCP_PLAIN_BULLET_MARKER", Star); !keep {
 			b.prefix = prefix
+		}
+		if parent, ok := b.parent.Split(); ok {
+			b.guardRootMarker(parent)
 		}
 	} else {
 		b.checkbox = s

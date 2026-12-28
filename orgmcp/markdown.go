@@ -65,6 +65,14 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 			if bulletFollowedByNonBulletText(child, children[i+1]) {
 				builder.WriteRune('\n')
 			}
+			// Text followed directly by a divider would reparse as
+			// a setext heading (the divider line becomes the text's
+			// underline) — always blank-separate that adjacency.
+			if _, childIsText := child.(*PlainText); childIsText {
+				if _, nextIsDivider := children[i+1].(*Divider); nextIsDivider {
+					builder.WriteRune('\n')
+				}
+			}
 			continue
 		}
 		if childIsBullet && nextIsBullet {
@@ -135,6 +143,9 @@ func (h *Header) RenderMarkdown(builder *strings.Builder, depth int) {
 }
 
 func (h *Header) RenderMarkdownWithWriter(builder *strings.Builder, depth int, writer MarkdownContentWriter) {
+	// Refresh the derived cookie/status before writing (see
+	// Header.Render): a save must never persist a stale cookie.
+	h.CheckProgress()
 	if markdownFaithful(writer) {
 		// Canonical heading spacing: a heading is always preceded
 		// by a blank line unless the output so far is empty or
@@ -149,9 +160,15 @@ func (h *Header) RenderMarkdownWithWriter(builder *strings.Builder, depth int, w
 		builder.WriteRune('\n')
 	}
 
-	builder.WriteString(strings.Repeat("#", h.level))
-
-	builder.WriteRune(' ')
+	// Setext form (Markdown only): title line, then === (level 1)
+	// or --- (level 2) underline. The title composition below is
+	// shared; only the leading hashes are replaced by the trailing
+	// underline.
+	setext := h.Setext && h.level >= 1 && h.level <= 2
+	if !setext {
+		builder.WriteString(strings.Repeat("#", h.level))
+		builder.WriteRune(' ')
+	}
 	h.status.RenderMarkdown(builder)
 
 	renderedContent := h.Content
@@ -181,6 +198,28 @@ func (h *Header) RenderMarkdownWithWriter(builder *strings.Builder, depth int, w
 				fmt.Fprintf(builder, "<!-- %s -->\n", line)
 			}
 		})
+	}
+
+	if setext {
+		// The tracking renderer may already have terminated the
+		// title line; the underline must follow it directly (a
+		// blank line in between would reparse as plain text).
+		if !strings.HasSuffix(builder.String(), "\n") {
+			builder.WriteRune('\n')
+		}
+		if h.level == 1 {
+			builder.WriteString("===")
+		} else {
+			builder.WriteString("---")
+		}
+		// Terminate the underline line when children follow:
+		// faithful spacing relies on BlankLine items, and the
+		// underline itself is not a line terminator a BlankLine
+		// child can replace on reparse (it would glue the first
+		// body line onto the underline).
+		if depth != 0 {
+			builder.WriteRune('\n')
+		}
 	}
 
 	if depth == 0 {

@@ -3,7 +3,6 @@
   :ID: 55555555
   :END:
   #+NAME: table_56218675
-  #+TYPE: 
   | Name    | Age | City    | Score |
   |---------+-----+---------+-------|
   | Alice   | 30  | NYC     | 95.5  |

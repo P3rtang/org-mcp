@@ -32,12 +32,14 @@ func NewPlainText(content string) PlainText {
 func NewPlainTextFromReader(reader *reader.PeekReader) option.Option[*PlainText] {
 	line, err := reader.ReadBytes('\n')
 
-	if err != nil {
+	// Unterminated final line: io.EOF arrives with the line's bytes;
+	// only an empty read means "no text".
+	if err != nil && len(line) == 0 {
 		return option.None[*PlainText]()
 	}
 
-	content := strings.TrimLeft(string(line), " ")
-	indent := len(line) - len(content)
+	content := strings.TrimLeft(string(line), " \t")
+	indent := orgIndentColumns(line)
 
 	content = strings.TrimSpace(content)
 
@@ -54,7 +56,20 @@ func (p *PlainText) CheckProgress() option.Option[Progress] {
 }
 
 func (p *PlainText) Render(builder *strings.Builder, depth int) {
-	builder.WriteString(strings.Repeat(" ", p.indent))
+	// Parented text derives its indent from the parent chain (like
+	// Bullet.Render and the Markdown renderer), not the stored
+	// absolute indent: the stored value is only bumped in SetParent
+	// for org parents, so cross-format items (e.g. a Markdown
+	// lazy-continuation text grafted under an org bullet at indent
+	// 0) rendered flush-left and reparsed as header-level text
+	// instead of staying under their bullet. Render-time derivation
+	// cannot desync on moves. Detached text has no parent chain to
+	// derive from and keeps its stored source indent.
+	indent := p.indent
+	if _, ok := p.parent.Split(); ok {
+		indent = p.IndentLevel()
+	}
+	builder.WriteString(strings.Repeat(" ", indent))
 	OrgWriter{}.WriteContent(builder, p.content)
 	builder.WriteByte('\n')
 }
@@ -104,7 +119,7 @@ func (p *PlainText) SetIndex(index int) {
 
 func (p *PlainText) SetParent(r Render) error {
 	p.parent = option.Some(r)
-	p.SetIndex(CountNonBlankSiblings(r))
+	p.SetIndex(CountPositionalSiblings(r))
 	if r.FileType() != MarkdownFileType {
 		p.indent = max(p.indent, r.ChildIndentLevel())
 	}

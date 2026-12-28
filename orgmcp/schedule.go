@@ -72,7 +72,6 @@ func NewSchedule(parent *Header) Schedule {
 }
 
 func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
-	var err error
 	schedule := Schedule{}
 	schedule.Values = make(map[ScheduleStatus]struct {
 		T        time.Time
@@ -90,47 +89,56 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 		reader.Discard()
 	}
 
-	bytes, err := reader.PeekBytes('\n')
-
-	if err != nil {
-		return option.None[Schedule]()
-	}
-
-	content := string(bytes)
-
-	parseScheduleValue := func(keyword string, open, close string) (time.Time, bool) {
-		pattern := regexp.MustCompile(`(?i)` + keyword + `:\s*` + regexp.QuoteMeta(open) + `([^` + regexp.QuoteMeta(close) + `]+)` + regexp.QuoteMeta(close))
-		matches := pattern.FindStringSubmatch(content)
-		if len(matches) < 2 {
-			return time.Time{}, false
+	// Consume every consecutive planning line (SCHEDULED, DEADLINE
+	// and CLOSED may share one line or sit on separate lines —
+	// hand-written files do both; reading only the first line
+	// orphaned the rest as plain text). Each line is regex-searched
+	// for all three keywords; a line matching none ends planning.
+	parseLine := func(content string) int {
+		count := 0
+		apply := func(status ScheduleStatus, keyword, open, close string) {
+			pattern := regexp.MustCompile(`(?i)` + keyword + `:\s*` + regexp.QuoteMeta(open) + `([^` + regexp.QuoteMeta(close) + `]+)` + regexp.QuoteMeta(close))
+			matches := pattern.FindStringSubmatch(content)
+			if len(matches) < 2 {
+				return
+			}
+			if t, ok := parseScheduleDateText(matches[1]); ok {
+				schedule.Values[status] = struct {
+					T        time.Time
+					withTime bool
+				}{T: t, withTime: scheduleHasTime(content, keyword)}
+				count++
+			}
 		}
-		return parseScheduleDateText(matches[1])
+		apply(Scheduled, "SCHEDULED", "<", ">")
+		apply(Deadline, "DEADLINE", "<", ">")
+		apply(Closed, "CLOSED", "[", "]")
+		return count
 	}
 
-	if t, ok := parseScheduleValue("SCHEDULED", "<", ">"); ok {
-		schedule.Values[Scheduled] = struct {
-			T        time.Time
-			withTime bool
-		}{T: t, withTime: scheduleHasTime(content, "SCHEDULED")}
-	}
-	if t, ok := parseScheduleValue("DEADLINE", "<", ">"); ok {
-		schedule.Values[Deadline] = struct {
-			T        time.Time
-			withTime bool
-		}{T: t, withTime: scheduleHasTime(content, "DEADLINE")}
-	}
-	if t, ok := parseScheduleValue("CLOSED", "[", "]"); ok {
-		schedule.Values[Closed] = struct {
-			T        time.Time
-			withTime bool
-		}{T: t, withTime: scheduleHasTime(content, "CLOSED")}
+	for {
+		bytes, err := reader.PeekBytes('\n')
+		if err != nil && len(bytes) == 0 {
+			break
+		}
+		if parseLine(string(bytes)) == 0 {
+			break
+		}
+		reader.Discard()
+		// Tolerate blank lines between planning lines too.
+		for {
+			peeked, peekErr := reader.PeekBytes('\n')
+			if peekErr != nil || strings.TrimSpace(string(peeked)) != "" {
+				break
+			}
+			reader.Discard()
+		}
 	}
 
 	if len(schedule.Values) == 0 {
 		return option.None[Schedule]()
 	}
 
-	reader.Discard()
 	return option.Some(schedule)
 }
 

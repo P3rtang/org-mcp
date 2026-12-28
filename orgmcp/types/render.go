@@ -131,6 +131,26 @@ func CountNonBlankSiblings(parent Render) int {
 	return n
 }
 
+// CountPositionalSiblings counts a parent's positional (non-blank,
+// non-header) children. Positional indexes must follow RENDER
+// order, not slice order: OrgFile/Header rendering emits body
+// children before headers (root preamble first, header body before
+// subheaders), and headers carry persisted IDs rather than
+// positional indexes — so an item appended after a header in the
+// slice renders, and reparses, at the positional index it holds
+// among positional siblings only. Counting headers (or slice
+// position) made response UIDs for root/header appends diverge
+// from the UIDs the saved file reparses to.
+func CountPositionalSiblings(parent Render) int {
+	n := 0
+	for _, child := range parent.Children() {
+		if child.TypeName() != "blank" && child.TypeName() != "header" {
+			n++
+		}
+	}
+	return n
+}
+
 // CountBlankSiblings counts a parent's BlankLine children.
 func CountBlankSiblings(parent Render) int {
 	n := 0

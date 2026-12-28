@@ -7,20 +7,42 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
-// reindexChildren reassigns positional sibling indexes from slice
-// order: bullets/text/codeblocks share the non-blank counter (the same
-// counting CountNonBlankSiblings uses for UIDs), blank lines use their
-// own counter. Slice surgery (Move/Insert) changes positions without
-// touching stored indexes, which desyncs derived UIDs from actual
-// positions mid-batch — reporting phantom UIDs and, worse, letting two
-// items share one derived UID so UID-matched removals delete both.
-// Reindexing after every structural op keeps Uid() == slice position
-// at all times within a call. Snapshot resolution is unaffected: it
-// goes through OrgFile.items (pointer lookup), never through indexes.
+// reindexChildren reassigns positional sibling indexes in RENDER
+// order: bullets/text/codeblocks share one counter, blank lines use
+// their own. Render order is not slice order for OrgFile/Header
+// parents — rendering emits body children before headers (root
+// preamble first; header body before subheaders) — so indexes are
+// assigned over body-then-headers order, and headers themselves
+// consume no positional index (they carry persisted IDs). Counting
+// slice order (including headers) made appends under the root or a
+// header-with-subheaders report UIDs that shifted on reload.
+// Slice surgery (Move/Insert) changes positions without touching
+// stored indexes, which desyncs derived UIDs from actual positions
+// mid-batch — reporting phantom UIDs and, worse, letting two items
+// share one derived UID so UID-matched removals delete both.
+// Reindexing after every structural op keeps Uid() == rendered
+// position at all times within a call. Snapshot resolution is
+// unaffected: it goes through OrgFile.items (pointer lookup), never
+// through indexes.
 func reindexChildren(parent Render) {
+	ordered := parent.Children()
+	switch parent.(type) {
+	case *OrgFile, *Header:
+		body := make([]Render, 0, len(ordered))
+		subs := make([]Render, 0)
+		for _, child := range ordered {
+			if _, isHeader := child.(*Header); isHeader {
+				subs = append(subs, child)
+			} else {
+				body = append(body, child)
+			}
+		}
+		ordered = append(body, subs...)
+	}
+
 	nonBlank := 0
 	blank := 0
-	for _, child := range parent.Children() {
+	for _, child := range ordered {
 		if child.TypeName() == "blank" {
 			if setter, ok := child.(interface{ SetIndex(int) }); ok {
 				setter.SetIndex(blank)
@@ -28,8 +50,11 @@ func reindexChildren(parent Render) {
 			blank++
 			continue
 		}
+		if child.TypeName() == "header" {
+			continue
+		}
 		switch c := child.(type) {
-		case *Bullet, *PlainText, *CodeBlock:
+		case *Bullet, *PlainText, *CodeBlock, *Divider:
 			// Multi-type case: c keeps the switch expression's
 			// Render type, so assert the shared SetIndex interface.
 			c.(interface{ SetIndex(int) }).SetIndex(nonBlank)

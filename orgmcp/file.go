@@ -278,6 +278,11 @@ func (of *OrgFile) ItemSnapshots() []ItemSnapshot {
 			// category).
 			continue
 		}
+		if _, isDivider := item.(*Divider); isDivider {
+			// Dividers likewise carry no content and have no index
+			// category (see itemCategory).
+			continue
+		}
 		snapshots = append(snapshots, ItemSnapshot{Item: item, Location: of.locationMap[uid]})
 	}
 	return snapshots
@@ -317,6 +322,9 @@ func (of *OrgFile) GenerateEmbeddingsWithStore(store EmbeddingStore) (EmbeddingS
 			continue
 		}
 		if _, isBlank := r.(*BlankLine); isBlank {
+			continue
+		}
+		if _, isDivider := r.(*Divider); isDivider {
 			continue
 		}
 		content := ItemEmbeddingContent(r)
@@ -584,6 +592,9 @@ func (of *OrgFile) ScoreEmbeddings(queryEmbed embeddings.Embedding, loaded map[s
 			continue
 		}
 		if _, isBlank := item.(*BlankLine); isBlank {
+			continue
+		}
+		if _, isDivider := item.(*Divider); isDivider {
 			continue
 		}
 		score := embeddings.Similarity(queryEmbed, embed)

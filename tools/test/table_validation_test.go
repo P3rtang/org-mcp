@@ -32,10 +32,9 @@ type tableValidationCase struct {
 
 func (c tableValidationCase) name() string { return c.caseName }
 
-// Fixture is in canonical rendered form (incl. the #+TYPE:
-// line the renderer always writes) so rejected ops can be
-// asserted byte-identical.
-const tableValidationFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  #+NAME: t1\n  #+TYPE: \n  | A | B |\n  |---+---|\n  | 1 | 2 |\n"
+// Fixture is in canonical rendered form (untyped tables render no
+// #+TYPE: line) so rejected ops can be asserted byte-identical.
+const tableValidationFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  #+NAME: t1\n  | A | B |\n  |---+---|\n  | 1 | 2 |\n"
 
 const tableValidationNoTableFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - [ ] a bullet\n"
 

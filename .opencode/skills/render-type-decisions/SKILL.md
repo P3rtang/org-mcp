@@ -35,8 +35,9 @@ per-type method belongs.
 ## 2. Sibling indexing
 
 Positional UIDs derive from a stored sibling index
-(`.b<n>`/`.t<n>`/`.c<n>` among non-blank siblings; blanks use their
-own `.n<n>` counter). If the type has a positional UID:
+(`.b<n>`/`.t<n>`/`.c<n>`/`.d<n>` among positional siblings — headers
+consume no positional index, render order is body-before-headers;
+blanks use their own `.n<n>` counter). If the type has a positional UID:
 
 - Implement `SetIndex(int)` like Bullet/PlainText/CodeBlock, and
 - register it in `reindexChildren` (`orgmcp/move.go`) under the
@@ -47,8 +48,10 @@ own `.n<n>` counter). If the type has a positional UID:
 - Headers: `Header.SetLevel` shifts descendant header levels and
   plain-text indents in one traversal (`shiftDescendantLevels`).
   A new container level must participate or be explicitly excluded.
-- PlainText stores indent absolutely and renders it verbatim —
-  anything that changes levels must account for stored indents.
+- PlainText stores its source indent, but parented text derives
+  render indent from the parent chain (detached text keeps the
+  stored value) — level shifts still adjust the stored field for
+  the detached case.
 
 ## 4. Parsing and rendering (both formats)
 

@@ -430,13 +430,19 @@ func TestMarkdownImport(t *testing.T) {
 func assertRoundTripTree(t *testing.T, of *orgmcp.OrgFile, edited bool) {
 	t.Helper()
 	root := findHeaderByUID(t, of, "11111111")
+	// Render-time derivation turns the fixture's stored TODO [1/2]
+	// into PROG [2/3] (2 of 3 progress-bearing children done: one
+	// checked bullet + the DONE subheader; the nested unchecked
+	// sub-bullet is not a direct child). The edited case flips the
+	// word to DONE in the markdown text; the stored cookie text is
+	// unchanged by the human edits.
 	assertEqual(t, "root header", headerViewOf(root), headerView{
 		Level:     1,
-		Status:    map[bool]RenderStatus{false: RenderStatus(orgmcp.Todo), true: RenderStatus(orgmcp.Done)}[edited],
+		Status:    map[bool]RenderStatus{false: RenderStatus(orgmcp.Prog), true: RenderStatus(orgmcp.Done)}[edited],
 		Content:   "Release",
 		Tags:      "release,docs",
 		Owner:     "alice",
-		Progress:  "1/2",
+		Progress:  "2/3",
 		Scheduled: "2026-12-22",
 	})
 	assertEqual(t, "write importer bullet", bulletViewOf(findBulletByPreview(t, root.Children(), "write importer")), bulletView{
@@ -488,7 +494,7 @@ func TestMarkdownRoundTrip(t *testing.T) {
 		{
 			name: "human markdown edits flow back into org",
 			edit: func(markdown string) string {
-				markdown = strings.Replace(markdown, "# TODO Release", "# DONE Release", 1)
+				markdown = strings.Replace(markdown, "# PROG Release", "# DONE Release", 1)
 				markdown = strings.Replace(markdown, "- [ ] write importer", "- [x] write importer", 1)
 				markdown = strings.Replace(markdown, "A body paragraph", "A human-edited paragraph", 1)
 				return markdown

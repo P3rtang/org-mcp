@@ -78,6 +78,13 @@ type Properties struct {
 }
 
 func (p *Properties) set(key string, value PropValue) {
+	// The ID key is canonicalized: a lowercase :id: in a drawer is
+	// recognized as the header ID (Uid() already matches
+	// case-insensitively) and rendered back as :ID:, so identity
+	// checks and collision detection see one canonical key.
+	if strings.EqualFold(key, "ID") {
+		key = "ID"
+	}
 	if p.content == nil {
 		p.content = make(map[string]PropValue)
 	}

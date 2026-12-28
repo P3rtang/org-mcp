@@ -316,6 +316,39 @@ func TestReadBytesWithoutTrailingNewline(t *testing.T) {
 	}
 }
 
+// TestReadBytesAfterPeekAtEOF covers peek-then-read of an unterminated
+// final line: PeekBytes caches the partial line and reports io.EOF;
+// the following ReadBytes must return those cached bytes (with io.EOF),
+// not an empty slice. Regression: the buffer was discarded on the EOF
+// branch, so the org parser lost every file's last line when it had
+// no trailing newline.
+func TestReadBytesAfterPeekAtEOF(t *testing.T) {
+	input := "no newline at end"
+	r := newTestReader(input)
+
+	peeked, peekErr := r.PeekBytes('\n')
+	if !errors.Is(peekErr, io.EOF) {
+		t.Fatalf("PeekBytes error = %v, want io.EOF", peekErr)
+	}
+	if string(peeked) != input {
+		t.Fatalf("PeekBytes = %q, want %q", peeked, input)
+	}
+
+	got, err := r.ReadBytes('\n')
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("ReadBytes error = %v, want io.EOF", err)
+	}
+	if string(got) != input {
+		t.Errorf("ReadBytes after peek at EOF = %q, want %q", got, input)
+	}
+
+	// And the stream is now exhausted.
+	got, err = r.ReadBytes('\n')
+	if !errors.Is(err, io.EOF) || len(got) != 0 {
+		t.Errorf("ReadBytes past end = %q, %v; want empty + io.EOF", got, err)
+	}
+}
+
 // TestReadBytesPopulatesFromPeek covers the pattern: PeekBytes, then ReadBytes
 // should return the same data that was peeked.
 func TestReadBytesPopulatesFromPeek(t *testing.T) {

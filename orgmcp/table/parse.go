@@ -16,11 +16,12 @@ var (
 )
 
 func isTableRow(line string) bool {
+	upper := strings.ToUpper(line)
 	return ((strings.HasPrefix(line, "| ") &&
 		strings.HasSuffix(line, "|")) ||
 		strings.HasPrefix(line, "|--")) ||
-		strings.HasPrefix(line, "#+NAME:") ||
-		strings.HasPrefix(line, "#+TYPE:")
+		strings.HasPrefix(upper, "#+NAME:") ||
+		strings.HasPrefix(upper, "#+TYPE:")
 }
 
 // TODO: this probably has to be generalized to a section parser
@@ -28,7 +29,8 @@ func parseNameMetadata(line string) (uid Uid, ok bool) {
 	prefix := "#+NAME:"
 	line = strings.TrimSpace(line)
 
-	ok = strings.HasPrefix(line, prefix)
+	// #+ keywords are case-insensitive; the value keeps its case.
+	ok = strings.HasPrefix(strings.ToUpper(line), prefix)
 
 	if ok {
 		uidString := strings.TrimSpace(line[len(prefix):])
@@ -43,7 +45,7 @@ func parseTypeMetadata(line string) (types string, ok bool) {
 
 	line = strings.TrimSpace(line)
 
-	ok = strings.HasPrefix(line, prefix)
+	ok = strings.HasPrefix(strings.ToUpper(line), prefix)
 
 	if ok {
 		return strings.TrimSpace(line[len(prefix):]), ok
@@ -55,7 +57,9 @@ func parseTypeMetadata(line string) (types string, ok bool) {
 func NewTableFromReader(r *reader.PeekReader) (t Table, err error) {
 	var bytes []byte
 	bytes, err = r.PeekBytes('\n')
-	if err != nil {
+	// Unterminated final row arrives as data + io.EOF; only an empty
+	// read means "not a table".
+	if err != nil && len(bytes) == 0 {
 		return
 	}
 
@@ -76,7 +80,7 @@ func NewTableFromReader(r *reader.PeekReader) (t Table, err error) {
 		return
 	}
 
-	for ; err == nil && isTableRow(strings.TrimSpace(string(bytes))); bytes, err = r.PeekBytes('\n') {
+	for ; (err == nil || len(bytes) > 0) && isTableRow(strings.TrimSpace(string(bytes))); bytes, err = r.PeekBytes('\n') {
 		line := strings.TrimSpace(string(bytes))
 
 		// A #+NAME:/#+TYPE: line after rows, when this table already

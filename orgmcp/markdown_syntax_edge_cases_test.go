@@ -195,17 +195,31 @@ func TestMarkdownUnsupportedConstructsStayPlainText(t *testing.T) {
 	of := mustParseMarkdownFixture(t, "unsupported.md")
 	header := findHeaderByUID(t, of, "77777777")
 	if headers := headersAmong(header.Children()); len(headers) != 0 {
-		t.Fatalf("setext-like lines became structured headers: %+v", headers)
+		t.Fatalf("unexpected structured headers under unsupported heading: %+v", headers)
 	}
-	if bullets := bulletsAmong(header.Children()); len(bullets) != 0 {
+
+	// Setext is supported now: the underlined title is a level-1
+	// header (sibling of the ATX heading above it) carrying the
+	// Setext property, and the following lines nest under it.
+	var setextHeader *orgmcp.Header
+	for _, child := range of.Children() {
+		if h, ok := child.(*orgmcp.Header); ok && h.Preview(60) == "Setext title" {
+			setextHeader = h
+		}
+	}
+	if setextHeader == nil {
+		t.Fatal("setext title did not become a header")
+	}
+	if !setextHeader.Setext || setextHeader.Level() != 1 {
+		t.Fatalf("setext header = level %d setext=%v, want level 1 setext", setextHeader.Level(), setextHeader.Setext)
+	}
+	if bullets := bulletsAmong(setextHeader.Children()); len(bullets) != 0 {
 		t.Fatalf("blockquote lines became bullets: %+v", bullets)
 	}
-	if tables := markdownTables(header.Children()); len(tables) != 0 {
+	if tables := markdownTables(setextHeader.Children()); len(tables) != 0 {
 		t.Fatalf("blockquote table lines became structured tables: %+v", tables)
 	}
-	assertEqual(t, "preserved plain text lines", plainTextPreviews(header.Children()), []string{
-		"Setext title",
-		"============",
+	wantPlain := []string{
 		"> quote line",
 		"> - quoted bullet",
 		"> | A | B |",
@@ -214,11 +228,12 @@ func TestMarkdownUnsupportedConstructsStayPlainText(t *testing.T) {
 		"raw html",
 		"</div>",
 		`[id]: https://example.com "title"`,
-	})
+	}
+	assertEqual(t, "preserved plain text lines", plainTextPreviews(setextHeader.Children()), wantPlain)
 
 	rendered := renderMarkdownForTest(t, of)
 	reparsed := mustParseMarkdownString(t, rendered)
-	reparsedHeader := findHeaderByUID(t, reparsed, "77777777")
+	reparsedSetext := findHeaderByUID(t, reparsed, setextHeader.Uid().String())
 	assertEqual(t, "unsupported construct write-back is idempotent", renderMarkdownForTest(t, reparsed), rendered)
-	assertEqual(t, "unsupported plain text survives", plainTextPreviews(reparsedHeader.Children()), plainTextPreviews(header.Children()))
+	assertEqual(t, "unsupported plain text survives", plainTextPreviews(reparsedSetext.Children()), wantPlain)
 }

@@ -110,6 +110,13 @@ type Header struct {
 	Tags     option.Option[TagList]
 	location int
 	literal  bool
+	// Setext marks a header parsed from a Markdown setext heading
+	// (title underlined with === for level 1, --- for level 2).
+	// Markdown rendering reproduces the underline form while the
+	// property is set; org rendering ignores it (org has no setext
+	// syntax), so the style does not survive a trip through an .org
+	// file — by design, it is not expressible there.
+	Setext bool
 
 	Parent     option.Option[Render]
 	children   []Render
@@ -150,8 +157,10 @@ func NewHeader(status HeaderStatus, content string) Header {
 // schedule/properties drawer directly from the shared reader. No pre-read raw
 // string is threaded in by the caller.
 func NewHeaderFromReader(r *reader.PeekReader) option.Option[*Header] {
+	// An unterminated final line arrives with io.EOF alongside its
+	// bytes; only a read with no bytes at all means "no header".
 	line, err := r.ReadBytes('\n')
-	if err != nil {
+	if err != nil && len(line) == 0 {
 		return option.None[*Header]()
 	}
 
@@ -267,6 +276,12 @@ func (h *Header) SetContent(c string) {
 }
 
 func (h *Header) Render(builder *strings.Builder, depth int) {
+	// The progress cookie is 100% derived from checkbox children
+	// (and the status word from the cookie): refresh it here so a
+	// save never writes a stale cookie after children changed.
+	// Previously only print paths (STATUS/PROGRESS columns) called
+	// CheckProgress, so writes could persist outdated cookies.
+	h.CheckProgress()
 	builder.WriteString(strings.Repeat("*", h.Level()))
 	builder.WriteString(" ")
 	if h.status != None && h.status != "" {
