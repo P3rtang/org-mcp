@@ -52,7 +52,26 @@ function defaultPinsFile(): string {
 
 export default Plugin.define({
   id: "org-mcp.pins.tui",
-  setup(context) {
+  async setup(context) {
+    // Syntax highlighting for Markdown pins via OpenTUI's bundled
+    // Tree-sitter grammar. Dynamic imports: a missing package must
+    // degrade to plain text, never fail plugin load. (No org grammar
+    // is bundled upstream, so .org pins keep the wrapped text rows.)
+    let syntaxStyle: any = null
+    try {
+      const themePkg: any = await import("@opentui/theme/tui")
+      syntaxStyle = themePkg.generateSyntax(context.theme, context.renderer.nativeScene)
+    } catch {
+      try {
+        const core: any = await import("@opentui/core")
+        syntaxStyle = core.SyntaxStyle.fromStyles(
+          { default: { fg: context.theme.text.base } },
+          context.renderer.nativeScene,
+        )
+      } catch {
+        syntaxStyle = null
+      }
+    }
     const binary =
       typeof context.options?.binary === "string" && context.options.binary
         ? context.options.binary
@@ -281,6 +300,12 @@ export default Plugin.define({
         const width = Math.max(20, (props.width || 72) - 2)
         return subtreeLines(props.pin, resolved).flatMap((line) => wrapLine(line, width))
       })
+      const plainContent = createMemo(() => {
+        const resolved = item()
+        return resolved ? subtreeLines(props.pin, resolved).join("\n") : ""
+      })
+      const useCode = () =>
+        syntaxStyle !== null && /\.(md|markdown)$/i.test(props.pin.path)
       const title = () => {
         const resolved = item()
         // Location only: the rendered first line already carries the
@@ -291,9 +316,11 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text fg={context.theme.text.base}>{title()}</text>
-          {lines().map((line) => (
-            <text fg={context.theme.text.base}>{line || " "}</text>
-          ))}
+          {useCode() ? (
+            <code content={plainContent()} filetype="markdown" syntaxStyle={syntaxStyle} />
+          ) : (
+            lines().map((line) => <text fg={context.theme.text.base}>{line || " "}</text>)
+          )}
         </box>
       )
     }
@@ -481,6 +508,13 @@ export default Plugin.define({
       watcher?.close()
       if (typeof unregisterSlot === "function") unregisterSlot()
       if (typeof unregisterPanel === "function") unregisterPanel()
+      if (syntaxStyle) {
+        void context.renderer.idle().then(() => {
+          try {
+            syntaxStyle.destroy()
+          } catch {}
+        })
+      }
     }
   },
 })
