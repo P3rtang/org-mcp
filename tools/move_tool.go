@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/p3rtang/org-mcp/mcp"
 	"github.com/p3rtang/org-mcp/orgmcp"
@@ -143,6 +144,31 @@ func moveRawIndexForNonBlank(children []Render, k int) int {
 	return len(children)
 }
 
+// moveNonBlankIndexOf returns target's index among the non-blank
+// children (the counting positional UIDs use), or -1 when absent.
+func moveNonBlankIndexOf(children []Render, target Render) int {
+	nonBlank := 0
+	for _, c := range children {
+		if c == target {
+			return nonBlank
+		}
+		if c.TypeName() != "blank" {
+			nonBlank++
+		}
+	}
+	return -1
+}
+
+// moveAddAffected records an affected item, except the OrgFile root:
+// a `0` row is phantom noise (the root cannot be moved or addressed as
+// a result), so root parents are never reported.
+func moveAddAffected(res *ApplyResult, item Render) {
+	if _, isRoot := item.(*orgmcp.OrgFile); isRoot {
+		return
+	}
+	res.affectedItems[item.Uid()] = item
+}
+
 func moveRawIndexOf(children []Render, target Render) int {
 	for i, c := range children {
 		if c == target {
@@ -213,11 +239,11 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		targetParent = tp
 	}
 	if !moveIsContainer(targetParent) {
-		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent)
+		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent.TypeName())
 		return
 	}
 	if !moveBulletTargetAllows(targetParent, source) {
-		res.err = fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, source.Uid(), targetParent.Uid())
+		res.err = fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), source.Uid(), targetParent.Uid())
 		return
 	}
 
@@ -265,6 +291,18 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		default: // bottom
 			rawTo = len(children)
 		}
+		// No-op: the item already sits at the intended non-blank
+		// position in this parent. Leave the tree (and affected
+		// reporting) untouched instead of counting a phantom move.
+		intended := 0
+		for _, c := range children[:rawTo] {
+			if c.TypeName() != "blank" {
+				intended++
+			}
+		}
+		if intended == moveNonBlankIndexOf(targetParent.Children(), source) {
+			return
+		}
 		res.err = targetParent.Move(NewMoveOperation(NewIndexOperation(source.Uid(), rawTo)))
 	} else {
 		var rawIndex int
@@ -291,8 +329,8 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		return
 	}
 
-	res.affectedItems[source.Uid()] = source
-	res.affectedItems[targetParent.Uid()] = targetParent
+	moveAddAffected(&res, source)
+	moveAddAffected(&res, targetParent)
 	return
 }
 
@@ -340,13 +378,13 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 		if moveIsContainer(sourceParent) {
 			badParent = partnerParent
 		}
-		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent)
+		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent.TypeName())
 	}
 	if !moveBulletTargetAllows(sourceParent, partner) {
-		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, partner, partner.Uid(), sourceParent.Uid())
+		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, partner.TypeName(), partner.Uid(), sourceParent.Uid())
 	}
 	if !moveBulletTargetAllows(partnerParent, source) {
-		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, source.Uid(), partnerParent.Uid())
+		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), source.Uid(), partnerParent.Uid())
 	}
 
 	sourceIndex := moveRawIndexOf(sourceParent.Children(), source)
@@ -367,17 +405,24 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 		}
 	}
 
-	res.affectedItems[source.Uid()] = source
-	res.affectedItems[partner.Uid()] = partner
-	res.affectedItems[sourceParent.Uid()] = sourceParent
-	res.affectedItems[partnerParent.Uid()] = partnerParent
+	moveAddAffected(res, source)
+	moveAddAffected(res, partner)
+	moveAddAffected(res, sourceParent)
+	moveAddAffected(res, partnerParent)
 	return nil
 }
 
 var MoveTool = mcp.GenericTool[MoveInputSchema]{
 	Name:        "move_item",
-	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent; an explicit empty target_parent_uid is an error. target_parent_uid `0` targets the file root (top-level/preamble content). A bullet parent may only contain bullets, plain text, code blocks and tables — never headers; plain text and other leaf items can never be parents. Cross-type swaps (e.g. header with bullet) are allowed when both resulting placements obey those parent rules. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
+	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent; an explicit empty target_parent_uid is an error. target_parent_uid `0` targets the file root (top-level/preamble content). A bullet parent may only contain bullets, plain text, code blocks and tables — never headers; plain text and other leaf items can never be parents. Cross-type swaps (e.g. header with bullet) are allowed when both resulting placements obey those parent rules. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change. An empty moves array is an error (nothing is written); a move to the item's current position within its parent is a no-op and does not count as affected; failing ops are reported prefixed with their batch index and source_uid." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
 	Callback: func(ctx context.Context, input MoveInputSchema, options mcp.FuncOptions) (resp []any, err error) {
+		// Empty batch: report and return before touching the file at
+		// all (no load, no canonicalizing rewrite).
+		if len(input.Moves) == 0 {
+			resp = append(resp, MOVE_TOOL_EMPTY_MOVES)
+			return resp, nil
+		}
+
 		path := options.ResolvePath(input.Path)
 
 		orgFile, err := mcp.LoadOrgFile(ctx, path)
@@ -392,7 +437,12 @@ var MoveTool = mcp.GenericTool[MoveInputSchema]{
 			res := input.Moves[i].Apply(ctx, orgFile)
 
 			if res.err != nil {
-				resp = append(resp, res.err.Error())
+				// Attribute the failure to its op (index + source) so
+				// the agent can tell which entry of its batch was
+				// faulty, and normalize internal `move:` errors to
+				// the tool's `move_item:` prefix at this boundary.
+				msg := strings.Replace(res.err.Error(), "ERROR | move:", "ERROR | move_item:", 1)
+				resp = append(resp, fmt.Sprintf("op %d (source_uid %s): %s", i, input.Moves[i].SourceUID, msg))
 			}
 
 			maps.Copy(affectedItems, res.affectedItems)

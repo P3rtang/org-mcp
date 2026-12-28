@@ -627,14 +627,14 @@
      :END:
      #+NAME: polish
      #+TYPE: 
-     | Item                    | Current behavior                                                                          |
-     |-------------------------+-------------------------------------------------------------------------------------------|
-     | affected_count          | Counts per-op incidences, mismatches rows shown; no-op moves count like real moves        |
-     | show_affected=false     | Success returns bare null with no count                                                   |
-     | Empty moves             | moves=[] silently succeeds (and rewrites file)                                            |
-     | Batch error attribution | Errors hoisted first, no op index                                                         |
-     | Error wording           | move: vs move_item: prefixes; Go type leaks; phantom 0 affected row                       |
-     | New-UID addressing      | Snapshot semantics documented; collision silently moves snapshot item instead of live one |
+     | Item                    | Current behavior                                                                                                                                                                                                                                                                                                                                |
+     |-------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+     | affected_count          | DECIDED+IMPLEMENTED: no-op moves (item already at intended position in same parent) contribute 0 affected and leave the tree untouched; cross-parent moves and swaps always count. Count remains per-op incidences (reported rows are deduped by item)                                                                                          |
+     | show_affected=false     | DECIDED: keep as is - explicitly requesting no affected payload returns none on success (per-op errors are still reported)                                                                                                                                                                                                                      |
+     | Empty moves             | DECIDED+IMPLEMENTED: moves=[] early-returns MOVE_TOOL_EMPTY_MOVES before loading/writing; nothing happens and the file is untouched                                                                                                                                                                                                             |
+     | Batch error attribution | DECIDED+IMPLEMENTED: failures are prefixed with op index and source_uid (op 1 (source_uid aaaa1111.b0): ERROR \vert{} move_item: ...) so the faulty batch entry is identifiable                                                                                                                                                                 |
+     | Error wording           | DECIDED+IMPLEMENTED: Go type leaks replaced via Render.TypeName() (header/bullet/text/table/codeblock) instead of %T; internal move: errors normalized to move_item: at the tool boundary; root (0) no longer reported as an affected row                                                                                                       |
+     | New-UID addressing      | EXPLAINED, no change: within one batch, UIDs are snapshot (query-time) identities resolved by pointer, so an op addressing a UID that an earlier op vacated or filled silently targets the snapshot owner, not the item currently holding that positional UID. Documented in the tool description; between calls UIDs are re-derived on reparse |
 *** TODO Restrict non-header root moves to the preamble region, or document root normalization
     :PROPERTIES:
     :ID: 13819457
