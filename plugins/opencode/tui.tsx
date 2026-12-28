@@ -236,9 +236,10 @@ export default Plugin.define({
       })
       const title = () => {
         const resolved = item()
-        return resolved
-          ? `${props.pin.path}:${resolved.line}  [${resolved.type}]${resolved.status ? " " + resolved.status : ""}`
-          : `${props.pin.path} — unresolved`
+        // Location only: the rendered first line already carries the
+        // item's own marker (e.g. "*** TODO …"), so repeating
+        // type/status here would show TODO twice.
+        return resolved ? `${props.pin.path}:${resolved.line}` : `${props.pin.path} — unresolved`
       }
       return (
         <box flexDirection="column">
