@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/p3rtang/org-mcp/internal/testutil"
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
@@ -75,7 +76,7 @@ type moveCase struct {
 	check           func(t *testing.T, of *orgmcp.OrgFile)
 }
 
-func (c moveCase) name() string { return c.caseName }
+func (c moveCase) Name() string { return c.caseName }
 
 func (c moveCase) formatsOrDefault() []string {
 	if len(c.formats) > 0 {
@@ -84,7 +85,7 @@ func (c moveCase) formatsOrDefault() []string {
 	return []string{".org", ".md"}
 }
 
-func (c moveCase) run(t *testing.T) {
+func (c moveCase) Run(t *testing.T) {
 	subject := liveMove{}
 	for _, ext := range c.formatsOrDefault() {
 		t.Run(ext, func(t *testing.T) {
@@ -252,7 +253,5 @@ header Beta lvl=1
 		},
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name(), tc.run)
-	}
+	testutil.RunCases(t, cases)
 }
