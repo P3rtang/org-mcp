@@ -1,0 +1,16 @@
+* Alpha
+:PROPERTIES:
+:ID: aaaa1111
+:END:
+** Child
+:PROPERTIES:
+:ID: cccc3333
+:END:
+* Beta
+:PROPERTIES:
+:ID: bbbb2222
+:END:
+** BetaChild
+:PROPERTIES:
+:ID: dddd4444
+:END:
