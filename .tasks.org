@@ -604,7 +604,8 @@
     - [ ] Scope second — read-only and search suites may need harness variants or stay bespoke: view_tool_test.go, vector_search_tool_test.go, memory_search_test.go, multi_file_search_test.go, heal_embeddings_test.go, markdown_dispatch/tool_dispatch/tool_safety tests. Evaluate fit per suite; extend toolCase only when a shape repeats, per the testutil convention.
     - [ ] Per suite: replace the bespoke runner loop with toolCase data plus invoker funcs; move inline fixture strings into test_fixtures/ pairs (.org/.md) where a suite should cover both formats; keep suite subjects only as thin invoker adapters over the tool Callbacks; preserve every existing assertion verbatim — migration must not change coverage, only structure.
     - [ ] Done when: no tools/test suite hand-rolls fixture write/invoke/readback loops, and go test ./... is green with identical coverage.
-*** TODO Move black-box triage leftovers: target permissiveness and reporting polish :ux:ui:design:
+*** DONE Move black-box triage leftovers: target permissiveness and reporting polish :ux:ui:design:
+    CLOSED: [2026-12-28 Mon 15:43]
     :PROPERTIES:
     :ID: 91925568
     :END:
