@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/p3rtang/org-mcp/internal/testutil"
 	"github.com/p3rtang/org-mcp/orgmcp"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
@@ -43,7 +44,7 @@ type sourceLineCase struct {
 	wants    []sourceLineWant
 }
 
-func (c sourceLineCase) name() string { return c.caseName }
+func (c sourceLineCase) Name() string { return c.caseName }
 
 func findSourceLineItem(t *testing.T, of *orgmcp.OrgFile, want sourceLineWant) Render {
 	t.Helper()
@@ -64,7 +65,7 @@ func findSourceLineItem(t *testing.T, of *orgmcp.OrgFile, want sourceLineWant) R
 	return found
 }
 
-func (c sourceLineCase) run(t *testing.T) {
+func (c sourceLineCase) Run(t *testing.T) {
 	t.Helper()
 	of := sourceLineSubject(liveSourceLineParser{}).parse(t, c.markdown, c.source)
 	for _, want := range c.wants {
@@ -115,7 +116,5 @@ func TestSourceLineNumbers(t *testing.T) {
 			},
 		},
 	}
-	for _, tc := range cases {
-		t.Run(tc.name(), func(t *testing.T) { tc.run(t) })
-	}
+	testutil.RunCases(t, cases)
 }

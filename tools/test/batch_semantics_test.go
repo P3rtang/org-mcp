@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/p3rtang/org-mcp/internal/testutil"
 	"github.com/p3rtang/org-mcp/mcp"
 	tablepkg "github.com/p3rtang/org-mcp/orgmcp/table"
 	"github.com/p3rtang/org-mcp/tools"
@@ -89,7 +90,51 @@ type batchCase struct {
 	wantFileNot []string
 }
 
-func (c batchCase) name() string { return c.caseName }
+func (c batchCase) Name() string { return c.caseName }
+
+func (c batchCase) Run(t *testing.T) {
+	subject := batchSubject(liveBatch{})
+	fixture := c.fixture
+	if fixture == "" {
+		fixture = batchFixture
+	}
+	dir := writeOrgTree(t, map[string]string{"tasks.org": fixture})
+	path := filepath.Join(dir, "tasks.org")
+	var resp string
+	switch c.tool {
+	case "header":
+		resp = subject.header(t, path, c.ops)
+	case "bullet":
+		resp = subject.bullet(t, path, c.ops)
+	case "text":
+		resp = subject.text(t, path, c.ops)
+	case "codeblock":
+		resp = subject.codeblock(t, path, c.ops)
+	case "table":
+		resp = subject.table(t, path, c.ops)
+	default:
+		t.Fatalf("unknown tool %q", c.tool)
+	}
+	for _, want := range c.wantResp {
+		if !strings.Contains(resp, want) {
+			t.Errorf("response missing %q, got:\n%s", want, resp)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range c.wantFile {
+		if !strings.Contains(string(after), want) {
+			t.Errorf("file missing %q, got:\n%s", want, after)
+		}
+	}
+	for _, unwanted := range c.wantFileNot {
+		if strings.Contains(string(after), unwanted) {
+			t.Errorf("file unexpectedly contains %q, got:\n%s", unwanted, after)
+		}
+	}
+}
 
 const batchFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - [ ] alpha\n  - [ ] bravo\n  - [ ] charlie\n  plain text body\n  #+NAME: blk\n  #+BEGIN_SRC go\n  code line\n  #+END_SRC\n  #+NAME: t1\n  | A | B |\n  |---+---|\n  | 1 | 2 |\n"
 
@@ -159,49 +204,5 @@ func TestBatchSemanticsBestEffort(t *testing.T) {
 			wantFileNot: []string{"sub bravo"},
 		},
 	}
-	subject := batchSubject(liveBatch{})
-	for _, tc := range cases {
-		t.Run(tc.name(), func(t *testing.T) {
-			fixture := tc.fixture
-			if fixture == "" {
-				fixture = batchFixture
-			}
-			dir := writeOrgTree(t, map[string]string{"tasks.org": fixture})
-			path := filepath.Join(dir, "tasks.org")
-			var resp string
-			switch tc.tool {
-			case "header":
-				resp = subject.header(t, path, tc.ops)
-			case "bullet":
-				resp = subject.bullet(t, path, tc.ops)
-			case "text":
-				resp = subject.text(t, path, tc.ops)
-			case "codeblock":
-				resp = subject.codeblock(t, path, tc.ops)
-			case "table":
-				resp = subject.table(t, path, tc.ops)
-			default:
-				t.Fatalf("unknown tool %q", tc.tool)
-			}
-			for _, want := range tc.wantResp {
-				if !strings.Contains(resp, want) {
-					t.Errorf("response missing %q, got:\n%s", want, resp)
-				}
-			}
-			after, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, want := range tc.wantFile {
-				if !strings.Contains(string(after), want) {
-					t.Errorf("file missing %q, got:\n%s", want, after)
-				}
-			}
-			for _, unwanted := range tc.wantFileNot {
-				if strings.Contains(string(after), unwanted) {
-					t.Errorf("file unexpectedly contains %q, got:\n%s", unwanted, after)
-				}
-			}
-		})
-	}
+	testutil.RunCases(t, cases)
 }
