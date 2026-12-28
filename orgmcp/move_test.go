@@ -50,20 +50,6 @@ func (liveMove) apply(t *testing.T, of *orgmcp.OrgFile, parentUID string, op Mov
 	return parent.Move(op)
 }
 
-func moveOutline(r Render, depth int, sb *strings.Builder) {
-	for _, child := range r.Children() {
-		if child.TypeName() == "blank" {
-			continue
-		}
-		line := fmt.Sprintf("%s%s %s", strings.Repeat("  ", depth), child.TypeName(), child.Preview(60))
-		if child.TypeName() == "header" {
-			line += fmt.Sprintf(" lvl=%d", child.Level())
-		}
-		sb.WriteString(line + "\n")
-		moveOutline(child, depth+1, sb)
-	}
-}
-
 type moveCase struct {
 	caseName        string
 	fixture         string // base name under test_fixtures/move (no extension)
@@ -102,9 +88,7 @@ func (c moveCase) Run(t *testing.T) {
 				checks = append(checks, testutil.NoErr(err))
 			}
 			if c.wantOutline != "" {
-				var sb strings.Builder
-				moveOutline(of, 0, &sb)
-				checks = append(checks, testutil.StringEqual(sb.String(), c.wantOutline))
+				checks = append(checks, testutil.StringEqual(testutil.OutlineOf(of), c.wantOutline))
 			}
 			if c.check != nil {
 				check := c.check
