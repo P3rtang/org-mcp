@@ -11,24 +11,24 @@ import (
 )
 
 // pluginInstallSubject is the interface under test: installing the
-// bundled VS Code/Neovim plugin assets and returning the CLI
+// bundled VS Code/Neovim/OpenCode plugin assets and returning the CLI
 // instructions printed to stdout.
 type pluginInstallSubject interface {
-	install(editor, extensionsDir, dataDir string) (string, error)
-	uninstall(editor, extensionsDir, dataDir string) (string, error)
+	install(editor, extensionsDir, dataDir, configDir string) (string, error)
+	uninstall(editor, extensionsDir, dataDir, configDir string) (string, error)
 }
 
 type livePluginInstaller struct{}
 
-func (livePluginInstaller) install(editor, extensionsDir, dataDir string) (string, error) {
+func (livePluginInstaller) install(editor, extensionsDir, dataDir, configDir string) (string, error) {
 	var output bytes.Buffer
-	err := installPlugin(editor, extensionsDir, dataDir, &output)
+	err := installPlugin(editor, extensionsDir, dataDir, configDir, &output)
 	return output.String(), err
 }
 
-func (livePluginInstaller) uninstall(editor, extensionsDir, dataDir string) (string, error) {
+func (livePluginInstaller) uninstall(editor, extensionsDir, dataDir, configDir string) (string, error) {
 	var output bytes.Buffer
-	err := uninstallPlugin(editor, extensionsDir, dataDir, &output)
+	err := uninstallPlugin(editor, extensionsDir, dataDir, configDir, &output)
 	return output.String(), err
 }
 
@@ -48,14 +48,16 @@ func (c pluginInstallCase) run(t *testing.T) {
 	if c.setup != nil {
 		c.setup(t, installDir)
 	}
-	extensionsDir, dataDir := "", ""
+	extensionsDir, dataDir, configDir := "", "", ""
 	switch c.editor {
 	case "vscode", "vs-code", "code":
 		extensionsDir = installDir
 	case "nvim", "neovim":
 		dataDir = installDir
+	case "opencode":
+		configDir = installDir
 	}
-	output, err := pluginInstallSubject(livePluginInstaller{}).install(c.editor, extensionsDir, dataDir)
+	output, err := pluginInstallSubject(livePluginInstaller{}).install(c.editor, extensionsDir, dataDir, configDir)
 	if c.wantErr {
 		if err == nil {
 			t.Fatal("expected install error")
@@ -154,6 +156,19 @@ func verifyNvimPluginInstall(t *testing.T, installDir, output string) {
 	}
 }
 
+func verifyOpenCodePluginInstall(t *testing.T, installDir, output string) {
+	t.Helper()
+	destination := filepath.Join(installDir, "plugins", openCodePinsPluginDir)
+	for _, relative := range []string{"index.ts", "tui.tsx", "package.json"} {
+		if _, err := os.Stat(filepath.Join(destination, relative)); err != nil {
+			t.Errorf("installed plugin missing %s: %v", relative, err)
+		}
+	}
+	if !strings.Contains(output, "Installed OpenCode pins plugin") || !strings.Contains(output, "/orgpin") {
+		t.Errorf("install output missing instructions: %q", output)
+	}
+}
+
 type pluginUninstallCase struct {
 	caseName string
 	editor   string
@@ -170,14 +185,16 @@ func (c pluginUninstallCase) run(t *testing.T) {
 	if c.setup != nil {
 		c.setup(t, installDir)
 	}
-	extensionsDir, dataDir := "", ""
+	extensionsDir, dataDir, configDir := "", "", ""
 	switch c.editor {
 	case "vscode":
 		extensionsDir = installDir
 	case "nvim":
 		dataDir = installDir
+	case "opencode":
+		configDir = installDir
 	}
-	output, err := pluginInstallSubject(livePluginInstaller{}).uninstall(c.editor, extensionsDir, dataDir)
+	output, err := pluginInstallSubject(livePluginInstaller{}).uninstall(c.editor, extensionsDir, dataDir, configDir)
 	if c.wantErr {
 		if err == nil {
 			t.Fatal("expected uninstall error")
@@ -254,7 +271,7 @@ func TestUninstallPlugin(t *testing.T) {
 			setup: func(t *testing.T, installDir string) {
 				t.Helper()
 				var output bytes.Buffer
-				if err := installPlugin("nvim", "", installDir, &output); err != nil {
+				if err := installPlugin("nvim", "", installDir, "", &output); err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -265,6 +282,27 @@ func TestUninstallPlugin(t *testing.T) {
 					t.Errorf("nvim plugin directory still exists")
 				}
 				if !strings.Contains(output, "Removed Neovim plugin") {
+					t.Errorf("uninstall output missing confirmation: %q", output)
+				}
+			},
+		},
+		{
+			caseName: "opencode uninstall removes pins plugin directory",
+			editor:   "opencode",
+			setup: func(t *testing.T, installDir string) {
+				t.Helper()
+				var output bytes.Buffer
+				if err := installPlugin("opencode", "", "", installDir, &output); err != nil {
+					t.Fatal(err)
+				}
+			},
+			verify: func(t *testing.T, installDir, output string) {
+				t.Helper()
+				destination := filepath.Join(installDir, "plugins", openCodePinsPluginDir)
+				if _, err := os.Stat(destination); !os.IsNotExist(err) {
+					t.Errorf("opencode plugin directory still exists")
+				}
+				if !strings.Contains(output, "Removed OpenCode pins plugin") {
 					t.Errorf("uninstall output missing confirmation: %q", output)
 				}
 			},
@@ -300,6 +338,11 @@ func TestInstallPlugin(t *testing.T) {
 			caseName: "nvim plugin installs start package with plugin and lua modules",
 			editor:   "nvim",
 			verify:   verifyNvimPluginInstall,
+		},
+		{
+			caseName: "opencode plugin installs pins plugin into global plugins directory",
+			editor:   "opencode",
+			verify:   verifyOpenCodePluginInstall,
 		},
 		{
 			caseName: "unknown editor is rejected",
