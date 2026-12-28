@@ -370,6 +370,18 @@ export default Plugin.define({
     // lines outside fenced code) and everything else. Tables render
     // as real tables via <markdown>; the rest stays in the file's own
     // mode (<code> highlighting or wrapped text).
+    // Strip the common leading indentation so org-rendered tables
+    // (indented under their header) parse as GFM tables instead of
+    // indented code blocks.
+    function dedent(text: string): string {
+      const lines = text.split("\n")
+      const indents = lines
+        .filter((l) => l.trim())
+        .map((l) => l.match(/^ */)?.[0].length || 0)
+      const min = indents.length ? Math.min(...indents) : 0
+      return min === 0 ? text : lines.map((l) => l.slice(min)).join("\n")
+    }
+
     function segmentSubtree(lines: string[]): { kind: "table" | "code"; text: string }[] {
       const segments: { kind: "table" | "code"; text: string }[] = []
       let inFence = false
@@ -413,7 +425,7 @@ export default Plugin.define({
           <text fg={context.theme.text.base}>{title()}</text>
           {segments().map((seg) =>
             seg.kind === "table" && syntaxStyle ? (
-              <markdown content={seg.text} syntaxStyle={syntaxStyle} />
+              <markdown content={dedent(seg.text)} syntaxStyle={syntaxStyle} />
             ) : useCode() ? (
               <code content={seg.text} filetype={codeFiletype()} syntaxStyle={syntaxStyle} />
             ) : (
