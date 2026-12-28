@@ -106,7 +106,7 @@ Both plugins keep the selected file basket in memory and call the stateless `org
 - **OpenCode:** restart OpenCode after installing. The pins TUI plugin renders pinned item UIDs at the top of the session sidebar, resolved live via the `org-mcp item` CLI (requires `org-mcp` on `PATH`):
   - `/orgpin <uid> [path]` — validate and pin an item (prompts for UID/path when omitted; path defaults to `<workspace>/.tasks.org`). Also in the command palette as "Org MCP: Pin item by UID".
   - `/orgunpin <uid>` — remove pins with that UID.
-  - `/orgpins` — clear the resolution cache and refresh previews.
+  - `/orgpins` — open the pins panel (`j`/`k` or click navigate, selected item's source lines shown, `f` fullscreen, `q` close; sidebar pins are clickable and open it at that pin); `/orgpinsrefresh` clears the resolution cache.
 
   Pins are stored in a shared pins file (`~/.config/org-mcp/pins.json`, override `ORG_MCP_PINS_FILE`) that the plugin watches and mirrors into its sidebar storage; the agent can pin/unpin/list with the `pin_item` MCP tool and changes appear immediately. Resolution is cached by file mtime; unresolvable pins render as `<uid> (unresolved)`. Prefer stable header IDs for long-lived pins — positional UIDs re-derive after structural edits on disk.
 

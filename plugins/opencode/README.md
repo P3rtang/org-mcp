@@ -21,7 +21,7 @@ the `org-mcp` binary on `PATH` (used to resolve UIDs via
   UID and file (defaults to `<workspace>/.tasks.org`). The UID is
   validated with `org-mcp item` before pinning.
 - `/orgunpin <uid>` — remove pins with that UID.
-- `/orgpins` — clear the resolution cache and refresh previews.
+- `/orgpins` — open the pins panel: `j`/`k` or mouse-click navigate pins, the selected item's source lines are shown, `f` toggles fullscreen, `q` closes. Sidebar pin entries are clickable too (opens the panel at that pin). `/orgpinsrefresh` clears the resolution cache and refreshes previews.
 
 Pinned items render at the top of the sidebar as
 `• <STATUS?> <preview> (<uid>)`. Resolution is cached per file mtime;
