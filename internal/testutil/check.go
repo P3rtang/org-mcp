@@ -13,10 +13,18 @@ type Check interface {
 
 type checkFunc func(t *testing.T)
 
-func (f checkFunc) Check(t *testing.T) { f(t) }
+func (f checkFunc) Check(t *testing.T) {
+	t.Helper()
+	f(t)
+}
 
 // Custom wraps an arbitrary assertion function as a Check.
-func Custom(fn func(t *testing.T)) Check { return checkFunc(fn) }
+func Custom(fn func(t *testing.T)) Check {
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		fn(t)
+	})
+}
 
 // CheckAll runs every check in order. Like direct Fatalf-based asserts,
 // a fatal check stops the current subtest.
@@ -27,26 +35,50 @@ func CheckAll(t *testing.T, checks ...Check) {
 	}
 }
 
+// Every frame between the case's Run method and the primitive assert
+// calls t.Helper() (here in the constructor closures, in
+// checkFunc.Check, and in CheckAll), so failure locations resolve to the
+// asserting line in the suite's own test file. Go test prints those as
+// `file:line: message`, which Neovim's quickfix (:make / :copen with a go
+// errorformat) can jump to directly.
 func StringEqual(got, want string) Check {
-	return checkFunc(func(t *testing.T) { EqualString(t, got, want) })
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		EqualString(t, got, want)
+	})
 }
 
 func Contains(what, got string, wants []string) Check {
-	return checkFunc(func(t *testing.T) { ContainsAll(t, what, got, wants) })
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		ContainsAll(t, what, got, wants)
+	})
 }
 
 func NotContains(what, got string, wants []string) Check {
-	return checkFunc(func(t *testing.T) { NotContainsAll(t, what, got, wants) })
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		NotContainsAll(t, what, got, wants)
+	})
 }
 
 func NoErr(err error) Check {
-	return checkFunc(func(t *testing.T) { WantNoErr(t, err) })
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		WantNoErr(t, err)
+	})
 }
 
 func ErrExact(err error, want string) Check {
-	return checkFunc(func(t *testing.T) { WantErrExact(t, err, want) })
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		WantErrExact(t, err, want)
+	})
 }
 
 func ErrContains(err error, substr string) Check {
-	return checkFunc(func(t *testing.T) { WantErrContains(t, err, substr) })
+	return checkFunc(func(t *testing.T) {
+		t.Helper()
+		WantErrContains(t, err, substr)
+	})
 }
