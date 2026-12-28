@@ -306,6 +306,97 @@ header Beta lvl=1
 			wantResp:    []string{fmt.Sprintf(MOVE_TOOL_SOURCE_NOT_FOUND, NewUid("zzzz9999"))},
 			wantOutline: bulletsOutlineOriginal,
 		},
+		{
+			// Triage 91925568: the file root is a valid target for any
+			// item type (top-level/preamble content before the first
+			// header round-trips in both formats).
+			caseName:    "cross-parent move bullet to file root preamble",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","target_parent_uid":"0","target_index":0}]`,
+			wantOutline: `bullet one
+header Alpha lvl=1
+  bullet two
+  bullet three
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			// Triage 91925568: a bullet may be the target parent for
+			// other bullets (and text/tables/codeblocks), just never
+			// for headers.
+			caseName:    "cross-parent move bullet under a bullet",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b2","target_parent_uid":"aaaa1111.b0","position":"bottom"}]`,
+			wantOutline: `header Alpha lvl=1
+  bullet one
+    bullet three
+  bullet two
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			caseName:    "cross-parent move text under a bullet",
+			fixtureName: "text",
+			ops:         `[{"source_uid":"aaaa1111.t0","target_parent_uid":"aaaa1111.b1","position":"bottom"}]`,
+			wantOutline: `header Alpha lvl=1
+  bullet one
+    text plain body text
+`,
+		},
+		{
+			// Triage 91925568: cross-type swaps are allowed when both
+			// resulting placements obey the parent rules (bullet at
+			// root, header under a header here).
+			caseName:    "cross-type swap header with bullet is allowed",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111","swap_with_uid":"bbbb2222.b1"}]`,
+			wantOutline: `bullet yankee
+header Beta lvl=1
+  bullet xray
+  header Alpha lvl=2
+    bullet one
+    bullet two
+    bullet three
+`,
+		},
+		{
+			caseName:    "error: header cannot be moved under a bullet",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"bbbb2222","target_parent_uid":"aaaa1111.b0","target_index":0}]`,
+			wantResp:    []string{"cannot be moved under bullet"},
+			wantOutline: bulletsOutlineOriginal,
+		},
+		{
+			// Triage 91925568: plain text can never be a parent.
+			caseName:    "error: plain text cannot be a target parent",
+			fixtureName: "text",
+			ops:         `[{"source_uid":"aaaa1111.b1","target_parent_uid":"aaaa1111.t0","target_index":0}]`,
+			wantResp:    []string{"cannot have children and is not a valid target parent"},
+			wantOutline: `header Alpha lvl=1
+  text plain body text
+  bullet one
+`,
+		},
+		{
+			// Triage 91925568: an explicit empty target_parent_uid is
+			// reported per-op, not silently treated as omitted.
+			caseName:    "error: explicit empty target_parent_uid",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","target_parent_uid":"","target_index":0}]`,
+			wantResp:    []string{MOVE_TOOL_EMPTY_TARGET_PARENT},
+			wantOutline: bulletsOutlineOriginal,
+		},
+		{
+			caseName:    "error: explicit empty target_parent_uid with swap",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","swap_with_uid":"bbbb2222.b0","target_parent_uid":""}]`,
+			wantResp:    []string{MOVE_TOOL_EMPTY_TARGET_PARENT},
+			wantOutline: bulletsOutlineOriginal,
+		},
 	}
 
 	subject := liveMoveTool{}

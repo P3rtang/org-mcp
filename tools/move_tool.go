@@ -27,14 +27,14 @@ type MoveInputSchema struct {
 // UIDs are snapshot UIDs from query time: they keep resolving to the
 // same items for the whole batch even after earlier ops move siblings.
 type MoveInputMove struct {
-	Method          string `json:"method,omitempty" jsonschema:"description=Move operation.,enum=move,default=move"`
-	SourceUID       string `json:"source_uid" jsonschema:"description=UID of the item to move.,required=true"`
-	TargetParentUID string `json:"target_parent_uid,omitempty" jsonschema:"description=UID of the new parent; omit to move within the current parent. With swap_with_uid, omit or repeat the swap partner's parent UID."`
-	TargetIndex     *int   `json:"target_index,omitempty" jsonschema:"description=Final index among the target parent's non-blank children (0-based, matching positional UIDs). Same parent: 0..count-1. Cross-parent: 0..count, where count appends at the end."`
-	BeforeUID       string `json:"before_uid,omitempty" jsonschema:"description=UID of the sibling in the target parent before which to insert the source."`
-	AfterUID        string `json:"after_uid,omitempty" jsonschema:"description=UID of the sibling in the target parent after which to insert the source."`
-	SwapWithUID     string `json:"swap_with_uid,omitempty" jsonschema:"description=UID of the item to atomically exchange positions with (same or different parent)."`
-	Position        string `json:"position,omitempty" jsonschema:"description=Semantic target: top (first non-blank child) or bottom (last).,enum=top;bottom"`
+	Method          string  `json:"method,omitempty" jsonschema:"description=Move operation.,enum=move,default=move"`
+	SourceUID       string  `json:"source_uid" jsonschema:"description=UID of the item to move.,required=true"`
+	TargetParentUID *string `json:"target_parent_uid,omitempty" jsonschema:"description=UID of the new parent ('0' targets the file root: top-level/preamble content); omit to move within the current parent — an explicit empty string is an error. With swap_with_uid, omit or repeat the swap partner's parent UID."`
+	TargetIndex     *int    `json:"target_index,omitempty" jsonschema:"description=Final index among the target parent's non-blank children (0-based, matching positional UIDs). Same parent: 0..count-1. Cross-parent: 0..count, where count appends at the end."`
+	BeforeUID       string  `json:"before_uid,omitempty" jsonschema:"description=UID of the sibling in the target parent before which to insert the source."`
+	AfterUID        string  `json:"after_uid,omitempty" jsonschema:"description=UID of the sibling in the target parent after which to insert the source."`
+	SwapWithUID     string  `json:"swap_with_uid,omitempty" jsonschema:"description=UID of the item to atomically exchange positions with (same or different parent)."`
+	Position        string  `json:"position,omitempty" jsonschema:"description=Semantic target: top (first non-blank child) or bottom (last).,enum=top;bottom"`
 }
 
 func (t *MoveInputMove) modeCount() int {
@@ -170,6 +170,13 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		res.err = fmt.Errorf(MOVE_TOOL_INVALID_POSITION, t.Position)
 		return
 	}
+	// Explicit empty target_parent_uid is an error (reported per-op like
+	// every other validation failure), not a silent "omit": distinguish
+	// absent (nil) from present-but-empty.
+	if t.TargetParentUID != nil && *t.TargetParentUID == "" {
+		res.err = fmt.Errorf(MOVE_TOOL_EMPTY_TARGET_PARENT)
+		return
+	}
 
 	// Resolve by snapshot UID to item pointers first; internal orgmcp
 	// ops match on current UIDs, which change for positional items
@@ -197,16 +204,20 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 	}
 
 	targetParent := sourceParent
-	if t.TargetParentUID != "" {
-		tp, found := of.GetUid(NewUid(t.TargetParentUID)).Split()
+	if t.TargetParentUID != nil {
+		tp, found := of.GetUid(NewUid(*t.TargetParentUID)).Split()
 		if !found {
-			res.err = fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, t.TargetParentUID)
+			res.err = fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, *t.TargetParentUID)
 			return
 		}
 		targetParent = tp
 	}
 	if !moveIsContainer(targetParent) {
 		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent)
+		return
+	}
+	if !moveBulletTargetAllows(targetParent, source) {
+		res.err = fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, source.Uid(), targetParent.Uid())
 		return
 	}
 
@@ -311,10 +322,10 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 		return fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, partner.ParentUid())
 	}
 
-	if t.TargetParentUID != "" {
-		tp, found := of.GetUid(NewUid(t.TargetParentUID)).Split()
+	if t.TargetParentUID != nil {
+		tp, found := of.GetUid(NewUid(*t.TargetParentUID)).Split()
 		if !found {
-			return fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, t.TargetParentUID)
+			return fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, *t.TargetParentUID)
 		}
 		if tp != partnerParent {
 			return fmt.Errorf(MOVE_TOOL_SWAP_PARENT_MISMATCH, t.SwapWithUID, partnerParent.Uid(), tp.Uid())
@@ -365,7 +376,7 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 
 var MoveTool = mcp.GenericTool[MoveInputSchema]{
 	Name:        "move_item",
-	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
+	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent; an explicit empty target_parent_uid is an error. target_parent_uid `0` targets the file root (top-level/preamble content). A bullet parent may only contain bullets, plain text, code blocks and tables — never headers; plain text and other leaf items can never be parents. Cross-type swaps (e.g. header with bullet) are allowed when both resulting placements obey those parent rules. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
 	Callback: func(ctx context.Context, input MoveInputSchema, options mcp.FuncOptions) (resp []any, err error) {
 		path := options.ResolvePath(input.Path)
 

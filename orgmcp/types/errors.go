@@ -64,6 +64,7 @@ const (
 	MOVE_TOOL_SWAP_RELATED            = "ERROR | move_item: cannot swap UID `%s` with UID `%s`: one contains the other"
 	MOVE_TOOL_SWAP_PARENT_MISMATCH    = "ERROR | move_item: swap partner `%s` lives under parent `%s`, not target parent `%s`"
 	MOVE_TOOL_INDEX_OUT_OF_RANGE      = "ERROR | move_item: target_index %d out of range for target parent `%s`; valid range is 0..%d"
+	MOVE_TOOL_EMPTY_TARGET_PARENT     = "ERROR | move_item: target_parent_uid must not be empty; omit the field to move within the current parent, or pass a parent UID (`0` for the file root)"
 	PIN_ACTION_REQUIRED               = "ERROR | pin_item: exactly one action is required: uid (pin), uid with unpin=true (remove), or list=true"
 	PIN_UID_NOT_FOUND                 = "ERROR | pin_item: UID `%s` not found in %s"
 	PIN_FILE_CORRUPT                  = "ERROR | pin_item: pins file %s is corrupt: %v"
