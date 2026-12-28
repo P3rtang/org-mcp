@@ -147,7 +147,7 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 	switch target.(type) {
 	case *OrgFile, *Header, *Bullet:
 	default:
-		return fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target)
+		return fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target.TypeName())
 	}
 
 	// Mirror Bullet.AddChildren legality for bullet targets. Checked
@@ -157,7 +157,7 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 		switch source.(type) {
 		case *Bullet, *PlainText, *CodeBlock, *Table:
 		default:
-			return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, op.Uid, op.NewParent)
+			return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), op.Uid, op.NewParent)
 		}
 	}
 

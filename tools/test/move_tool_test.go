@@ -367,7 +367,7 @@ header Beta lvl=1
 			caseName:    "error: header cannot be moved under a bullet",
 			fixtureName: "bullets",
 			ops:         `[{"source_uid":"bbbb2222","target_parent_uid":"aaaa1111.b0","target_index":0}]`,
-			wantResp:    []string{"cannot be moved under bullet"},
+			wantResp:    []string{"op 0 (source_uid bbbb2222): ERROR | move_item: header with UID `bbbb2222` cannot be moved under bullet `aaaa1111.b0`"},
 			wantOutline: bulletsOutlineOriginal,
 		},
 		{
@@ -375,7 +375,7 @@ header Beta lvl=1
 			caseName:    "error: plain text cannot be a target parent",
 			fixtureName: "text",
 			ops:         `[{"source_uid":"aaaa1111.b1","target_parent_uid":"aaaa1111.t0","target_index":0}]`,
-			wantResp:    []string{"cannot have children and is not a valid target parent"},
+			wantResp:    []string{"item with UID `aaaa1111.t0` (type text) cannot have children and is not a valid target parent"},
 			wantOutline: `header Alpha lvl=1
   text plain body text
   bullet one
@@ -395,6 +395,64 @@ header Beta lvl=1
 			fixtureName: "bullets",
 			ops:         `[{"source_uid":"aaaa1111.b0","swap_with_uid":"bbbb2222.b0","target_parent_uid":""}]`,
 			wantResp:    []string{MOVE_TOOL_EMPTY_TARGET_PARENT},
+			wantOutline: bulletsOutlineOriginal,
+		},
+		{
+			// Triage 91925568 polish: a move to the item's current
+			// position is a no-op and must not count as affected.
+			caseName:    "no-op move to current index does not count as affected",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","target_index":0}]`,
+			wantResp:    []string{"affected_count:0"},
+			wantOutline: bulletsOutlineOriginal,
+		},
+		{
+			caseName:    "no-op position top on first item does not count as affected",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","position":"top"}]`,
+			wantResp:    []string{"affected_count:0"},
+			wantOutline: bulletsOutlineOriginal,
+		},
+		{
+			// Op 1 moves "three" first (counts 2); op 2 addresses
+			// "one" by snapshot UID aaaa1111.b0 — it now already sits
+			// at index 1, so op 2 is a no-op and adds nothing.
+			caseName:    "batch real move then mid-batch no-op counts only the real move",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b2","target_index":0},{"source_uid":"aaaa1111.b0","target_index":1}]`,
+			wantResp:    []string{"affected_count:2"},
+			wantOutline: `header Alpha lvl=1
+  bullet three
+  bullet one
+  bullet two
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			// Triage 91925568 polish: batch errors are attributed to
+			// the faulty op by index and source_uid.
+			caseName:    "batch error is attributed to the failing op index and source",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b2","target_index":0},{"source_uid":"aaaa1111.b0","target_index":9}]`,
+			wantResp:    []string{"op 1 (source_uid aaaa1111.b0):", fmt.Sprintf(MOVE_TOOL_INDEX_OUT_OF_RANGE, 9, NewUid("aaaa1111"), 2)},
+			wantOutline: `header Alpha lvl=1
+  bullet three
+  bullet one
+  bullet two
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			// Triage 91925568 polish: empty moves is an early-return
+			// error; nothing is loaded or written.
+			caseName:    "error: empty moves array",
+			fixtureName: "bullets",
+			ops:         `[]`,
+			wantResp:    []string{MOVE_TOOL_EMPTY_MOVES},
 			wantOutline: bulletsOutlineOriginal,
 		},
 	}
