@@ -1,0 +1,272 @@
+package orgmcp_test
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/p3rtang/org-mcp/orgmcp"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
+)
+
+// moveSubject is the interface under test: parse a fixture, apply a move
+// operation, and inspect the resulting tree.
+type moveSubject interface {
+	parse(t *testing.T, source string) *orgmcp.OrgFile
+	apply(t *testing.T, of *orgmcp.OrgFile, parentUID string, op MoveOperation) error
+}
+
+type liveMove struct{}
+
+func (liveMove) parse(t *testing.T, source string) *orgmcp.OrgFile {
+	t.Helper()
+	of, err := orgmcp.OrgFileFromReaderForPath(context.Background(), "fixture.org", strings.NewReader(source)).Split()
+	if err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	return of
+}
+
+// apply runs op on the named parent (the OrgFile root when parentUID is
+// empty), mirroring how the tool layer will dispatch moves.
+func (liveMove) apply(t *testing.T, of *orgmcp.OrgFile, parentUID string, op MoveOperation) error {
+	t.Helper()
+	if parentUID == "" {
+		return of.Move(op)
+	}
+	parent, ok := of.GetUid(NewUid(parentUID)).Split()
+	if !ok {
+		t.Fatalf("fixture parent UID %s not found", parentUID)
+	}
+	return parent.Move(op)
+}
+
+func moveOutline(r Render, depth int, sb *strings.Builder) {
+	for _, child := range r.Children() {
+		if child.TypeName() == "blank" {
+			continue
+		}
+		line := fmt.Sprintf("%s%s %s", strings.Repeat("  ", depth), child.TypeName(), child.Preview(60))
+		if child.TypeName() == "header" {
+			line += fmt.Sprintf(" lvl=%d", child.Level())
+		}
+		sb.WriteString(line + "\n")
+		moveOutline(child, depth+1, sb)
+	}
+}
+
+type moveCase struct {
+	caseName        string
+	source          string
+	parentUID       string
+	op              MoveOperation
+	wantOutline     string
+	wantErrExact    string
+	wantErrContains string
+	check           func(t *testing.T, of *orgmcp.OrgFile)
+}
+
+func (c moveCase) name() string { return c.caseName }
+
+func (c moveCase) run(t *testing.T) {
+	subject := liveMove{}
+	of := subject.parse(t, c.source)
+	err := subject.apply(t, of, c.parentUID, c.op)
+
+	switch {
+	case c.wantErrExact != "":
+		if err == nil || err.Error() != c.wantErrExact {
+			t.Fatalf("move error = %v, want %q", err, c.wantErrExact)
+		}
+	case c.wantErrContains != "":
+		if err == nil || !strings.Contains(err.Error(), c.wantErrContains) {
+			t.Fatalf("move error = %v, want containing %q", err, c.wantErrContains)
+		}
+	case err != nil:
+		t.Fatalf("move failed: %v", err)
+	}
+
+	if c.wantOutline != "" {
+		var sb strings.Builder
+		moveOutline(of, 0, &sb)
+		if sb.String() != c.wantOutline {
+			t.Fatalf("outline after move:\n%s\nwant:\n%s", sb.String(), c.wantOutline)
+		}
+	}
+	if c.check != nil {
+		c.check(t, of)
+	}
+}
+
+const moveFixtureBullets = `* Alpha
+:PROPERTIES:
+:ID: aaaa1111
+:END:
+- one
+- two
+- three
+* Beta
+:PROPERTIES:
+:ID: bbbb2222
+:END:
+- xray
+- yankee
+`
+
+const moveFixtureHeaders = `* Alpha
+:PROPERTIES:
+:ID: aaaa1111
+:END:
+** Child
+:PROPERTIES:
+:ID: cccc3333
+:END:
+* Beta
+:PROPERTIES:
+:ID: bbbb2222
+:END:
+** BetaChild
+:PROPERTIES:
+:ID: dddd4444
+:END:
+`
+
+func TestMove(t *testing.T) {
+	cases := []moveCase{
+		{
+			caseName:  "same-parent index reorder moves bullet to final position",
+			source:    moveFixtureBullets,
+			parentUID: "aaaa1111",
+			op:        NewMoveOperation(NewIndexOperation(NewUid("aaaa1111.b0"), 2)),
+			wantOutline: `header Alpha lvl=1
+  bullet two
+  bullet three
+  bullet one
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			caseName:  "same-parent swap exchanges two bullets",
+			source:    moveFixtureBullets,
+			parentUID: "aaaa1111",
+			op:        NewMoveOperation(NewSwapOperation(NewUid("aaaa1111.b0"), NewUid("aaaa1111.b2"))),
+			wantOutline: `header Alpha lvl=1
+  bullet three
+  bullet two
+  bullet one
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			caseName:  "same-parent relative move shifts bullet by offset",
+			source:    moveFixtureBullets,
+			parentUID: "aaaa1111",
+			op:        NewMoveOperation(NewIndexRelativeOperation(NewUid("aaaa1111.b2"), -1)),
+			wantOutline: `header Alpha lvl=1
+  bullet one
+  bullet three
+  bullet two
+header Beta lvl=1
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			caseName: "cross-parent bullet move inserts at raw index without duplicating",
+			source:   moveFixtureBullets,
+			op:       NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111.b0"), NewUid("bbbb2222"), 1)),
+			wantOutline: `header Alpha lvl=1
+  bullet two
+  bullet three
+header Beta lvl=1
+  bullet xray
+  bullet one
+  bullet yankee
+`,
+			check: func(t *testing.T, of *orgmcp.OrgFile) {
+				// Snapshot-ID invariant: the pre-move UID still resolves
+				// through the OrgFile items map mid-call, while the
+				// parent pointer already reflects the new parent.
+				item, ok := of.GetUid(NewUid("aaaa1111.b0")).Split()
+				if !ok {
+					t.Fatalf("pre-move UID aaaa1111.b0 no longer resolves after move")
+				}
+				if item.Preview(60) != "one" {
+					t.Fatalf("resolved item preview = %q, want %q", item.Preview(60), "one")
+				}
+				if item.ParentUid() != NewUid("bbbb2222") {
+					t.Fatalf("moved bullet ParentUid = %s, want bbbb2222", item.ParentUid())
+				}
+			},
+		},
+		{
+			caseName: "cross-parent header move shifts subtree levels recursively",
+			source:   moveFixtureHeaders,
+			op:       NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111"), NewUid("dddd4444"), 0)),
+			wantOutline: `header Beta lvl=1
+  header BetaChild lvl=2
+    header Alpha lvl=3
+      header Child lvl=4
+`,
+		},
+		{
+			caseName:     "cross-parent move into own subtree is a cycle error",
+			source:       moveFixtureHeaders,
+			op:           NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111"), NewUid("cccc3333"), 0)),
+			wantErrExact: fmt.Sprintf(MOVE_CYCLE, NewUid("aaaa1111"), NewUid("cccc3333")),
+		},
+		{
+			caseName:        "header cannot be moved under a bullet",
+			source:          moveFixtureBullets,
+			op:              NewMoveOperation(NewSwapParentOperation(NewUid("bbbb2222"), NewUid("aaaa1111.b0"), 0)),
+			wantErrContains: "cannot be moved under bullet",
+		},
+		{
+			caseName:        "plain text cannot be a target parent",
+			source:          "* Alpha\n:PROPERTIES:\n:ID: aaaa1111\n:END:\nplain body text\n- one\n",
+			op:              NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111.b1"), NewUid("aaaa1111.t0"), 0)),
+			wantErrContains: "cannot have children",
+		},
+		{
+			caseName:        "cross-parent index out of range",
+			source:          moveFixtureBullets,
+			op:              NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111.b0"), NewUid("bbbb2222"), 99)),
+			wantErrContains: "out of range",
+		},
+		{
+			caseName:        "same-parent index out of range",
+			source:          moveFixtureBullets,
+			parentUID:       "aaaa1111",
+			op:              NewMoveOperation(NewIndexOperation(NewUid("aaaa1111.b0"), 99)),
+			wantErrContains: "out of range",
+		},
+		{
+			caseName:     "swap-parent on a header is rejected",
+			source:       moveFixtureBullets,
+			parentUID:    "aaaa1111",
+			op:           NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111.b0"), NewUid("bbbb2222"), 0)),
+			wantErrExact: fmt.Sprintf(MOVE_CROSS_PARENT_ROOT, NewUid("aaaa1111")),
+		},
+		{
+			caseName:     "cross-parent source not found",
+			source:       moveFixtureBullets,
+			op:           NewMoveOperation(NewSwapParentOperation(NewUid("zzzz9999"), NewUid("bbbb2222"), 0)),
+			wantErrExact: fmt.Sprintf(MOVE_SOURCE_NOT_FOUND, NewUid("zzzz9999")),
+		},
+		{
+			caseName:     "OrgFile root cannot be moved",
+			source:       moveFixtureBullets,
+			op:           NewMoveOperation(NewSwapParentOperation(NewUid(0), NewUid("bbbb2222"), 0)),
+			wantErrExact: MOVE_ROOT,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name(), tc.run)
+	}
+}

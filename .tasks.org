@@ -82,7 +82,8 @@
     :PROPERTIES:
     :ID: 87835160
     :END:
-**** TODO add a constructor based solely from a PeekReader instance
+**** DONE add a constructor based solely from a PeekReader instance
+     CLOSED: [2026-12-28 Mon 13:16]
      :PROPERTIES:
      :ID: 46024702
      :END:
@@ -454,14 +455,15 @@
    * *Constraint*: Moving an item changes its index, which in turn changes the UIDs for Bullets and PlainText (e.g., ~.b0~ becomes ~.b1~).
    * *Idea*: Implement a ~move~ tool that takes a ~source_uid~, ~target_parent_uid~, and ~target_index~.
    * *Implementation*: Need a ~MoveChild(uid Uid, targetParent Uid, index int)~ method in ~OrgFile~.
-*** TODO Phase 1: Internal Logic (Foundation)
+*** DONE Phase 1: Internal Logic (Foundation)
+    CLOSED: [2026-12-28 Mon 13:23]
     :PROPERTIES:
     :ID: 41461318
     :END:
-    - [ ] Extend the ~Render~ interface in ~orgmcp/render.go~ with ~MoveChild(source Uid, targetIndex int)~.
-    - [ ] Implement ~MoveChild~ in ~Header~, ~Bullet~, and ~OrgFile~ to support reordering within the same parent.
-    - [ ] Implement a global ~Move(source Uid, targetParent Uid, targetIndex int)~ in ~OrgFile~ to handle cross-parent movement.
-    - [ ] Ensure ~Header.SetLevel~ is called recursively when a header is reparented to a new depth.
+    - [x] Extend the ~Render~ interface in ~orgmcp/render.go~ with ~MoveChild(source Uid, targetIndex int)~.
+    - [x] Implement ~MoveChild~ in ~Header~, ~Bullet~, and ~OrgFile~ to support reordering within the same parent.
+    - [x] Implement a global ~Move(source Uid, targetParent Uid, targetIndex int)~ in ~OrgFile~ to handle cross-parent movement.
+    - [x] Ensure ~Header.SetLevel~ is called recursively when a header is reparented to a new depth.
 *** TODO Phase 2: MCP Tool Implementation
     :PROPERTIES:
     :ID: 62507500
