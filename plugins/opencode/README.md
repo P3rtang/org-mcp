@@ -29,7 +29,7 @@ unresolvable pins (missing file/UID) show as `<uid> (unresolved)`.
 
 ## Shared pins file (agent pinning)
 
-Pins are stored in `~/.config/org-mcp/pins.json`
+The VS Code Org MCP Search sidebar renders the same file. Pins are stored in `~/.config/org-mcp/pins.json`
 (`{"pins": [{"path": "/abs/file.org", "uid": "..."}]}`; override with
 the `ORG_MCP_PINS_FILE` environment variable or the `pinsFile` plugin
 option). The plugin watches this file and mirrors it into its sidebar
