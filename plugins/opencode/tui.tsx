@@ -31,6 +31,7 @@ type ResolvedItem = {
   line: number
   parent_uid: string
   path: string
+  content?: string
 }
 
 const cache = new Map<string, { mtimeMs: number; item: ResolvedItem | null }>()
@@ -163,10 +164,14 @@ export default Plugin.define({
 
       let item: ResolvedItem | null = null
       try {
-        const out = spawnSync(binary, ["item", pin.uid, "--path", pin.path], {
-          encoding: "utf8",
-          timeout: 5000,
-        })
+        const out = spawnSync(
+          binary,
+          ["item", pin.uid, "--path", pin.path, "--content", "--max-lines", "200"],
+          {
+            encoding: "utf8",
+            timeout: 5000,
+          },
+        )
         if (out.status === 0 && out.stdout) {
           const line = out.stdout.trim().split("\n").pop() ?? ""
           item = JSON.parse(line) as ResolvedItem
@@ -185,14 +190,9 @@ export default Plugin.define({
       return `${truncate(head, 48)} (${pin.uid}${item.line ? ":" + item.line : ""})`
     }
 
-    function excerptLines(pin: Pin, item: ResolvedItem): string[] {
-      try {
-        const lines = readFileSync(pin.path, "utf8").split("\n")
-        const start = Math.max(0, (item.line || 1) - 1)
-        return lines.slice(start, start + 14)
-      } catch {
-        return []
-      }
+    function subtreeLines(item: ResolvedItem): string[] {
+      if (!item.content) return []
+      return item.content.replace(/\n$/, "").split("\n")
     }
 
     function PinsPanel(props: { panel: any }) {
@@ -251,7 +251,7 @@ export default Plugin.define({
                       <text fg={context.theme.text.base}>
                         {`${pin.path}:${item.line}  [${item.type}]${item.status ? " " + item.status : ""}`}
                       </text>
-                      {excerptLines(pin, item).map((line) => (
+                      {subtreeLines(item).map((line) => (
                         <text fg={context.theme.text.base}>{line || " "}</text>
                       ))}
                     </box>
