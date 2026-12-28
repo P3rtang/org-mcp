@@ -73,13 +73,13 @@ func moveIsChild(parent, child Render) bool {
 
 // moveBulletTargetAllows mirrors the legality rule in
 // Bullet.AddChildren: only bullets, plain text, code blocks and
-// tables may live under a bullet (see Render.CanBeBulletChild).
+// tables may live under a bullet (see orgmcp.CanBeBulletChild).
 func moveBulletTargetAllows(parent, item Render) bool {
 	if _, isBullet := parent.(*orgmcp.Bullet); !isBullet {
 		return true
 	}
 
-	return item.CanBeBulletChild()
+	return orgmcp.CanBeBulletChild(item)
 }
 
 func moveIsAncestor(of *orgmcp.OrgFile, maybeAncestor, item Render) bool {
@@ -237,7 +237,7 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		}
 		targetParent = tp
 	}
-	if !targetParent.CanAcceptChildren() {
+	if !orgmcp.CanAcceptChildren(targetParent) {
 		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent.TypeName())
 		return
 	}
@@ -372,9 +372,9 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 	if moveIsAncestor(of, source, partner) || moveIsAncestor(of, partner, source) {
 		return fmt.Errorf(MOVE_TOOL_SWAP_RELATED, t.SourceUID, t.SwapWithUID)
 	}
-	if !sourceParent.CanAcceptChildren() || !partnerParent.CanAcceptChildren() {
+	if !orgmcp.CanAcceptChildren(sourceParent) || !orgmcp.CanAcceptChildren(partnerParent) {
 		badParent := sourceParent
-		if sourceParent.CanAcceptChildren() {
+		if orgmcp.CanAcceptChildren(sourceParent) {
 			badParent = partnerParent
 		}
 		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent.TypeName())

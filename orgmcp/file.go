@@ -896,9 +896,6 @@ func (of *OrgFile) Path() string {
 // walks its parent chain up to here.
 func (of *OrgFile) TypeName() string { return "file" }
 
-func (of *OrgFile) CanAcceptChildren() bool { return true }
-func (of *OrgFile) CanBeBulletChild() bool  { return false }
-
 func (of *OrgFile) File() string {
 	return of.name
 }
