@@ -224,6 +224,25 @@ header Beta lvl=1
 `,
 		},
 		{
+			// Op1 moves "one" out of Alpha; reindexing shifts "three"
+			// from derived UID aaaa1111.b2 to aaaa1111.b1. Op2 addresses
+			// "three" by its pre-batch UID aaaa1111.b2 — only snapshot
+			// (load-time map) resolution to the item pointer finds it;
+			// a live derived-UID lookup would miss (Alpha has b0..b1).
+			caseName:    "batch move then move sibling by snapshot UID after indexes shift",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","target_parent_uid":"bbbb2222","target_index":0},{"source_uid":"aaaa1111.b2","target_parent_uid":"bbbb2222","position":"bottom"}]`,
+			wantResp:    []string{"affected_count:4"},
+			wantOutline: `header Alpha lvl=1
+  bullet two
+header Beta lvl=1
+  bullet one
+  bullet xray
+  bullet yankee
+  bullet three
+`,
+		},
+		{
 			caseName:    "show_diff returns the unified diff of the move",
 			fixtureName: "bullets",
 			ops:         `[{"source_uid":"aaaa1111.b2","target_index":0}]`,
