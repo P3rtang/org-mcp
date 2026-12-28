@@ -64,9 +64,11 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 			if childIsTable && nextIsTable {
 				builder.WriteRune('\n')
 			}
+
 			if bulletFollowedByNonBulletText(child, children[i+1]) {
 				builder.WriteRune('\n')
 			}
+
 			// Text followed directly by a divider would reparse as
 			// a setext heading (the divider line becomes the text's
 			// underline) — always blank-separate that adjacency.

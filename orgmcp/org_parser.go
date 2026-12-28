@@ -103,12 +103,14 @@ func (p *OrgParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error] {
 					for len(contentStack) > 0 && contentStack[len(contentStack)-1].indent >= indent {
 						contentStack = contentStack[:len(contentStack)-1]
 					}
+
 					var parent Render
 					if len(contentStack) > 0 {
 						parent = contentStack[len(contentStack)-1].item
 					} else {
 						parent = currentHeader
 					}
+
 					if item.CanAcceptChildren() {
 						contentStack = append(contentStack, contentFrame{indent: indent, item: item})
 					}

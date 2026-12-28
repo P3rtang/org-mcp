@@ -96,34 +96,43 @@ func NewScheduleFromReader(reader *reader.PeekReader) option.Option[Schedule] {
 	// for all three keywords; a line matching none ends planning.
 	parseLine := func(content string) int {
 		count := 0
+
 		apply := func(status ScheduleStatus, keyword, open, close string) {
 			pattern := regexp.MustCompile(`(?i)` + keyword + `:\s*` + regexp.QuoteMeta(open) + `([^` + regexp.QuoteMeta(close) + `]+)` + regexp.QuoteMeta(close))
 			matches := pattern.FindStringSubmatch(content)
+
 			if len(matches) < 2 {
 				return
 			}
+
 			if t, ok := parseScheduleDateText(matches[1]); ok {
 				schedule.Values[status] = struct {
 					T        time.Time
 					withTime bool
 				}{T: t, withTime: scheduleHasTime(content, keyword)}
+
 				count++
 			}
 		}
+
 		apply(Scheduled, "SCHEDULED", "<", ">")
 		apply(Deadline, "DEADLINE", "<", ">")
 		apply(Closed, "CLOSED", "[", "]")
+
 		return count
 	}
 
 	for {
 		bytes, err := reader.PeekBytes('\n')
+
 		if err != nil && len(bytes) == 0 {
 			break
 		}
+
 		if parseLine(string(bytes)) == 0 {
 			break
 		}
+
 		reader.Discard()
 		// Tolerate blank lines between planning lines too.
 		for {

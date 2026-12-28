@@ -442,6 +442,7 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 	if moveIsAncestor(of, source, partner) || moveIsAncestor(of, partner, source) {
 		return fmt.Errorf(MOVE_TOOL_SWAP_RELATED, t.SourceUID, t.SwapWithUID)
 	}
+
 	if !sourceParent.CanAcceptChildren() || !partnerParent.CanAcceptChildren() {
 		badParent := sourceParent
 		if sourceParent.CanAcceptChildren() {
@@ -449,9 +450,11 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 		}
 		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent.TypeName())
 	}
+
 	if !moveBulletTargetAllows(sourceParent, partner) {
 		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, partner.TypeName(), partner.Uid(), sourceParent.Uid())
 	}
+
 	if !moveBulletTargetAllows(partnerParent, source) {
 		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), source.Uid(), partnerParent.Uid())
 	}

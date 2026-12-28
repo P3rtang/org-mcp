@@ -206,6 +206,7 @@ var InsertRawTool = mcp.GenericTool[InsertRawInputSchema]{
 		for _, item := range inserted {
 			insertRawCollectAffected(&res, item)
 		}
+
 		moveAddAffected(&res, parent)
 
 		if input.ShowAffected.UnwrapOr(true) {

@@ -469,12 +469,14 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			// still on the stack from a preceding list at deeper
 			// indents do not block it.
 			setextEligible := indent <= 3
+
 			for _, frame := range bulletStack {
 				if frame.indent < indent {
 					setextEligible = false
 					break
 				}
 			}
+
 			// A lazy continuation line of a bullet (flush-left text
 			// directly after a list item) is bullet content, not a
 			// setext title — the underline must not promote it out
@@ -482,6 +484,7 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 			if lastListLine && indent == 0 && len(bulletStack) > 0 {
 				setextEligible = false
 			}
+
 			if setextEligible && !topLevelIndentedCode && !strings.HasPrefix(trimmed, ">") {
 				next, more, err := readLine()
 				if err != nil {
