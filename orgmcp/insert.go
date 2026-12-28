@@ -25,16 +25,25 @@ func insertAt(children []Render, index int, render Render) ([]Render, error) {
 
 func (of *OrgFile) Insert(index int, render Render) (err error) {
 	of.children, err = insertAt(of.children, index, render)
+	if err == nil {
+		reindexChildren(of)
+	}
 	return err
 }
 
 func (h *Header) Insert(index int, render Render) (err error) {
 	h.children, err = insertAt(h.children, index, render)
+	if err == nil {
+		reindexChildren(h)
+	}
 	return err
 }
 
 func (b *Bullet) Insert(index int, render Render) (err error) {
 	b.children, err = insertAt(b.children, index, render)
+	if err == nil {
+		reindexChildren(b)
+	}
 	return err
 }
 

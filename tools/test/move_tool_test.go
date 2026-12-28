@@ -131,7 +131,7 @@ header Beta lvl=1
 			caseName:    "same-parent swap exchanges two bullets",
 			fixtureName: "bullets",
 			ops:         `[{"source_uid":"aaaa1111.b0","swap_with_uid":"aaaa1111.b2"}]`,
-			wantResp:    []string{"affected_count:3"},
+			wantResp:    []string{"affected_count:3", "aaaa1111.b0,three", "aaaa1111.b2,one"},
 			wantOutline: `header Alpha lvl=1
   bullet three
   bullet two
@@ -155,6 +155,48 @@ header Beta lvl=1
   bullet one
 `,
 			wantPresentUIDs: []string{"aaaa1111.b0", "bbbb2222.b1"},
+		},
+		{
+			caseName:    "cross-parent move to index 0 reports the final UID",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","target_parent_uid":"bbbb2222","target_index":0}]`,
+			wantResp:    []string{"affected_count:2", "bbbb2222.b0,one"},
+			wantOutline: `header Alpha lvl=1
+  bullet two
+  bullet three
+header Beta lvl=1
+  bullet one
+  bullet xray
+  bullet yankee
+`,
+		},
+		{
+			caseName:    "batch cross-parent swap then move swapped item by snapshot UID loses nothing",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","swap_with_uid":"bbbb2222.b0"},{"source_uid":"aaaa1111.b0","target_parent_uid":"aaaa1111","position":"bottom"}]`,
+			wantResp:    []string{"affected_count:6", "aaaa1111.b0,xray"},
+			wantOutline: `header Alpha lvl=1
+  bullet xray
+  bullet two
+  bullet three
+  bullet one
+header Beta lvl=1
+  bullet yankee
+`,
+		},
+		{
+			caseName:    "batch cross-parent swap then move third item from partner parent loses nothing",
+			fixtureName: "bullets",
+			ops:         `[{"source_uid":"aaaa1111.b0","swap_with_uid":"bbbb2222.b0"},{"source_uid":"bbbb2222.b1","target_parent_uid":"aaaa1111","position":"bottom"}]`,
+			wantResp:    []string{"affected_count:6"},
+			wantOutline: `header Alpha lvl=1
+  bullet xray
+  bullet two
+  bullet three
+  bullet yankee
+header Beta lvl=1
+  bullet one
+`,
 		},
 		{
 			caseName:    "cross-parent header move shifts subtree levels",

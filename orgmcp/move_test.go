@@ -183,6 +183,16 @@ header Beta lvl=1
 				if item.ParentUid() != NewUid("bbbb2222") {
 					t.Fatalf("moved bullet ParentUid = %s, want bbbb2222", item.ParentUid())
 				}
+				// Indexes track slice positions after the move: the
+				// inserted bullet derives its final UID (position 1),
+				// and the displaced sibling shifts to position 2.
+				if item.Uid() != NewUid("bbbb2222.b1") {
+					t.Fatalf("moved bullet Uid = %s, want bbbb2222.b1", item.Uid())
+				}
+				sibling, ok := of.GetUid(NewUid("bbbb2222.b1")).Split()
+				if !ok || sibling.Uid() != NewUid("bbbb2222.b2") {
+					t.Fatalf("displaced sibling yankee Uid = %s, want bbbb2222.b2", sibling.Uid())
+				}
 			},
 		},
 		{

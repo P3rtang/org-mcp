@@ -54,3 +54,7 @@ func (c *CodeBlock) Content() string {
 func (c *CodeBlock) SetContent(content string) {
 	c.content = content
 }
+
+func (c *CodeBlock) SetIndex(index int) {
+	c.index = index
+}
