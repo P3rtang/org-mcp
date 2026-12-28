@@ -44,6 +44,9 @@ func init() {
 	searchCmd.Flags().Bool("json", false, "Emit machine-readable JSON (alias for --format json)")
 	rootCmd.AddCommand(&searchCmd)
 
+	itemCmd.Flags().String("path", "", "Org/Markdown file to resolve the UID in (default .tasks.org)")
+	rootCmd.AddCommand(&itemCmd)
+
 	pruneIndexCmd.Flags().Bool("all", false, "Clear the entire index (every registered file), not just files missing from disk")
 	rootCmd.AddCommand(&pruneIndexCmd)
 
