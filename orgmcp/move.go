@@ -7,6 +7,39 @@ import (
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
 )
 
+// reindexChildren reassigns positional sibling indexes from slice
+// order: bullets/text/codeblocks share the non-blank counter (the same
+// counting CountNonBlankSiblings uses for UIDs), blank lines use their
+// own counter. Slice surgery (Move/Insert) changes positions without
+// touching stored indexes, which desyncs derived UIDs from actual
+// positions mid-batch — reporting phantom UIDs and, worse, letting two
+// items share one derived UID so UID-matched removals delete both.
+// Reindexing after every structural op keeps Uid() == slice position
+// at all times within a call. Snapshot resolution is unaffected: it
+// goes through OrgFile.items (pointer lookup), never through indexes.
+func reindexChildren(parent Render) {
+	nonBlank := 0
+	blank := 0
+	for _, child := range parent.Children() {
+		if child.TypeName() == "blank" {
+			if blankLine, ok := child.(*BlankLine); ok {
+				blankLine.index = blank
+			}
+			blank++
+			continue
+		}
+		switch c := child.(type) {
+		case *Bullet:
+			c.index = nonBlank
+		case *PlainText:
+			c.index = nonBlank
+		case *CodeBlock:
+			c.SetIndex(nonBlank)
+		}
+		nonBlank++
+	}
+}
+
 func (of *OrgFile) Move(op MoveOperation) (err error) {
 	if op.SwapParent != nil {
 		return of.moveAcrossParents(*op.SwapParent)
@@ -18,6 +51,7 @@ func (of *OrgFile) Move(op MoveOperation) (err error) {
 	}
 
 	of.children = c
+	reindexChildren(of)
 	return nil
 }
 
@@ -32,6 +66,7 @@ func (h *Header) Move(op MoveOperation) (err error) {
 	}
 
 	h.children = c
+	reindexChildren(h)
 	return nil
 }
 
@@ -46,6 +81,7 @@ func (b *Bullet) Move(op MoveOperation) (err error) {
 	}
 
 	b.children = c
+	reindexChildren(b)
 	return nil
 }
 
@@ -171,6 +207,10 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 	if header, isHeader := source.(*Header); isHeader {
 		header.SetLevel(target.Level() + 1)
 	}
+
+	// Target children were reindexed by Insert; the old parent's are not
+	// (its remaining items shifted positions when the source detached).
+	reindexChildren(oldParent)
 
 	return nil
 }
