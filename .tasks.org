@@ -615,12 +615,12 @@
      :END:
      #+NAME: decisions
      #+TYPE: 
-     | Item                    | Current behavior                                                        | Options                                                         |
-     |-------------------------+-------------------------------------------------------------------------+-----------------------------------------------------------------|
-     | Root targets            | Bullet/text accepted under root (0), orphan content before first header | Restrict root to headers, or document as preamble               |
-     | Cross-type swaps        | Header<->bullet swaps silently; bullet orphaned at root, header demoted | Reject type-mismatched swaps, or document literal slot exchange |
-     | Table under bullet      | Accepted (mirrors Bullet.AddChildren legality)                          | Keep, reject, or document                                       |
-     | Empty target_parent_uid | Empty string silently treated as omitted                                | Reject empty value, or document as omitted                      |
+     | Item                    | Current behavior                                                        | Options                                                                                                                                                                                                                    |
+     |-------------------------+-------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+     | Root targets            | Bullet/text accepted under root (0), orphan content before first header | DECIDED+IMPLEMENTED: root (0) stays a valid target for any type (top-level/preamble, documented in the tool description); bullet parents take bullets/text/tables/codeblocks but never headers; text can never be a parent |
+     | Cross-type swaps        | Header<->bullet swaps silently; bullet orphaned at root, header demoted | DECIDED+IMPLEMENTED: cross-type swaps allowed when both resulting placements obey the parent rules (text never a parent; bullets contain no headers)                                                                       |
+     | Table under bullet      | Accepted (mirrors Bullet.AddChildren legality)                          | DECIDED: keep allowed - bullets may contain bullets, text, tables, codeblocks, but no headers                                                                                                                              |
+     | Empty target_parent_uid | Empty string silently treated as omitted                                | DECIDED+IMPLEMENTED: explicit empty string is a per-op error (MOVE_TOOL_EMPTY_TARGET_PARENT); omit the field to move within the current parent                                                                             |
 **** Reporting polish
      :PROPERTIES:
      :ID: 62229940

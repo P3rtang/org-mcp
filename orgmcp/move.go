@@ -150,6 +150,17 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 		return fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target)
 	}
 
+	// Mirror Bullet.AddChildren legality for bullet targets. Checked
+	// before the same-parent delegation below so reordering within a
+	// bullet cannot smuggle in an illegal child type either.
+	if _, isBullet := target.(*Bullet); isBullet {
+		switch source.(type) {
+		case *Bullet, *PlainText, *CodeBlock, *Table:
+		default:
+			return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, op.Uid, op.NewParent)
+		}
+	}
+
 	// Same-parent moves delegate to the slice operation so index semantics
 	// (final position after removal) match IndexOperation exactly.
 	if oldParent.Uid() == target.Uid() {
@@ -171,15 +182,6 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 			break
 		}
 		cur = parent
-	}
-
-	// Mirror Bullet.AddChildren legality for bullet targets.
-	if _, isBullet := target.(*Bullet); isBullet {
-		switch source.(type) {
-		case *Bullet, *PlainText, *CodeBlock, *Table:
-		default:
-			return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, op.Uid, op.NewParent)
-		}
 	}
 
 	if op.Index < 0 || op.Index > len(target.Children()) {
