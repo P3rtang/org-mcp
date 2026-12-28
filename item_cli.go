@@ -92,7 +92,7 @@ func lookupItem(ctx context.Context, path, uid string, withContent bool, maxLine
 	info := itemInfo{
 		UID:       item.Uid().String(),
 		Type:      item.TypeName(),
-		Preview:   strings.TrimSpace(item.Preview(80)),
+		Preview:   strings.TrimSpace(item.Preview(160)),
 		Level:     item.Level(),
 		Line:      orgFile.SourceLine(item),
 		ParentUID: item.ParentUid().String(),
