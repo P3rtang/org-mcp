@@ -115,7 +115,9 @@ type Header struct {
 	// Markdown rendering reproduces the underline form while the
 	// property is set; org rendering ignores it (org has no setext
 	// syntax), so the style does not survive a trip through an .org
-	// file — by design, it is not expressible there.
+	// file — by design, it is not expressible there. No separate
+	// underline field is needed: in CommonMark === is always level
+	// 1 and --- always level 2, so Level alone encodes the glyph.
 	Setext bool
 
 	Parent     option.Option[Render]
@@ -616,6 +618,12 @@ func (h *Header) Path() string {
 }
 
 func (h *Header) TypeName() string { return "header" }
+
+// IsHeader is a capability marker for packages that cannot import
+// this concrete type (orgmcp/types, leaf packages): code that must
+// distinguish headers from other Render items asserts this instead
+// of comparing TypeName() strings (TypeName is output text).
+func (h *Header) IsHeader() bool { return true }
 
 // Headers nest under the file root and other headers — never under
 // bullets (or any other content).

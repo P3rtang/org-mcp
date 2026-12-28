@@ -111,16 +111,28 @@ use `**bold**` — markup follows the file format.)
 
 ## Authoring via tools
 
-- `manage_header` add: content carries NO status word (pass
-  `status` separately), no trailing cookie yet.
-- `manage_bullet` adds for roadmap (parent = issue header,
-  `checkbox: "Unchecked"`); subheaders via `manage_header` add
-  (parent = issue header, no status), their bullets parented
-  to the subheader UID, plain (no `checkbox` field).
-- Append the `[0/N]` cookie (N = roadmap count) via a header
-  content update; verify with `query_items` that PROGRESS shows
-  `0/N` — if empty, the roadmap bullets aren't direct checkbox
-  children.
+- **Prefer one `insert_raw`** for the whole subtree in a single
+  call: the content carries the title with its `[0/N]` cookie
+  (N = roadmap count) from the beginning, section subheaders,
+  roadmap checkboxes and their bullets — no interim empty-cookie
+  header and no follow-up cookie fixup. Example (org fragment
+  inserted at the root; `format: "md"` for a Markdown file):
+
+  ```json
+  {"parent_uid": "0", "format": "org", "content": "* TODO Issue title [0/2]\n- [ ] step one\n- [ ] step two\n** Why\nbecause…\n"}
+  ```
+
+  Sections are subheaders; roadmap items are the header's direct
+  checkbox bullets (N = their count); subheader bullets stay
+  plain. Verify with `query_items` that PROGRESS shows `0/N` —
+  if empty, the roadmap bullets aren't direct checkbox children.
+- Fallback (incremental adds): `manage_header` add with content
+  carrying NO status word (pass `status` separately), no trailing
+  cookie yet; `manage_bullet` adds for roadmap (`Unchecked`),
+  subheaders via `manage_header` add parented to the issue
+  header, their bullets plain. Then append `[0/N]` via a header
+  content update — the cookie only shows once the checkbox
+  bullets are direct children, so this order matters.
 - **Memory maintenance during implementation**: append dated
   findings/decisions under the relevant subheader where they
   happen; check roadmap boxes as steps land. The header trail

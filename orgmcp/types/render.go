@@ -117,6 +117,22 @@ type Render interface {
 	WithChildren
 }
 
+// IsBlank reports whether r is a BlankLine, asserted via the
+// IsBlank capability marker. This package cannot import the
+// concrete BlankLine/Header types (they live in orgmcp, which
+// imports this package), and TypeName() is output text — logic
+// branches on the type assertion, never on the name string.
+func IsBlank(r Render) bool {
+	_, ok := r.(interface{ IsBlank() bool })
+	return ok
+}
+
+// IsHeader reports whether r is a Header (see IsBlank).
+func IsHeader(r Render) bool {
+	_, ok := r.(interface{ IsHeader() bool })
+	return ok
+}
+
 // CountNonBlankSiblings counts a parent's non-blank children.
 // Positional UIDs (bullets .b<n>, text .t<n>, codeblocks .c<n>)
 // index among these, so BlankLine items — tracked under their own
@@ -124,7 +140,7 @@ type Render interface {
 func CountNonBlankSiblings(parent Render) int {
 	n := 0
 	for _, child := range parent.Children() {
-		if child.TypeName() != "blank" {
+		if !IsBlank(child) {
 			n++
 		}
 	}
@@ -144,7 +160,7 @@ func CountNonBlankSiblings(parent Render) int {
 func CountPositionalSiblings(parent Render) int {
 	n := 0
 	for _, child := range parent.Children() {
-		if child.TypeName() != "blank" && child.TypeName() != "header" {
+		if !IsBlank(child) && !IsHeader(child) {
 			n++
 		}
 	}
@@ -155,7 +171,7 @@ func CountPositionalSiblings(parent Render) int {
 func CountBlankSiblings(parent Render) int {
 	n := 0
 	for _, child := range parent.Children() {
-		if child.TypeName() == "blank" {
+		if IsBlank(child) {
 			n++
 		}
 	}

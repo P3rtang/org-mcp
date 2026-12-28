@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -180,9 +179,9 @@ header Beta lvl=1
 			wantPresentUIDs: []string{"0.b0"},
 		},
 		{
-			caseName:    "text appended under the root resolves after reload",
-			fixtureName: "bullets",
-			ops:         `{"parent_uid":"0","format":"md","content":"preamble text\n"}`,
+			caseName:        "text appended under the root resolves after reload",
+			fixtureName:     "bullets",
+			ops:             `{"parent_uid":"0","format":"md","content":"preamble text\n"}`,
 			wantPresentUIDs: []string{"0.t0"},
 			wantOutline: `text preamble text
 header Alpha lvl=1
@@ -352,18 +351,22 @@ header Beta lvl=1
 			wantOutline: insertRawBulletsOriginal,
 		},
 		{
-			caseName:    "error: header fragment under a bullet parent is rejected",
-			fixtureName: "bullets",
-			ops:         `{"parent_uid":"aaaa1111.b0","format":"org","content":"* Nope\n"}`,
-			wantResp:    []string{fmt.Sprintf(INSERT_RAW_ILLEGAL_CHILD, "header `Nope`", "bullet", NewUid("aaaa1111.b0"))},
-			wantOutline: insertRawBulletsOriginal,
+			// wantFileUnchanged: rejections must not write at all —
+			// the fixture stays byte-identical, not just same-outline.
+			caseName:          "error: header fragment under a bullet parent is rejected",
+			fixtureName:       "bullets",
+			ops:               `{"parent_uid":"aaaa1111.b0","format":"org","content":"* Nope\n"}`,
+			wantResp:          []string{fmt.Sprintf(INSERT_RAW_ILLEGAL_CHILD, "header `Nope`", "bullet", NewUid("aaaa1111.b0"))},
+			wantOutline:       insertRawBulletsOriginal,
+			wantFileUnchanged: true,
 		},
 		{
-			caseName:    "error: header ID collision rejects the whole fragment",
-			fixtureName: "bullets",
-			ops:         `{"parent_uid":"bbbb2222","format":"org","content":"* Dup\n:PROPERTIES:\n:ID: aaaa1111\n:END:\n- x\n"}`,
-			wantResp:    []string{fmt.Sprintf(INSERT_RAW_ID_COLLISION, NewUid("aaaa1111"))},
-			wantOutline: insertRawBulletsOriginal,
+			caseName:          "error: header ID collision rejects the whole fragment",
+			fixtureName:       "bullets",
+			ops:               `{"parent_uid":"bbbb2222","format":"org","content":"* Dup\n:PROPERTIES:\n:ID: aaaa1111\n:END:\n- x\n"}`,
+			wantResp:          []string{fmt.Sprintf(INSERT_RAW_ID_COLLISION, NewUid("aaaa1111"))},
+			wantOutline:       insertRawBulletsOriginal,
+			wantFileUnchanged: true,
 		},
 		{
 			caseName:    "error: invalid format",
@@ -544,6 +547,12 @@ header Beta lvl=1
 	harness.RunCases(t, cases)
 }
 
+// This one stays outside the toolHarness on purpose: it is a
+// two-invoke sequence (insert a subheader, then append under the
+// same parent) and the harness is single-invoke by design. The
+// byte-identical rejection check that used to live here now runs
+// as wantFileUnchanged cases inside the harness above.
+//
 // A bullet appended under a header that already has a subheader must
 // not count the subheader in its positional index: render order puts
 // the header's body before its subheaders, so the reloaded file
@@ -561,33 +570,5 @@ func TestInsertRawAppendUnderHeaderWithSubheaderUIDStable(t *testing.T) {
 	resp = liveInsertRawTool{}.insert(t, path, `{"parent_uid":"aaaa1111","format":"org","content":"- latebit\n"}`)
 	if want := "aaaa1111.b3,latebit"; !strings.Contains(resp, want) {
 		t.Fatalf("expected %q in response (subheader must not consume a positional index), got:\n%s", want, resp)
-	}
-}
-
-// Rejected grafts must leave the destination file byte-identical:
-// the tool returns the error without writing.
-func TestInsertRawRejectedLeavesFileUntouched(t *testing.T) {
-	original := "* Alpha\n:PROPERTIES:\n:ID: aaaa1111\n:END:\n- one\n"
-	dir := writeOrgTree(t, map[string]string{"tasks.org": original})
-	path := filepath.Join(dir, "tasks.org")
-
-	rejections := []struct{ name, ops string }{
-		{"header under bullet", `{"parent_uid":"aaaa1111.b0","format":"org","content":"* Nope\n"}`},
-		{"id collision", `{"parent_uid":"0","format":"org","content":"* Dup\n:PROPERTIES:\n:ID: aaaa1111\n:END:\n"}`},
-	}
-	for _, tc := range rejections {
-		t.Run(tc.name, func(t *testing.T) {
-			resp := liveInsertRawTool{}.insert(t, path, tc.ops)
-			if want := "ERROR | insert_raw:"; !strings.Contains(resp, want) {
-				t.Fatalf("expected %q in response, got:\n%s", want, resp)
-			}
-			after, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if string(after) != original {
-				t.Fatalf("rejected insert modified the file:\n--- before ---\n%s\n--- after ---\n%s", original, after)
-			}
-		})
 	}
 }

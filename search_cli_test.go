@@ -158,7 +158,7 @@ func prepareEmbeddingMethodWorkspace(t *testing.T, workspace string) string {
 	}
 	loaded := map[string][]float64{}
 	for _, item := range of.ChildrenRec(-1) {
-		if item.TypeName() == "header" {
+		if _, isHeader := item.(*orgmcp.Header); isHeader {
 			loaded["p1"] = []float64{0, 1}
 			loaded[embeddings.MethodKey("p1", embeddings.Depth1Method)] = []float64{1, 0}
 		} else {

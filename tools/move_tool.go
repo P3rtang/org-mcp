@@ -62,6 +62,18 @@ func moveResolveParent(of *orgmcp.OrgFile, item Render) (Render, bool) {
 	return of.GetUid(item.ParentUid()).Split()
 }
 
+// moveIsBlank / moveIsHeader branch on concrete types, never on
+// TypeName() strings (TypeName is output text only).
+func moveIsBlank(r Render) bool {
+	_, ok := r.(*orgmcp.BlankLine)
+	return ok
+}
+
+func moveIsHeader(r Render) bool {
+	_, ok := r.(*orgmcp.Header)
+	return ok
+}
+
 func moveIsChild(parent, child Render) bool {
 	for _, c := range parent.Children() {
 		if c == child {
@@ -99,7 +111,7 @@ func moveIsAncestor(of *orgmcp.OrgFile, maybeAncestor, item Render) bool {
 func moveNonBlankCount(parent Render) int {
 	count := 0
 	for _, c := range parent.Children() {
-		if c.TypeName() != "blank" {
+		if !moveIsBlank(c) {
 			count++
 		}
 	}
@@ -123,7 +135,7 @@ func moveChildrenExcluding(parent, exclude Render) []Render {
 func moveRawIndexForNonBlank(children []Render, k int) int {
 	nonBlank := 0
 	for i, c := range children {
-		if c.TypeName() == "blank" {
+		if moveIsBlank(c) {
 			continue
 		}
 		if nonBlank == k {
@@ -142,7 +154,7 @@ func moveNonBlankIndexOf(children []Render, target Render) int {
 		if c == target {
 			return nonBlank
 		}
-		if c.TypeName() != "blank" {
+		if !moveIsBlank(c) {
 			nonBlank++
 		}
 	}
@@ -171,10 +183,10 @@ func moveAddAffected(res *ApplyResult, item Render) {
 func placementRepresentable(seq []Render) bool {
 	seenHeader := false
 	for _, c := range seq {
-		if c.TypeName() == "blank" {
+		if moveIsBlank(c) {
 			continue
 		}
-		if c.TypeName() == "header" {
+		if moveIsHeader(c) {
 			seenHeader = true
 			continue
 		}
@@ -345,7 +357,7 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		// reporting) untouched instead of counting a phantom move.
 		intended := 0
 		for _, c := range children[:rawTo] {
-			if c.TypeName() != "blank" {
+			if !moveIsBlank(c) {
 				intended++
 			}
 		}
@@ -493,7 +505,7 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 
 var MoveTool = mcp.GenericTool[MoveInputSchema]{
 	Name:        "move_item",
-	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent; an explicit empty target_parent_uid is an error. target_parent_uid `0` targets the file root (top-level/preamble content). A bullet parent may only contain bullets, plain text, code blocks and tables — never headers; plain text and other leaf items can never be parents. Cross-type swaps (e.g. header with bullet) are allowed when both resulting placements obey those parent rules. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change. Placements file syntax cannot represent are rejected with an explanatory error instead of silently landing elsewhere on save: a parent's body content renders before its subheaders, so e.g. a header swapped/anchored into the middle of a parent's body, or body content explicitly addressed to the root's bottom (root content is preamble, before the first header), cannot be honored — address body content after the parent's last body item and headers with the subheaders (last) instead. An empty moves array is an error (nothing is written); a move to the item's current position within its parent is a no-op and does not count as affected; failing ops are reported prefixed with their batch index and source_uid." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
+	Description: "Move or reorder items within/between parents, or atomically swap two items (swap_with_uid). UIDs are snapshot UIDs and keep resolving to the same items for the whole batch. Placements file syntax cannot represent are rejected with an explanatory error (a parent's body renders before its subheaders; root content is preamble, before the first header). An empty moves array is an error (nothing written); a move to the current position is a no-op. Failing ops are reported with batch index and source_uid.",
 	Callback: func(ctx context.Context, input MoveInputSchema, options mcp.FuncOptions) (resp []any, err error) {
 		// Empty batch: report and return before touching the file at
 		// all (no load, no canonicalizing rewrite).

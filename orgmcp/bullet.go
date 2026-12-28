@@ -297,14 +297,15 @@ func (b *Bullet) AddChildren(r ...Render) error {
 	return nil
 }
 
-// guardRootMarker demotes the configured plain-bullet marker at the
-// file root: a `-`-less `*` item at column 0 reparses as a headline,
-// so a star plain bullet under the root (manage_bullet add with
-// parent "0", or a move to the root) would round-trip into a header
-// with a generated ID drawer instead of staying a bullet. Root
-// parentage renders at column 0, where only Dash is a bullet.
+// guardRootMarker forces the Dash marker at the file root: root
+// parentage renders at column 0, the one position where `*` would
+// reparse as a headline (a created bullet under the root, or a move
+// to the root, would otherwise round-trip into a header with a
+// generated ID drawer instead of staying a bullet). No other marker
+// or checkbox state is representable at column 0 in org syntax
+// either, so the dash is forced unconditionally.
 func (b *Bullet) guardRootMarker(parent Render) {
-	if _, isRoot := parent.(*OrgFile); isRoot && b.checkbox == NoCheck && b.prefix == Star {
+	if _, isRoot := parent.(*OrgFile); isRoot {
 		b.prefix = Dash
 	}
 }

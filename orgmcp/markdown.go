@@ -50,6 +50,8 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 		_, nextIsBullet := children[i+1].(*Bullet)
 		_, childIsTable := child.(*table.Table)
 		_, nextIsTable := children[i+1].(*table.Table)
+		_, childIsText := child.(*PlainText)
+		_, nextIsDivider := children[i+1].(*Divider)
 		if markdownFaithful(writer) {
 			// Faithful: spacing comes from BlankLine items. The
 			// inherent separators kept are the ones reparse cannot
@@ -68,10 +70,8 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 			// Text followed directly by a divider would reparse as
 			// a setext heading (the divider line becomes the text's
 			// underline) — always blank-separate that adjacency.
-			if _, childIsText := child.(*PlainText); childIsText {
-				if _, nextIsDivider := children[i+1].(*Divider); nextIsDivider {
-					builder.WriteRune('\n')
-				}
+			if childIsText && nextIsDivider {
+				builder.WriteRune('\n')
 			}
 			continue
 		}

@@ -62,6 +62,16 @@ func parseBeginSrc(r *reader.PeekReader) (*CodeBlockBegin, error) {
 	return &CodeBlockBegin{indent: indent, lang: parts[1]}, nil
 }
 
+// langOption wraps the begin line's language token: empty means
+// the block declared no language.
+func langOption(begin *CodeBlockBegin) option.Option[string] {
+	if begin.lang == "" {
+		return option.None[string]()
+	}
+
+	return option.Some(begin.lang)
+}
+
 func NewCodeBlockFromReader(r *reader.PeekReader) (cb CodeBlock, err error) {
 	var begin *CodeBlockBegin
 	begin, err = parseBeginSrc(r)
@@ -70,21 +80,14 @@ func NewCodeBlockFromReader(r *reader.PeekReader) (cb CodeBlock, err error) {
 		return
 	}
 
-	indent_prefix := strings.Repeat(" ", begin.indent)
+	indentPrefix := strings.Repeat(" ", begin.indent)
 
 	builder := strings.Builder{}
 
 	var line []byte
 	for line, err = r.ReadBytes('\n'); ; line, err = r.ReadBytes('\n') {
 		if strings.ToUpper(strings.TrimSpace(string(line))) == CODE_BLOCK_END {
-			var lang option.Option[string]
-			if begin.lang == "" {
-				lang = option.None[string]()
-			} else {
-				lang = option.Some(begin.lang)
-			}
-
-			return NewCodeBlock(builder.String(), option.None[string](), lang), nil
+			return NewCodeBlock(builder.String(), option.None[string](), langOption(begin)), nil
 		}
 
 		if err == io.EOF {
@@ -96,17 +99,12 @@ func NewCodeBlockFromReader(r *reader.PeekReader) (cb CodeBlock, err error) {
 			// unterminated blocks entirely. The final line arrives
 			// with the EOF, so flush it first.
 			if len(line) > 0 {
-				builder.Write([]byte(strings.TrimPrefix(string(line), indent_prefix)))
+				builder.Write([]byte(strings.TrimPrefix(string(line), indentPrefix)))
 			}
-			var lang option.Option[string]
-			if begin.lang == "" {
-				lang = option.None[string]()
-			} else {
-				lang = option.Some(begin.lang)
-			}
-			return NewCodeBlock(builder.String(), option.None[string](), lang), nil
+
+			return NewCodeBlock(builder.String(), option.None[string](), langOption(begin)), nil
 		}
 
-		builder.Write([]byte(strings.TrimPrefix(string(line), indent_prefix)))
+		builder.Write([]byte(strings.TrimPrefix(string(line), indentPrefix)))
 	}
 }

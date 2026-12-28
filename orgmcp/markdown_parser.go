@@ -192,51 +192,29 @@ func (p *MarkdownParser) Items(r *reader.PeekReader) iter.Seq2[ParsedItem, error
 		emitHeading := func(level int, rawTitle string, lineNo int, setext bool) bool {
 			resetBlockMetadata()
 			lastListLine = false
+
 			clear, comments := extractMarkdownMetadataComments(rawTitle)
 			if !setext {
 				clear = stripMarkdownATXClosingHashes(clear)
 			}
+
 			header := parseMarkdownHeader(level, clear)
 			header.Setext = setext
-			baseID := markdownHeaderFallbackID(level, clear)
-			count := headerIDCounts[baseID]
-			headerIDCounts[baseID] = count + 1
-			defaultID := baseID
-			if count > 0 {
-				defaultID = fmt.Sprintf("%s_%d", baseID, count+1)
-			}
-			header.SetProperty("ID", defaultID)
-			header.properties.parent = &header
 
-			headerEntries := append([]markdownMetadataEntry{}, pendingHeaderEntries...)
+			defaultID := markdownHeadingDefaultID(headerIDCounts, level, clear)
+
+			entries := markdownHeadingEntries(pendingHeaderEntries, comments)
 			pendingHeaderEntries = nil
-			for _, comment := range comments {
-				headerEntries = append(headerEntries, parseMarkdownMetadataEntries(comment)...)
-			}
-			headerEntries = filterMarkdownHeaderEntries(headerEntries)
-			if markdownEntriesHaveHeaderProperties(headerEntries) {
-				header.properties = Properties{parent: &header}
-				if !markdownEntriesHaveKey(headerEntries, "ID") {
-					header.SetProperty("ID", defaultID)
-				}
-			}
-			applyMarkdownHeaderEntries(&header, headerEntries)
-			if header.GetProperty("ID").UnwrapOrDefault() == "" {
-				header.SetProperty("ID", defaultID)
-			}
+
+			prepareMarkdownHeader(&header, entries, defaultID)
 
 			for deeper := range headersByLevel {
 				if deeper > level {
 					delete(headersByLevel, deeper)
 				}
 			}
-			var headingParent Render
-			for parentLevel := level - 1; parentLevel >= 1; parentLevel-- {
-				if candidate, exists := headersByLevel[parentLevel]; exists {
-					headingParent = candidate
-					break
-				}
-			}
+
+			headingParent := markdownHeadingParent(headersByLevel, level)
 			headersByLevel[level] = &header
 			currentHeader = &header
 			bulletStack = nil
@@ -685,6 +663,71 @@ func parseMarkdownHeader(level int, title string) Header {
 		header.Tags = option.Some(tags)
 	}
 	return header
+}
+
+// markdownHeadingDefaultID returns the fallback ID for a heading
+// title, uniquified against the counts seen so far this parse
+// (first occurrence keeps the bare hash, repeats get _2, _3, ...).
+func markdownHeadingDefaultID(counts map[string]int, level int, clear string) string {
+	baseID := markdownHeaderFallbackID(level, clear)
+
+	count := counts[baseID]
+	counts[baseID] = count + 1
+
+	if count == 0 {
+		return baseID
+	}
+
+	return fmt.Sprintf("%s_%d", baseID, count+1)
+}
+
+// markdownHeadingEntries collects a heading's metadata entries:
+// the pending entries carried from preceding comments plus the
+// entries in comments embedded in the title line, block metadata
+// (#+NAME/#+TYPE) filtered out.
+func markdownHeadingEntries(pending []markdownMetadataEntry, comments []string) []markdownMetadataEntry {
+	entries := append([]markdownMetadataEntry{}, pending...)
+
+	for _, comment := range comments {
+		entries = append(entries, parseMarkdownMetadataEntries(comment)...)
+	}
+
+	return filterMarkdownHeaderEntries(entries)
+}
+
+// prepareMarkdownHeader installs a heading's ID and metadata
+// entries: the fallback ID is the default, an explicit ID entry
+// wins, and a properties-bearing entry set resets the property
+// drawer so scheduled/property comments do not inherit stale
+// parse-time properties.
+func prepareMarkdownHeader(header *Header, entries []markdownMetadataEntry, defaultID string) {
+	header.SetProperty("ID", defaultID)
+	header.properties.parent = header
+
+	if markdownEntriesHaveHeaderProperties(entries) {
+		header.properties = Properties{parent: header}
+		if !markdownEntriesHaveKey(entries, "ID") {
+			header.SetProperty("ID", defaultID)
+		}
+	}
+
+	applyMarkdownHeaderEntries(header, entries)
+
+	if header.GetProperty("ID").UnwrapOrDefault() == "" {
+		header.SetProperty("ID", defaultID)
+	}
+}
+
+// markdownHeadingParent finds the nearest surviving ancestor
+// header for a heading at level (nil = file root).
+func markdownHeadingParent(headersByLevel map[int]*Header, level int) Render {
+	for parentLevel := level - 1; parentLevel >= 1; parentLevel-- {
+		if candidate, exists := headersByLevel[parentLevel]; exists {
+			return candidate
+		}
+	}
+
+	return nil
 }
 
 type markdownMetadataEntry struct {

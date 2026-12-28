@@ -59,13 +59,89 @@ func insertRawCollectAffected(res *ApplyResult, item Render) {
 	if _, isRoot := item.(*orgmcp.OrgFile); isRoot {
 		return
 	}
-	if item.TypeName() == "blank" {
+	if _, isBlank := item.(*orgmcp.BlankLine); isBlank {
 		return
 	}
+
 	res.affectedItems[item.Uid()] = item
+
 	for _, child := range item.Children() {
 		insertRawCollectAffected(res, child)
 	}
+}
+
+// assertInsertRawInput runs the input-only insert_raw assertions
+// (all checkable before loading the file); the callback checks the
+// returned error and returns through fail(). Placement assertions
+// that need the loaded tree live in assertInsertRawPlacement.
+func assertInsertRawInput(input InsertRawInputSchema) error {
+	switch strings.ToLower(strings.TrimSpace(input.Format)) {
+	case "org", "md", "markdown":
+	default:
+		return fmt.Errorf(INSERT_RAW_INVALID_FORMAT, input.Format)
+	}
+
+	if strings.TrimSpace(input.Content) == "" {
+		return fmt.Errorf(INSERT_RAW_EMPTY_CONTENT)
+	}
+
+	if input.ParentUID == "" {
+		return fmt.Errorf(INSERT_RAW_EMPTY_PARENT)
+	}
+
+	if modes := input.modeCount(); modes > 1 {
+		return fmt.Errorf(INSERT_RAW_MODE_CONFLICT, modes)
+	}
+
+	if input.Position != "" && input.Position != "top" && input.Position != "bottom" {
+		return fmt.Errorf(INSERT_RAW_INVALID_POSITION, input.Position)
+	}
+
+	return nil
+}
+
+// assertInsertRawPlacement resolves the raw insertion index from
+// the input's addressing mode and asserts the slot is addressable
+// (anchor exists and is a child of the parent, target_index in
+// range). The unrepresentable-slot assertion runs in the callback
+// right after, since it needs the parsed fragment.
+func assertInsertRawPlacement(input InsertRawInputSchema, orgFile *orgmcp.OrgFile, parent Render) (int, error) {
+	children := parent.Children()
+	rawIndex := len(children)
+
+	switch {
+	case input.TargetIndex != nil:
+		maxValid := moveNonBlankCount(parent)
+		if *input.TargetIndex < 0 || *input.TargetIndex > maxValid {
+			return 0, fmt.Errorf(INSERT_RAW_INDEX_OUT_OF_RANGE, *input.TargetIndex, parent.Uid(), maxValid)
+		}
+		rawIndex = moveRawIndexForNonBlank(children, *input.TargetIndex)
+
+	case input.BeforeUID != "" || input.AfterUID != "":
+		anchorUID := input.BeforeUID
+		if anchorUID == "" {
+			anchorUID = input.AfterUID
+		}
+
+		anchor, found := orgFile.GetUid(NewUid(anchorUID)).Split()
+		if !found {
+			return 0, fmt.Errorf(INSERT_RAW_ANCHOR_NOT_FOUND, anchorUID)
+		}
+
+		if !moveIsChild(parent, anchor) {
+			return 0, fmt.Errorf(INSERT_RAW_ANCHOR_NOT_IN_PARENT, anchorUID, parent.Uid())
+		}
+
+		rawIndex = moveRawIndexOf(children, anchor)
+		if input.AfterUID != "" {
+			rawIndex++
+		}
+
+	case input.Position == "top":
+		rawIndex = moveRawIndexForNonBlank(children, 0)
+	}
+
+	return rawIndex, nil
 }
 
 var InsertRawTool = mcp.GenericTool[InsertRawInputSchema]{
@@ -76,22 +152,8 @@ var InsertRawTool = mcp.GenericTool[InsertRawInputSchema]{
 			return []any{e.Error()}, nil
 		}
 
-		switch strings.ToLower(strings.TrimSpace(input.Format)) {
-		case "org", "md", "markdown":
-		default:
-			return fail(fmt.Errorf(INSERT_RAW_INVALID_FORMAT, input.Format))
-		}
-		if strings.TrimSpace(input.Content) == "" {
-			return fail(fmt.Errorf(INSERT_RAW_EMPTY_CONTENT))
-		}
-		if input.ParentUID == "" {
-			return fail(fmt.Errorf(INSERT_RAW_EMPTY_PARENT))
-		}
-		if modes := input.modeCount(); modes > 1 {
-			return fail(fmt.Errorf(INSERT_RAW_MODE_CONFLICT, modes))
-		}
-		if input.Position != "" && input.Position != "top" && input.Position != "bottom" {
-			return fail(fmt.Errorf(INSERT_RAW_INVALID_POSITION, input.Position))
+		if err := assertInsertRawInput(input); err != nil {
+			return fail(err)
 		}
 
 		path := options.ResolvePath(input.Path)
@@ -117,32 +179,9 @@ var InsertRawTool = mcp.GenericTool[InsertRawInputSchema]{
 		// Resolve the raw insertion index with move_item addressing.
 		// No mode (or position bottom) appends at the end.
 		children := parent.Children()
-		rawIndex := len(children)
-		switch {
-		case input.TargetIndex != nil:
-			maxValid := moveNonBlankCount(parent)
-			if *input.TargetIndex < 0 || *input.TargetIndex > maxValid {
-				return fail(fmt.Errorf(INSERT_RAW_INDEX_OUT_OF_RANGE, *input.TargetIndex, parent.Uid(), maxValid))
-			}
-			rawIndex = moveRawIndexForNonBlank(children, *input.TargetIndex)
-		case input.BeforeUID != "" || input.AfterUID != "":
-			anchorUID := input.BeforeUID
-			if anchorUID == "" {
-				anchorUID = input.AfterUID
-			}
-			anchor, found := orgFile.GetUid(NewUid(anchorUID)).Split()
-			if !found {
-				return fail(fmt.Errorf(INSERT_RAW_ANCHOR_NOT_FOUND, anchorUID))
-			}
-			if !moveIsChild(parent, anchor) {
-				return fail(fmt.Errorf(INSERT_RAW_ANCHOR_NOT_IN_PARENT, anchorUID, parent.Uid()))
-			}
-			rawIndex = moveRawIndexOf(children, anchor)
-			if input.AfterUID != "" {
-				rawIndex++
-			}
-		case input.Position == "top":
-			rawIndex = moveRawIndexForNonBlank(children, 0)
+		rawIndex, err := assertInsertRawPlacement(input, orgFile, parent)
+		if err != nil {
+			return fail(err)
 		}
 
 		// Explicit addressing promises an exact slot; reject slots

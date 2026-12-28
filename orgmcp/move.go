@@ -43,14 +43,14 @@ func reindexChildren(parent Render) {
 	nonBlank := 0
 	blank := 0
 	for _, child := range ordered {
-		if child.TypeName() == "blank" {
+		if _, isBlank := child.(*BlankLine); isBlank {
 			if setter, ok := child.(interface{ SetIndex(int) }); ok {
 				setter.SetIndex(blank)
 			}
 			blank++
 			continue
 		}
-		if child.TypeName() == "header" {
+		if _, isHeader := child.(*Header); isHeader {
 			continue
 		}
 		switch c := child.(type) {
