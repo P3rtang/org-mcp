@@ -32,11 +32,24 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 		_, nextIsTable := children[i+1].(*table.Table)
 		if markdownFaithful(writer) {
 			// Faithful: spacing comes from BlankLine items. The
-			// one inherent separator kept is between adjacent
-			// tables, which would otherwise merge into one on
-			// reparse.
+			// inherent separators kept are the ones reparse cannot
+			// recover from adjacency alone: between adjacent tables
+			// (they would merge into one), and between a bullet and
+			// a following text sibling (the text would reparse as
+			// the bullet's lazy continuation and change parent).
+			// Text under a bullet parent renders indented and
+			// reparses as that bullet's child, so it needs none.
 			if childIsTable && nextIsTable {
 				builder.WriteRune('\n')
+			}
+			if childIsBullet {
+				if text, ok := children[i+1].(*PlainText); ok {
+					if parent, hasParent := text.parent.Split(); hasParent {
+						if _, parentIsBullet := parent.(*Bullet); !parentIsBullet {
+							builder.WriteRune('\n')
+						}
+					}
+				}
 			}
 			continue
 		}

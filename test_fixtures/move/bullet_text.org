@@ -1,0 +1,11 @@
+* Alpha
+:PROPERTIES:
+:ID: aaaa1111
+:END:
+- one
+* Beta
+:PROPERTIES:
+:ID: bbbb2222
+:END:
+  Beta para.
+  - beta bullet0

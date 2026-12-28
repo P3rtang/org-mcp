@@ -238,6 +238,18 @@ header TopB lvl=1
 `,
 		},
 		{
+			caseName:  "cross-parent bullet moved before text paragraph round-trips",
+			fixture:   "bullet_text",
+			op:        NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111.b0"), NewUid("bbbb2222"), 0)),
+			roundTrip: true,
+			wantOutline: `header Alpha lvl=1
+header Beta lvl=1
+  bullet one
+  text Beta para.
+  bullet beta bullet0
+`,
+		},
+		{
 			caseName:     "cross-parent move into own subtree is a cycle error",
 			fixture:      "headers",
 			op:           NewMoveOperation(NewSwapParentOperation(NewUid("aaaa1111"), NewUid("cccc3333"), 0)),
