@@ -54,6 +54,7 @@ func (m *mockParent) CanBeChildOf(parent Render) bool {
 	}
 	return false
 }
+func (m *mockParent) CanAcceptChildren() bool                { return true }
 func (m *mockParent) File() string                           { return "" }
 func (m *mockParent) FileType() SourceFormat                 { return OrgSourceFormat }
 func (m *mockParent) Project() string                        { return "" }

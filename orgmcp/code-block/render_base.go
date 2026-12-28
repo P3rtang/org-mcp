@@ -35,6 +35,8 @@ func (c *CodeBlock) CanBeChildOf(parent Render) bool {
 	return false
 }
 
+func (c *CodeBlock) CanAcceptChildren() bool { return false }
+
 func (c *CodeBlock) File() string {
 	if c.parent == nil {
 		return ""

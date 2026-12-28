@@ -453,6 +453,8 @@ func (b *Bullet) CanBeChildOf(parent Render) bool {
 	return false
 }
 
+func (b *Bullet) CanAcceptChildren() bool { return true }
+
 func (b *Bullet) File() string {
 	if parent, ok := b.parent.Split(); ok {
 		return parent.File()

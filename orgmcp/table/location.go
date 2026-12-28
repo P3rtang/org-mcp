@@ -76,6 +76,8 @@ func (t *Table) CanBeChildOf(parent Render) bool {
 	return false
 }
 
+func (t *Table) CanAcceptChildren() bool { return false }
+
 func (t *Table) File() string {
 	if t.parent == nil {
 		return ""

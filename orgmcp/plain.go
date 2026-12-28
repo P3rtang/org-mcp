@@ -202,6 +202,8 @@ func (p *PlainText) CanBeChildOf(parent Render) bool {
 	return false
 }
 
+func (p *PlainText) CanAcceptChildren() bool { return false }
+
 func (p *PlainText) File() string {
 	if parent, ok := p.parent.Split(); ok {
 		return parent.File()

@@ -612,6 +612,8 @@ func (h *Header) CanBeChildOf(parent Render) bool {
 	return false
 }
 
+func (h *Header) CanAcceptChildren() bool { return true }
+
 func (h *Header) File() string {
 	if parent, ok := h.Parent.Split(); ok {
 		return parent.File()

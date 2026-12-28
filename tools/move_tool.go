@@ -238,7 +238,7 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		}
 		targetParent = tp
 	}
-	if !orgmcp.CanAcceptChildren(targetParent) {
+	if !targetParent.CanAcceptChildren() {
 		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent.TypeName())
 		return
 	}
@@ -373,9 +373,9 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 	if moveIsAncestor(of, source, partner) || moveIsAncestor(of, partner, source) {
 		return fmt.Errorf(MOVE_TOOL_SWAP_RELATED, t.SourceUID, t.SwapWithUID)
 	}
-	if !orgmcp.CanAcceptChildren(sourceParent) || !orgmcp.CanAcceptChildren(partnerParent) {
+	if !sourceParent.CanAcceptChildren() || !partnerParent.CanAcceptChildren() {
 		badParent := sourceParent
-		if orgmcp.CanAcceptChildren(sourceParent) {
+		if sourceParent.CanAcceptChildren() {
 			badParent = partnerParent
 		}
 		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent.TypeName())
