@@ -98,9 +98,13 @@ func (p *PlainText) AddChildren(r ...Render) error {
 	return errors.New("PlainText cannot have children")
 }
 
+func (p *PlainText) SetIndex(index int) {
+	p.index = index
+}
+
 func (p *PlainText) SetParent(r Render) error {
 	p.parent = option.Some(r)
-	p.index = CountNonBlankSiblings(r)
+	p.SetIndex(CountNonBlankSiblings(r))
 	if r.FileType() != MarkdownFileType {
 		p.indent = max(p.indent, r.ChildIndentLevel())
 	}
@@ -188,6 +192,17 @@ func (p *PlainText) Path() string {
 }
 
 func (p *PlainText) TypeName() string { return "text" }
+
+// Plain text lives under the root, headers, and bullets.
+func (p *PlainText) CanBeChildOf(parent Render) bool {
+	switch parent.(type) {
+	case *OrgFile, *Header, *Bullet:
+		return true
+	}
+	return false
+}
+
+func (p *PlainText) CanAcceptChildren() bool { return false }
 
 func (p *PlainText) File() string {
 	if parent, ok := p.parent.Split(); ok {

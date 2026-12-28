@@ -39,14 +39,22 @@ func newMockParent(indent int) *mockParent {
 	}
 }
 
-func (m *mockParent) Uid() Uid                               { return m.uid }
-func (m *mockParent) ParentUid() Uid                         { return NewUid(0) }
-func (m *mockParent) Level() int                             { return 0 }
-func (m *mockParent) IndentLevel() int                       { return m.indentLevel }
-func (m *mockParent) ChildIndentLevel() int                  { return m.childIndent }
-func (m *mockParent) Location(map[Uid]int) int               { return 0 }
-func (m *mockParent) Path() string                           { return "" }
-func (m *mockParent) TypeName() string                       { return "header" }
+func (m *mockParent) Uid() Uid                 { return m.uid }
+func (m *mockParent) ParentUid() Uid           { return NewUid(0) }
+func (m *mockParent) Level() int               { return 0 }
+func (m *mockParent) IndentLevel() int         { return m.indentLevel }
+func (m *mockParent) ChildIndentLevel() int    { return m.childIndent }
+func (m *mockParent) Location(map[Uid]int) int { return 0 }
+func (m *mockParent) Path() string             { return "" }
+func (m *mockParent) TypeName() string         { return "header" }
+func (m *mockParent) CanBeChildOf(parent Render) bool {
+	switch parent.TypeName() {
+	case "file", "header":
+		return true
+	}
+	return false
+}
+func (m *mockParent) CanAcceptChildren() bool                { return true }
 func (m *mockParent) File() string                           { return "" }
 func (m *mockParent) FileType() SourceFormat                 { return OrgSourceFormat }
 func (m *mockParent) Project() string                        { return "" }

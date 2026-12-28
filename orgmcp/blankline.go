@@ -81,9 +81,13 @@ func (b *BlankLine) AddChildren(r ...Render) error {
 	return errors.New("BlankLine cannot have children")
 }
 
+func (b *BlankLine) SetIndex(index int) {
+	b.index = index
+}
+
 func (b *BlankLine) SetParent(r Render) error {
 	b.parent = option.Some(r)
-	b.index = CountBlankSiblings(r)
+	b.SetIndex(CountBlankSiblings(r))
 	return nil
 }
 
@@ -179,6 +183,17 @@ func (b *BlankLine) Path() string {
 }
 
 func (b *BlankLine) TypeName() string { return "blank" }
+
+// Blank lines appear under the root, headers, and bullets.
+func (b *BlankLine) CanBeChildOf(parent Render) bool {
+	switch parent.(type) {
+	case *OrgFile, *Header, *Bullet:
+		return true
+	}
+	return false
+}
+
+func (b *BlankLine) CanAcceptChildren() bool { return false }
 
 func (b *BlankLine) File() string {
 	if parent, ok := b.parent.Split(); ok {

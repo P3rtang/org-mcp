@@ -44,6 +44,12 @@ func init() {
 	searchCmd.Flags().Bool("json", false, "Emit machine-readable JSON (alias for --format json)")
 	rootCmd.AddCommand(&searchCmd)
 
+	itemCmd.Flags().String("path", "", "Org/Markdown file to resolve the UID in (default .tasks.org)")
+	itemCmd.Flags().Bool("content", false, "Include the rendered subtree (item plus descendants) in the file's own format")
+	itemCmd.Flags().Int("max-lines", 0, "Cap --content at this many lines (0 = unlimited)")
+	itemCmd.Flags().String("format", "", "Content format: org or markdown (default: the file's own format)")
+	rootCmd.AddCommand(&itemCmd)
+
 	pruneIndexCmd.Flags().Bool("all", false, "Clear the entire index (every registered file), not just files missing from disk")
 	rootCmd.AddCommand(&pruneIndexCmd)
 
@@ -94,6 +100,12 @@ This command can be simply run without the "serve" subcommand, as it is the defa
 		server.AddTool(&tools.QueryTableTool)
 		server.AddTool(&tools.ManageTableTool)
 		server.AddTool(&tools.ManageCodeBlockTool)
+		server.AddTool(&tools.MoveTool)
+		// pin_item is opt-in (ORG_MCP_INCLUDE_PIN_TOOL=1): keep it out
+		// of the default tool list and its token cost.
+		if tools.PinToolEnabled() {
+			server.AddTool(&tools.PinTool)
+		}
 
 		if err := server.Run(ctx); err != nil {
 			logger.Error(fmt.Sprintf("Server error: %v", err))

@@ -393,7 +393,37 @@ func (h *Header) Level() int {
 }
 
 func (h *Header) SetLevel(level int) {
+	delta := level - h.level
 	h.level = level
+
+	if delta == 0 {
+		return
+	}
+
+	shiftDescendantLevels(h, delta)
+}
+
+// shiftDescendantLevels applies a level delta to every descendant in
+// one traversal: child headers shift their level, and plain text
+// shifts its stored indent. PlainText stores its indent absolutely
+// at parse time and renders it verbatim, unlike bullets/properties/
+// tables whose rendering indent derives from the (new) level;
+// leaving it stale makes a demoted org subtree unreadable on reparse
+// (text less indented than the bullets around it). SetLevel derives
+// the delta from the current level, so re-setting the same level is
+// a no-op and the shift is idempotent per call.
+func shiftDescendantLevels(parent Render, delta int) {
+	for _, child := range parent.Children() {
+		switch c := child.(type) {
+		case *Header:
+			c.level += delta
+			shiftDescendantLevels(c, delta)
+		case *PlainText:
+			c.indent = max(0, c.indent+delta)
+		default:
+			shiftDescendantLevels(child, delta)
+		}
+	}
 }
 
 func (h *Header) AddChild(r Render) error {
@@ -571,6 +601,18 @@ func (h *Header) Path() string {
 }
 
 func (h *Header) TypeName() string { return "header" }
+
+// Headers nest under the file root and other headers — never under
+// bullets (or any other content).
+func (h *Header) CanBeChildOf(parent Render) bool {
+	switch parent.(type) {
+	case *OrgFile, *Header:
+		return true
+	}
+	return false
+}
+
+func (h *Header) CanAcceptChildren() bool { return true }
 
 func (h *Header) File() string {
 	if parent, ok := h.Parent.Split(); ok {

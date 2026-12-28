@@ -82,7 +82,8 @@
     :PROPERTIES:
     :ID: 87835160
     :END:
-**** TODO add a constructor based solely from a PeekReader instance
+**** DONE add a constructor based solely from a PeekReader instance
+     CLOSED: [2026-12-28 Mon 13:16]
      :PROPERTIES:
      :ID: 46024702
      :END:
@@ -445,8 +446,8 @@
    - [x] Support `pattern` for regex validation on strings.
    - [x] Support `format` for string formats (email, uri, date-time, etc.).
    - [x] Support `minimum` and `maximum` for numeric bounds.
-** NEXT Movement and Reordering :move:order:
-   SCHEDULED: <2026-02-14 Sat> DEADLINE: <2026-02-15 Sun>
+** DONE Movement and Reordering :move:order:
+   SCHEDULED: <2026-02-14 Sat> DEADLINE: <2026-02-15 Sun> CLOSED: [2026-12-28 Mon 13:39]
    :PROPERTIES:
    :ID: 65811682
    :END:
@@ -454,30 +455,33 @@
    * *Constraint*: Moving an item changes its index, which in turn changes the UIDs for Bullets and PlainText (e.g., ~.b0~ becomes ~.b1~).
    * *Idea*: Implement a ~move~ tool that takes a ~source_uid~, ~target_parent_uid~, and ~target_index~.
    * *Implementation*: Need a ~MoveChild(uid Uid, targetParent Uid, index int)~ method in ~OrgFile~.
-*** TODO Phase 1: Internal Logic (Foundation)
+*** DONE Phase 1: Internal Logic (Foundation)
+    CLOSED: [2026-12-28 Mon 13:23]
     :PROPERTIES:
     :ID: 41461318
     :END:
-    - [ ] Extend the ~Render~ interface in ~orgmcp/render.go~ with ~MoveChild(source Uid, targetIndex int)~.
-    - [ ] Implement ~MoveChild~ in ~Header~, ~Bullet~, and ~OrgFile~ to support reordering within the same parent.
-    - [ ] Implement a global ~Move(source Uid, targetParent Uid, targetIndex int)~ in ~OrgFile~ to handle cross-parent movement.
-    - [ ] Ensure ~Header.SetLevel~ is called recursively when a header is reparented to a new depth.
-*** TODO Phase 2: MCP Tool Implementation
+    - [x] Extend the ~Render~ interface in ~orgmcp/render.go~ with ~MoveChild(source Uid, targetIndex int)~.
+    - [x] Implement ~MoveChild~ in ~Header~, ~Bullet~, and ~OrgFile~ to support reordering within the same parent.
+    - [x] Implement a global ~Move(source Uid, targetParent Uid, targetIndex int)~ in ~OrgFile~ to handle cross-parent movement.
+    - [x] Ensure ~Header.SetLevel~ is called recursively when a header is reparented to a new depth.
+*** DONE Phase 2: MCP Tool Implementation
+    CLOSED: [2026-12-28 Mon 13:39]
     :PROPERTIES:
     :ID: 62507500
     :END:
-    - [ ] Create a new ~move_item~ tool in a new file ~tools/move_tool.go~.
-    - [ ] Define the input schema: ~source_uid~ (string, required), ~target_parent_uid~ (string, required), ~target_index~ (int, optional).
-    - [ ] Support semantic targets like ~"top"~ or ~"bottom"~ for the ~target_index~ to make it easier for LLMs.
-    - [ ] Support *Relative Mode*: Add ~before_uid~ and ~after_uid~ as optional alternatives to ~target_index~.
-    - [ ] Support *Swap Mode*: Implement a specific method to atomically exchange the positions of two UIDs.
-*** TODO Phase 3: Validation & Tests
+    - [x] Create a new ~move_item~ tool in a new file ~tools/move_tool.go~.
+    - [x] Define the input schema: ~source_uid~ (string, required), ~target_parent_uid~ (string, required), ~target_index~ (int, optional).
+    - [x] Support semantic targets like ~"top"~ or ~"bottom"~ for the ~target_index~ to make it easier for LLMs.
+    - [x] Support *Relative Mode*: Add ~before_uid~ and ~after_uid~ as optional alternatives to ~target_index~.
+    - [x] Support *Swap Mode*: Implement a specific method to atomically exchange the positions of two UIDs.
+*** DONE Phase 3: Validation & Tests
+    CLOSED: [2026-12-28 Mon 13:39]
     :PROPERTIES:
     :ID: 41514169
     :END:
-    - [ ] Unit test: Reordering bullets within a single header and verifying UID updates (e.g., .b0 -> .b1).
-    - [ ] Unit test: Moving a header between two different parent headers and verifying structural integrity.
-    - [ ] Integration test: Using the MCP tool to move a bullet and checking the diff output.
+    - [x] Unit test: Reordering bullets within a single header and verifying UID updates (e.g., .b0 -> .b1).
+    - [x] Unit test: Moving a header between two different parent headers and verifying structural integrity.
+    - [x] Integration test: Using the MCP tool to move a bullet and checking the diff output.
 ** TODO Exporting & Integration (Notion) :export:notion:
    :PROPERTIES:
    :ID: 11607416
@@ -591,6 +595,54 @@
     - [ ] Caveats to weigh: opencode-specific behaviour (skills may not load in Copilot or VS Code the same way), sync burden between skill text and tool definitions, and the risk that a model skips loading the skill and loses the reference.
     - [ ] Install ergonomics: idempotent, versioned skill file (safe to re-run and overwrite), --dry-run or diff preview before writing, and print the exact paths written so the user can review or delete them.
     - [ ] Open questions: which editors and directories to target first, whether to embed the skill in the binary or ship it in the repo, and how to detect/update stale installed copies after org-mcp upgrades.
+*** TODO Migrate remaining tool test suites onto toolHarness/toolCase :ux:design:testing:
+    :PROPERTIES:
+    :ID: 78198041
+    :END:
+    - [ ] Context: toolHarness/toolCase (tools/test/toolcase_test.go) owns the fixture-to-invoke-to-reparse-to-check loop; migrated precedents are move_tool_test.go and batch_semantics_test.go (batchCase is a toolCase alias). Remaining tool suites still hand-roll their own loops, temp trees, and response joins.
+    - [ ] Scope first — mutating-tool suites: header_tool_test.go, text_tool_test.go, empty_update_test.go, table_validation_test.go, mutation_errors_test.go, validation_test.go, auto_closed_test.go, cold_fixes_test.go; tools/test/table/* suites (manage_table_*, column_select_tool, query_table_*); tools/test/code-block/* (manage_codeblock_test, codeblock_bullet_test).
+    - [ ] Scope second — read-only and search suites may need harness variants or stay bespoke: view_tool_test.go, vector_search_tool_test.go, memory_search_test.go, multi_file_search_test.go, heal_embeddings_test.go, markdown_dispatch/tool_dispatch/tool_safety tests. Evaluate fit per suite; extend toolCase only when a shape repeats, per the testutil convention.
+    - [ ] Per suite: replace the bespoke runner loop with toolCase data plus invoker funcs; move inline fixture strings into test_fixtures/ pairs (.org/.md) where a suite should cover both formats; keep suite subjects only as thin invoker adapters over the tool Callbacks; preserve every existing assertion verbatim — migration must not change coverage, only structure.
+    - [ ] Done when: no tools/test suite hand-rolls fixture write/invoke/readback loops, and go test ./... is green with identical coverage.
+*** DONE Move black-box triage leftovers: target permissiveness and reporting polish :ux:ui:design:
+    CLOSED: [2026-12-28 Mon 15:43]
+    :PROPERTIES:
+    :ID: 91925568
+    :END:
+    - [ ] Context: leftovers from the 2026-12-28 move_item black-box triage (4 subagents). Fixed: #1 org demote corruption (a2326f5), #2/#3 positional-index desync incl. silent deletion (ecda9c5 + snapshot regression 12bac96), #4 md bullet-captures-paragraph (4b44320). #5 write-on-failure decided no-fix -> TODO 95425731 (byte-identical stability).
+**** Decisions needed
+     :PROPERTIES:
+     :ID: 15885506
+     :END:
+     #+NAME: decisions
+     #+TYPE: 
+     | Item                    | Current behavior                                                        | Options                                                                                                                                                                                                                    |
+     |-------------------------+-------------------------------------------------------------------------+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+     | Root targets            | Bullet/text accepted under root (0), orphan content before first header | DECIDED+IMPLEMENTED: root (0) stays a valid target for any type (top-level/preamble, documented in the tool description); bullet parents take bullets/text/tables/codeblocks but never headers; text can never be a parent |
+     | Cross-type swaps        | Header<->bullet swaps silently; bullet orphaned at root, header demoted | DECIDED+IMPLEMENTED: cross-type swaps allowed when both resulting placements obey the parent rules (text never a parent; bullets contain no headers)                                                                       |
+     | Table under bullet      | Accepted (mirrors Bullet.AddChildren legality)                          | DECIDED: keep allowed - bullets may contain bullets, text, tables, codeblocks, but no headers                                                                                                                              |
+     | Empty target_parent_uid | Empty string silently treated as omitted                                | DECIDED+IMPLEMENTED: explicit empty string is a per-op error (MOVE_TOOL_EMPTY_TARGET_PARENT); omit the field to move within the current parent                                                                             |
+**** Reporting polish
+     :PROPERTIES:
+     :ID: 62229940
+     :END:
+     #+NAME: polish
+     #+TYPE: 
+     | Item                    | Current behavior                                                                                                                                                                                                                                                                                                                                |
+     |-------------------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+     | affected_count          | DECIDED+IMPLEMENTED: no-op moves (item already at intended position in same parent) contribute 0 affected and leave the tree untouched; cross-parent moves and swaps always count. Count remains per-op incidences (reported rows are deduped by item)                                                                                          |
+     | show_affected=false     | DECIDED: keep as is - explicitly requesting no affected payload returns none on success (per-op errors are still reported)                                                                                                                                                                                                                      |
+     | Empty moves             | DECIDED+IMPLEMENTED: moves=[] early-returns MOVE_TOOL_EMPTY_MOVES before loading/writing; nothing happens and the file is untouched                                                                                                                                                                                                             |
+     | Batch error attribution | DECIDED+IMPLEMENTED: failures are prefixed with op index and source_uid (op 1 (source_uid aaaa1111.b0): ERROR \vert{} move_item: ...) so the faulty batch entry is identifiable                                                                                                                                                                 |
+     | Error wording           | DECIDED+IMPLEMENTED: Go type leaks replaced via Render.TypeName() (header/bullet/text/table/codeblock) instead of %T; internal move: errors normalized to move_item: at the tool boundary; root (0) no longer reported as an affected row                                                                                                       |
+     | New-UID addressing      | EXPLAINED, no change: within one batch, UIDs are snapshot (query-time) identities resolved by pointer, so an op addressing a UID that an earlier op vacated or filled silently targets the snapshot owner, not the item currently holding that positional UID. Documented in the tool description; between calls UIDs are re-derived on reparse |
+*** TODO Restrict non-header root moves to the preamble region, or document root normalization
+    :PROPERTIES:
+    :ID: 13819457
+    :END:
+    - [ ] Finding (2026-12-28, from triage 91925568): both parsers attach pre-header bullets/text to root (org: bullet 0.b0, text 0.t1; md: bullet 0.b0, but a following text line lazy-continues into the bullet). So root (0) as preamble is representable for non-headers in both formats.
+    - [ ] Problem: the renderer emits root non-header children before all headers regardless of target_index, so moving a bullet/text/table to root at index >0 saves as preamble position on reparse, and pre-save reporting may show the in-memory UID (e.g. 0.b1) for what lands as 0.b0. Headers at root are stable at any index.
+    - [ ] Decide: restrict non-header root moves to insertions before the first header (error otherwise), or document that root for non-headers always means preamble (index normalized). Related: 91925568 decisions table (root kept as preamble), 95425731 (byte-identical rendering).
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
@@ -732,7 +784,7 @@
     - [ ] P1 deferred (round 3): query_table batch poisoning and discoverability - one bad range/selector fails the whole batch with an RPC error (no partial results); bare column names rejected despite schema docs; $0:$99 pads ~100 phantom columns; SQL table name undiscoverable (docs imply t, real names are random table_<n> aliases).
     - [ ] P2 deferred (round 3): error-envelope inconsistency - three different per-op error shapes across tools, none sets MCP isError, empty batches silently succeed, affected_count reports 1 for a 7-item subtree delete. Unify envelope and counts.
     - [ ] P2 deferred (round 3): search/UX nits - top_n:0 silently means default (undocumented); misleading raise-top_n hint when 0 results are caused by missing embeddings; vector_search with no path errors opaquely on missing ./.tasks.org with raw Dutch OS error instead of searching the index; hand-edited org body text unsearchable via contains (md bodies searchable - asymmetric); tags case-sensitive while status/contains are not (undocumented); FILE column auto-add inconsistent when paths dedupes/wins/skips; deleted/corrupt embeddings hashes sidecar silently loses all reuse with no corruption warning; corrupt embeddings file leaks Go struct errors.
-    - [ ] Missing tool (noted 2026-12-23 while moving round-3 bullets under 96523290): moving an item to a different parent is not possible via MCP. Internal reorder exists (orgmcp/move.go Move with Swap/Index/IndexRelative in orgmcp/types/move.go, same-parent only) but no manage_* tool exposes it, and there is no cross-parent reparent operation. Workaround today: query CONTENT, add copy under new parent, delete original (loses nothing for bullets, but header moves would need properties/ID/subtree handling). Suggested design: add a move method to the manage_* tools (uid + new parent + optional index) that detaches the subtree, re-parents (SetParent), preserves checkbox/status/properties/ID, and re-renders; same-parent reorder can reuse the existing Move operations.
+    - [x] P2 deferred (round 3): Missing tool (noted 2026-12-23 while moving round-3 bullets under 96523290): moving an item to a different parent is not possible via MCP. Internal reorder exists (orgmcp/move.go Move with Swap/Index/IndexRelative in orgmcp/types/move.go, same-parent only) but no manage_* tool exposes it, and there is no cross-parent reparent operation. Workaround today: query CONTENT, add copy under new parent, delete original (loses nothing for bullets, but header moves would need properties/ID/subtree handling). Suggested design: add a move method to the manage_* tools (uid + new parent + optional index) that detaches the subtree, re-parents (SetParent), preserves checkbox/status/properties/ID, and re-renders; same-parent reorder can reuse the existing Move operations. RESOLVED 2026-12-28 on p3rtang/move-renderable: cross-parent move implemented in orgmcp (SwapParentOperation + OrgFile.Move with cycle/bullet-legality/bounds validation, recursive Header.SetLevel, current-UID resolution) and exposed as the standalone move_item MCP tool (tools/move_tool.go) with target_index (non-blank counting), before/after_uid, swap_with_uid and position top/bottom modes; snapshot UIDs stay resolvable within a batch. Movement and Reordering (65811682) DONE. Tests: orgmcp/move_test.go + tools/test/move_tool_test.go, both .org and .md.
     * EXPANDED 2026-12-23 (same branch, second commit): text/codeblock update Content also Option[string] (explicit empty errors EMPTY_UPDATE_CONTENT text element/code block; empty_update_test extended raw-wire cases for both). All pointer tool-input fields migrated to Option as well: ShowAffected Option[bool] x4 (UnwrapOr(true)), query_items Depth/Limit/Range Option[int], DateFilter.Date Option[string], ViewItem Status Option[RenderStatus] and Date Option[DateFilter]; schema generator also unwraps Option[T] via the value-field type so struct T advertises an object schema (kind fallback in option schema.go would mislabel it string) - verified live in tools/list. Name-prefix detection is the known reflect-generics wart (instance Name() embeds [T]; no TypeArgs accessor exists).
     * UPDATE 2026-12-23 (third commit on fix/empty-update-content, PR #50): name-prefix detection replaced by WrappedType() reflect.Type methods on option.Option[T] and result.Result[T] (generic methods close over T; schema generator asserts a wrappedTyper interface on a zero instance). Correct idiom: reflect.TypeOf((*T)(nil)).Elem() (TypeOf(*new(T)) already dereferences and .Elem() panics).
     * Idea (2026-12-23): undo operations backed by the SQLite index. Every manage_* write (WriteOrgFileToDisk) first snapshots the file's previous bytes into a new index table (file_path, seq, created_at, tool/op summary, gzip blob, pre/post content hashes), capped per file (last N, prune on open). A manage undo op pops the newest snapshot for the file, verifies the current file hash still equals the snapshot post-image (refuse on external edits unless forced), restores the bytes and reindexes; redo is the symmetric inverse snapshot. Benefits: positional-UID damage and bad batches become recoverable, and since the index is shared, undo works across harnesses/sessions (VS Code, opencode, Copilot). Per-item undo is harder (positional UIDs shift) - file-level snapshots are the right granularity. Related: b9 batch atomicity would shrink how often undo is needed, but undo also covers plain mistakes.
@@ -756,7 +808,7 @@
    :END:
    - [x] Errors belong in the global error catalogue orgmcp/types/errors.go: define a named format constant there (ERROR | ... style, like ROW_NEGATIVE, DUPLICATE_UID, COLUMN_OUT_OF_RANGE) and raise with fmt.Errorf(CONST, args...). Do not scatter ad-hoc error strings in tool code. This keeps messages consistent and lets tests assert exact messages via fmt.Sprintf(CONST, ...) instead of fragile substring checks (precedent: ROW_NEGATIVE in the table range tests). Tool-local templates such as ITEM_NOT_FOUND/WRONG_TYPE in tools/utils.go follow the same pattern.
    - [x] Prefer functional flattening over nested if/for when it reduces nesting: use the option helpers (IsSomeAnd, AndThen, Cast, Map, OkOr) and result combinators (Try, Collect) plus stdlib slices.ContainsFunc/Collect where they make control flow read as one expression. Applied 2026-12-22 in the codeblock rename-collision check (slices.ContainsFunc + sibling.Name().IsSomeAnd) after reviewer feedback; the same preference applies to new code generally, balanced against readability.
-   - [x] Test style preference (reviewer, 2026-12-22): write tests table-driven in the repo style — define an interface to test against and an array of test-case items, driven by one small runner loop; do not write scenarios as sequential imperative code inside the test body. Precedents: tools/test/cold_fixes_test.go (coldCase interface + runColdCases over a []coldCase array) and orgmcp/table/cold_range_test.go (tableProbe interface + case arrays). New tests should follow this shape; error assertions use the orgmcp/types/errors.go catalogue constants via fmt.Sprintf(CONST, ...).
+   - [x] Test style preference (reviewer, 2026-12-22): write tests table-driven in the repo style — define an interface to test against and an array of test-case items, driven by one small runner loop; do not write scenarios as sequential imperative code inside the test body. Precedents: tools/test/cold_fixes_test.go (coldCase interface + runColdCases over a []coldCase array) and orgmcp/table/cold_range_test.go (tableProbe interface + case arrays). New tests should follow this shape; error assertions use the orgmcp/types/errors.go catalogue constants via fmt.Sprintf(CONST, ...). Update 2026-12-28: the runner is shared — internal/testutil.RunCases over a Case interface (Name() string, Run(t *testing.T)); each suite keeps its own subject interface and case struct implementing Case. Comparisons inside Run are composed as testutil.Check values (StringEqual, Contains, NotContains, NoErr, ErrExact, ErrContains; Custom(fn) as escape hatch for bespoke checks) executed by testutil.CheckAll, or the compare.go primitives directly when there is no got-value shape. This is a consistency device for agents: new suites must not invent their own runner loop or assert shapes. Migrated precedents: orgmcp/move_test.go, orgmcp/source_line_test.go, tools/test/batch_semantics_test.go. Tool suites further share toolHarness/toolCase (tools/test/toolcase_test.go), which owns the whole loop — materialize fixture (named pair under a fixture dir, or inline content), invoke tool with raw ops JSON, read back, reparse, check response/outline/file/UIDs — so a tool case is pure data (fixture, ops, wants) plus its invoker. Precedents: tools/test/move_tool_test.go, tools/test/batch_semantics_test.go (batchCase is a type alias of toolCase).
 ** TODO Session-start auto-refresh: regenerate stale embeddings for the current project :embeddings:index:session:
    :PROPERTIES:
    :ID: 23682662
@@ -836,6 +888,15 @@
       - [x] LOW: embeddings filenames retain .md extension (emb.md_embeddings.json); internally consistent across regenerate/vector_search/auto-refresh/search_memory but diverges from Org naming convention.
       - [x] Batch 4 implemented (2026-12-22): directory walker now includes .org/.md/.markdown (descriptions updated); FuncOptions.ResolvePath joins explicit relative paths to the client workspace (server passes abs Workspace and DefaultPath; single-path and search tools plus search_memory scope=path resolve relative paths); export CLI parses input with extension-selected front end and renders before opening output (fixes .md truncation/in-place overwrite), rejects unknown formats, and table export uses format-aware CONTENT; item-level CONTENT/index/embedding hashing now dispatch by owning OrgFile.FileType via RenderedContentForFileType/ItemContentHashForFileType, and CSV/PrintTable rows carry FileType; embeddings filenames now use full source filename (<source>_embeddings.json) so .tasks.md and .tasks.org differ, with legacy extensionless Org filename (<base>_embeddings.json) fallback on load/staleness/auto-refresh. Stale PATH binary finding accepted as operational: refresh via merge/main and go install latest main. Added workspace ResolvePath tests, batch4 tool tests, export CLI tests, and embeddings filename/legacy tests. Full go test ./..., go vet ./..., go build ./..., git diff --check pass.
     - [x] Batch 5 — Fresh-eyes battle-test findings (done, uncommitted): fixed lowercase ID panic/property canonicalization, Markdown heading/body/bullet indentation, code-span table pipes and alignment, inline/comment metadata handling, deep headings, tool-created literal escaping, CR-only/BOM, schedule times, UTF-8 previews, fence metadata/blank lines, duplicate unnamed table names, Org→MD style/links, unknown-extension protection, Markdown read-only byte preservation, export stderr/workspace/in-place refusal, and .tasks.md default fallback; tests added in markdown_roundtrip_robustness_test.go, markdown_tool_safety_test.go, export_test.go
+*** TODO Byte-identical rendering stability: no-op and failed writes must not churn :markdown:export:parsing:
+    :PROPERTIES:
+    :ID: 95425731
+    :END:
+    - [ ] Context: accepted triage outcome for black-box finding #5 (2026-12-28): org-mcp canonicalizes a file on first touch — a failed or empty move_item rewrites a hand-written file into canonical form. That is intended (formatting-on-edit), and a file is stable once org-mcp has touched it. This TODO covers making that stable form byte-identical under no-op/failed writes and minimizing unrelated churn thereafter.
+    - [ ] Idempotence: rendering an already-canonical file (parse then render, no edits) must be byte-identical; render∘parse must be a fixed point, verified by hash over the fixture corpus (org+md).
+    - [ ] No-op and failed operations: when nothing was applied (all ops failed, empty batch), skip the write entirely so untouched files stay byte-identical. Complements WriteOrgFileToDisk already skipping byte-identical renders.
+    - [ ] Churn inventory to eliminate: markdown ID comments losing the trailing space (<!-- ID: x-->) on every save; checkbox case flips ([X] -> [x]); blank-line insertion/removal around headings and bullets beyond the canonical rules; org drawer/property indentation normalization.
+    - [ ] Measure first: add a stability harness that hashes fixtures before/after no-op writes and diffs them; fix churn in decreasing noise order; keep canonical-formatting-on-first-touch behavior unchanged.
 ** TODO Consider consolidating test fixtures and test directories :design:testing:
    :PROPERTIES:
    :ID: 89169470

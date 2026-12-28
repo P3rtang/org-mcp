@@ -896,6 +896,11 @@ func (of *OrgFile) Path() string {
 // walks its parent chain up to here.
 func (of *OrgFile) TypeName() string { return "file" }
 
+// The file root is never a child of anything.
+func (of *OrgFile) CanBeChildOf(parent Render) bool { return false }
+
+func (of *OrgFile) CanAcceptChildren() bool { return true }
+
 func (of *OrgFile) File() string {
 	return of.name
 }

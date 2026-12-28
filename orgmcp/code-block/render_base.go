@@ -25,6 +25,18 @@ func (c *CodeBlock) IndentLevel() int { return c.parent.ChildIndentLevel() }
 func (c *CodeBlock) Path() string     { return c.parent.Path() + "/" + c.Uid().String() }
 func (c *CodeBlock) TypeName() string { return "codeblock" }
 
+// Codeblocks live under the root, headers, and bullets. (TypeName
+// switch: concrete parent types live in the parent package.)
+func (c *CodeBlock) CanBeChildOf(parent Render) bool {
+	switch parent.TypeName() {
+	case "file", "header", "bullet":
+		return true
+	}
+	return false
+}
+
+func (c *CodeBlock) CanAcceptChildren() bool { return false }
+
 func (c *CodeBlock) File() string {
 	if c.parent == nil {
 		return ""

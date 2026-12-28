@@ -84,13 +84,15 @@ Install the bundled plugins with the CLI:
 ```bash
 org-mcp plugin install vscode      # ~/.vscode/extensions (override with --extensions-dir)
 org-mcp plugin install nvim        # stdpath('data')/site/pack/... (override with --data-dir)
+org-mcp plugin install opencode    # ~/.config/opencode/plugins/org-mcp-pins (override with --config-dir)
 org-mcp plugin uninstall vscode    # remove extension dir, extensions.json entry, .obsolete entry
 org-mcp plugin uninstall nvim      # remove the installed start package
+org-mcp plugin uninstall opencode  # remove the OpenCode pins plugin
 ```
 
 Both plugins keep the selected file basket in memory and call the stateless `org-mcp search`/`embed` CLI with the basket paths on stdin.
 
-- **VS Code:** reload the window and open **Org MCP Search** in the activity bar. The sidebar lets you add files or whole folders (folders are searched recursively for `.org`/`.md`/`.markdown`), add the current file, generate embeddings, choose **Top K**, **Strategy** (`depth1` items with children vs `node` all items, own content), and **Rerank** (checkbox; uses `ORG_MCP_RERANK_*` config), search the basket, and click results to jump to the matching line. Adding entries generates/updates embeddings automatically; **Generate Embeddings** runs it explicitly for the whole basket. File-loading/indexing warnings are shown when the basket is indexed and then collapsed behind an info button instead of reappearing on every search. Settings: `orgMcpSearch.binaryPath`, `orgMcpSearch.limit`, `orgMcpSearch.embeddingMethod`, `orgMcpSearch.autoIndexOnAdd` (default `true`), `orgMcpSearch.rerank` (default `false`).
+- **VS Code:** reload the window and open **Org MCP Search** in the activity bar. The sidebar lets you add files or whole folders (folders are searched recursively for `.org`/`.md`/`.markdown`), add the current file, generate embeddings, choose **Top K**, **Strategy** (`depth1` items with children vs `node` all items, own content), and **Rerank** (checkbox; uses `ORG_MCP_RERANK_*` config), search the basket, and click results to jump to the matching line. Adding entries generates/updates embeddings automatically; **Generate Embeddings** runs it explicitly for the whole basket. File-loading/indexing warnings are shown when the basket is indexed and then collapsed behind an info button instead of reappearing on every search. Settings: `orgMcpSearch.binaryPath`, `orgMcpSearch.limit`, `orgMcpSearch.embeddingMethod`, `orgMcpSearch.autoIndexOnAdd` (default `true`), `orgMcpSearch.rerank` (default `false`). The sidebar also has a **Pinned** section reading the shared pins file (written by the `pin_item` tool from any harness, including Copilot agent mode): pins for the current workspace resolve via `org-mcp item`, clicking jumps to the item's line, and × unpins.
 - **Neovim:** requires `telescope.nvim`. After restarting Neovim:
   - `:OrgMcpBasket` — file-browser-style Telescope picker (directories/files left, current directory + selected basket preview right; `..` is at the top, `[ ] .` selects the whole directory you are browsing, and the cursor starts on the second item (`.`); `<Tab>` toggles file or directory in basket, `<Enter>` enters/toggles, `<C-h>` parent, `<Esc>` closes)
   - `:OrgMcpBasketAdd` / `:OrgMcpBasketAddDir [dir]` / `:OrgMcpBasketList` / `:OrgMcpBasketClear` (`AddDir` adds a directory for recursive `.org`/`.md`/`.markdown` search)
@@ -101,6 +103,12 @@ Both plugins keep the selected file basket in memory and call the stateless `org
   - `:OrgMcpRerank [on|off]` — set/query reranking (session default from `setup({ rerank = false })`; also `ORG_MCP_RERANK=on` in `.env`)
   - `:OrgMcpSearch [query]` — single Telescope picker combining the query prompt and results; if the basket is empty it opens the basket file picker first; type a query and press `<Enter>` to run the semantic search, press `<Enter>` again to open the selected result at its line; `<C-k>` changes Top K, `<C-t>` toggles depth1/node, and `<C-r>` toggles rerank—all rerun in the same picker; prompt title shows current Top K/strategy/rerank state; score badges are hidden when results were reranked; the right preview panel shows search info lines followed by the actual source file with filetype/treesitter highlighting and jumps/highlights the matching line. Search results are cached in-session by query + Top K + strategy + rerank state (cleared on basket/index changes), so toggling settings back and forth and reopening the last search after jumping to a file are instant
   - `:OrgMcpQuickfix [query]` — populate the quickfix list using `--format quickfix`; if the basket is empty it opens the basket picker first
+- **OpenCode:** restart OpenCode after installing. The pins TUI plugin renders pinned item UIDs at the top of the session sidebar, resolved live via the `org-mcp item` CLI (requires `org-mcp` on `PATH`):
+  - `/orgpin <uid> [path]` — validate and pin an item (prompts for UID/path when omitted; path defaults to `<workspace>/.tasks.org`). Also in the command palette as "Org MCP: Pin item by UID".
+  - `/orgunpin <uid>` — remove pins with that UID.
+  - `/orgpins` — open the pins panel (`j`/`k` or click navigate, selected item's source lines shown, `f` fullscreen, `q` close; sidebar pins are clickable and open it at that pin); `/orgpinsrefresh` clears the resolution cache.
+
+  Pins are stored in a shared pins file (`~/.config/org-mcp/pins.json`, override `ORG_MCP_PINS_FILE`) that the plugin watches and mirrors into its sidebar storage; the agent can pin/unpin/list with the `pin_item` MCP tool and changes appear immediately. Resolution is cached by file mtime; unresolvable pins render as `<uid> (unresolved)`. Prefer stable header IDs for long-lived pins — positional UIDs re-derive after structural edits on disk.
 
 ### Other CLI commands
 
@@ -110,6 +118,7 @@ Both plugins keep the selected file basket in memory and call the stateless `org
 ./org-mcp prune-index --all          # clear the whole index (files are never touched)
 ./org-mcp migrate-index              # apply/report SQLite index migrations
 ./org-mcp migrate-index down         # roll back the latest index migration
+./org-mcp item <uid> --path .tasks.org  # print one item as JSON (uid/type/preview/status/level/parent_uid/path); used by the OpenCode pins plugin
 ```
 
 `--workspace <dir>` is a persistent flag for `serve`/`export` (works before or after the subcommand) and pins the workspace root described above.
@@ -127,6 +136,8 @@ can be edited and managed without a separate import step.
 | `manage_text` | Add or update plain text content within headers |
 | `manage_code_block` | Add, update, remove `#+BEGIN_SRC` blocks (named blocks included) |
 | `manage_table` | Create tables and add/update/remove rows and columns |
+| `move_item` | Move/reorder items within or across parents by index, before/after anchor, swap, or top/bottom |
+| `pin_item` | Pin/unpin/list Org/Markdown items in the shared editor pins file (`~/.config/org-mcp/pins.json`), rendered by the OpenCode and VS Code sidebars (opt-in tool: set `ORG_MCP_INCLUDE_PIN_TOOL=1` on the server; the editor surfaces work without it) |
 | `query_table` | Read tables by range/column selectors, or with SQL — `SELECT` queries calculate; `INSERT`/`UPDATE`/`DELETE`/`ALTER` execute **and persist back** into the table and file (typed by the `#+TYPE:` row, under the full uid, short name, or `t`) |
 | `query_items` | Query items with filters (status/tags/text/date), pagination, and return token-efficient CSV |
 | `vector_search` | Semantic search using embeddings (`depth1` default returns items with children, max-scored over `item` + `depth1`; `node` returns all items from `item` rows) |
@@ -214,12 +225,14 @@ The same binary ships semantic-search plugins for Neovim (Telescope) and VS Code
 ```bash
 org-mcp plugin install nvim      # Neovim start package (override location with --data-dir)
 org-mcp plugin install vscode    # VS Code extension dir (override with --extensions-dir)
+org-mcp plugin install opencode  # OpenCode pins plugin (~/.config/opencode/plugins/org-mcp-pins; override with --config-dir)
 
 org-mcp plugin uninstall nvim    # remove again
 org-mcp plugin uninstall vscode
+org-mcp plugin uninstall opencode
 ```
 
-Restart your editor afterwards: Neovim gains `:OrgMcpSearch` (plus `:OrgMcpBasket`, `:OrgMcpIndex`, `:OrgMcpTopK`, `:OrgMcpStrategy`, `:OrgMcpRerank`, `:OrgMcpQuickfix`, …) and VS Code gains the **Org MCP Search** activity-bar sidebar. Both keep a basket of Org/Markdown files or folders and search it through the stateless `org-mcp search` CLI, with Top K, embedding strategy (`depth1`/`node`), and opt-in reranking controls. See [Editor plugins](#editor-plugins) under Search Mode for the full command and settings reference.
+Restart your editor afterwards: Neovim gains `:OrgMcpSearch` (plus `:OrgMcpBasket`, `:OrgMcpIndex`, `:OrgMcpTopK`, `:OrgMcpStrategy`, `:OrgMcpRerank`, `:OrgMcpQuickfix`, …), VS Code gains the **Org MCP Search** activity-bar sidebar, and OpenCode gains `/orgpin` sidebar pins for Org/Markdown item UIDs. The search plugins keep a basket of Org/Markdown files or folders and search it through the stateless `org-mcp search` CLI, with Top K, embedding strategy (`depth1`/`node`), and opt-in reranking controls. See [Editor plugins](#editor-plugins) under Search Mode for the full command and settings reference.
 
 ### 4. Start Chatting with AI
 
