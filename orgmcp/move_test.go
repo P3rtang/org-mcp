@@ -92,23 +92,25 @@ func (c moveCase) Run(t *testing.T) {
 			of := subject.parse(t, c.fixture+ext)
 			err := subject.apply(t, of, c.parentUID, c.op)
 
+			checks := []testutil.Check{}
 			switch {
 			case c.wantErrExact != "":
-				testutil.WantErrExact(t, err, c.wantErrExact)
+				checks = append(checks, testutil.ErrExact(err, c.wantErrExact))
 			case c.wantErrContains != "":
-				testutil.WantErrContains(t, err, c.wantErrContains)
+				checks = append(checks, testutil.ErrContains(err, c.wantErrContains))
 			default:
-				testutil.WantNoErr(t, err)
+				checks = append(checks, testutil.NoErr(err))
 			}
-
 			if c.wantOutline != "" {
 				var sb strings.Builder
 				moveOutline(of, 0, &sb)
-				testutil.EqualString(t, sb.String(), c.wantOutline)
+				checks = append(checks, testutil.StringEqual(sb.String(), c.wantOutline))
 			}
 			if c.check != nil {
-				c.check(t, of)
+				check := c.check
+				checks = append(checks, testutil.Custom(func(t *testing.T) { check(t, of) }))
 			}
+			testutil.CheckAll(t, checks...)
 		})
 	}
 }

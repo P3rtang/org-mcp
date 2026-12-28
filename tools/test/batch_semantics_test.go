@@ -114,13 +114,15 @@ func (c batchCase) Run(t *testing.T) {
 	default:
 		t.Fatalf("unknown tool %q", c.tool)
 	}
-	testutil.ContainsAll(t, "response", resp, c.wantResp)
 	after, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	testutil.ContainsAll(t, "file", string(after), c.wantFile)
-	testutil.NotContainsAll(t, "file", string(after), c.wantFileNot)
+	testutil.CheckAll(t,
+		testutil.Contains("response", resp, c.wantResp),
+		testutil.Contains("file", string(after), c.wantFile),
+		testutil.NotContains("file", string(after), c.wantFileNot),
+	)
 }
 
 const batchFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - [ ] alpha\n  - [ ] bravo\n  - [ ] charlie\n  plain text body\n  #+NAME: blk\n  #+BEGIN_SRC go\n  code line\n  #+END_SRC\n  #+NAME: t1\n  | A | B |\n  |---+---|\n  | 1 | 2 |\n"
