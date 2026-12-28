@@ -23,16 +23,16 @@ func reindexChildren(parent Render) {
 	for _, child := range parent.Children() {
 		if child.TypeName() == "blank" {
 			if blankLine, ok := child.(*BlankLine); ok {
-				blankLine.index = blank
+				blankLine.SetIndex(blank)
 			}
 			blank++
 			continue
 		}
 		switch c := child.(type) {
 		case *Bullet:
-			c.index = nonBlank
+			c.SetIndex(nonBlank)
 		case *PlainText:
-			c.index = nonBlank
+			c.SetIndex(nonBlank)
 		case *CodeBlock:
 			c.SetIndex(nonBlank)
 		}
@@ -159,7 +159,7 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 	// Mirror Bullet.AddChildren legality for bullet targets. Checked
 	// before the same-parent delegation below so reordering within a
 	// bullet cannot smuggle in an illegal child type either.
-	if _, isBullet := target.(*Bullet); isBullet && !source.CanBeBulletChild() {
+	if _, isBullet := target.(*Bullet); isBullet && !CanBeBulletChild(source) {
 		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source.TypeName(), op.Uid, op.NewParent)
 	}
 
@@ -219,7 +219,7 @@ func (of *OrgFile) resolveMoveTarget(op SwapParentOperation) (Render, error) {
 		return nil, fmt.Errorf(MOVE_TARGET_PARENT_NOT_FOUND, op.NewParent)
 	}
 
-	if !target.CanAcceptChildren() {
+	if !CanAcceptChildren(target) {
 		return nil, fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target.TypeName())
 	}
 

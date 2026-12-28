@@ -602,9 +602,6 @@ func (h *Header) Path() string {
 
 func (h *Header) TypeName() string { return "header" }
 
-func (h *Header) CanAcceptChildren() bool { return true }
-func (h *Header) CanBeBulletChild() bool  { return false }
-
 func (h *Header) File() string {
 	if parent, ok := h.Parent.Split(); ok {
 		return parent.File()

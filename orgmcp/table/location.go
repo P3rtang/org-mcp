@@ -66,9 +66,6 @@ func (t *Table) Path() string {
 
 func (t *Table) TypeName() string { return "table" }
 
-func (t *Table) CanAcceptChildren() bool { return false }
-func (t *Table) CanBeBulletChild() bool  { return true }
-
 func (t *Table) File() string {
 	if t.parent == nil {
 		return ""
