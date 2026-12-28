@@ -7,6 +7,7 @@ import (
 
 	"github.com/p3rtang/org-mcp/orgmcp/table"
 	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/option"
 )
 
 // markdownFaithful reports whether the writer renders a
@@ -18,6 +19,25 @@ import (
 func markdownFaithful(writer MarkdownContentWriter) bool {
 	w, ok := writer.(MarkdownWriter)
 	return ok && w.Source == MarkdownFileType
+}
+
+// bulletFollowedByNonBulletText reports whether child is a bullet
+// and next is plain text whose parent is not a bullet: the
+// faithful-mode inherent separator case, where the text would
+// otherwise reparse as the bullet's lazy continuation. Text under a
+// bullet parent renders indented and reparses as that bullet's
+// child, so it needs no separator.
+func bulletFollowedByNonBulletText(child, next Render) bool {
+	if _, ok := child.(*Bullet); !ok {
+		return false
+	}
+
+	return option.Some(next).Cast[*PlainText]().IsSomeAnd(func(text *PlainText) bool {
+		return text.parent.IsSomeAnd(func(parent Render) bool {
+			_, parentIsBullet := parent.(*Bullet)
+			return !parentIsBullet
+		})
+	})
 }
 
 func renderMarkdownChildren(children []Render, builder *strings.Builder, depth int, writer MarkdownContentWriter) {
@@ -42,14 +62,8 @@ func renderMarkdownChildren(children []Render, builder *strings.Builder, depth i
 			if childIsTable && nextIsTable {
 				builder.WriteRune('\n')
 			}
-			if childIsBullet {
-				if text, ok := children[i+1].(*PlainText); ok {
-					if parent, hasParent := text.parent.Split(); hasParent {
-						if _, parentIsBullet := parent.(*Bullet); !parentIsBullet {
-							builder.WriteRune('\n')
-						}
-					}
-				}
+			if bulletFollowedByNonBulletText(child, children[i+1]) {
+				builder.WriteRune('\n')
 			}
 			continue
 		}

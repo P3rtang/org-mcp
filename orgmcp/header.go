@@ -400,38 +400,29 @@ func (h *Header) SetLevel(level int) {
 		return
 	}
 
-	// PlainText stores its indent absolutely at parse time and renders
-	// it verbatim, unlike bullets/properties/tables whose rendering
-	// indent derives from the (new) level. Shift every descendant text
-	// by delta exactly once; leaving it stale makes a demoted org
-	// subtree unreadable on reparse (text less indented than the
-	// bullets around it).
-	shiftTextIndent(h, delta)
-
-	for _, child := range h.children {
-		if childHeader, ok := child.(*Header); ok {
-			childHeader.shiftLevel(delta)
-		}
-	}
+	shiftDescendantLevels(h, delta)
 }
 
-func (h *Header) shiftLevel(delta int) {
-	h.level += delta
-
-	for _, child := range h.children {
-		if childHeader, ok := child.(*Header); ok {
-			childHeader.shiftLevel(delta)
-		}
-	}
-}
-
-func shiftTextIndent(parent Render, delta int) {
+// shiftDescendantLevels applies a level delta to every descendant in
+// one traversal: child headers shift their level, and plain text
+// shifts its stored indent. PlainText stores its indent absolutely
+// at parse time and renders it verbatim, unlike bullets/properties/
+// tables whose rendering indent derives from the (new) level;
+// leaving it stale makes a demoted org subtree unreadable on reparse
+// (text less indented than the bullets around it). SetLevel derives
+// the delta from the current level, so re-setting the same level is
+// a no-op and the shift is idempotent per call.
+func shiftDescendantLevels(parent Render, delta int) {
 	for _, child := range parent.Children() {
-		if text, ok := child.(*PlainText); ok {
-			text.indent = max(0, text.indent+delta)
-			continue
+		switch c := child.(type) {
+		case *Header:
+			c.level += delta
+			shiftDescendantLevels(c, delta)
+		case *PlainText:
+			c.indent = max(0, c.indent+delta)
+		default:
+			shiftDescendantLevels(child, delta)
 		}
-		shiftTextIndent(child, delta)
 	}
 }
 
@@ -610,6 +601,9 @@ func (h *Header) Path() string {
 }
 
 func (h *Header) TypeName() string { return "header" }
+
+func (h *Header) CanAcceptChildren() bool { return true }
+func (h *Header) CanBeBulletChild() bool  { return false }
 
 func (h *Header) File() string {
 	if parent, ok := h.Parent.Split(); ok {

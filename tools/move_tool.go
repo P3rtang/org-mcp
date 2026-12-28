@@ -71,26 +71,15 @@ func moveIsChild(parent, child Render) bool {
 	return false
 }
 
-func moveIsContainer(item Render) bool {
-	switch item.(type) {
-	case *orgmcp.OrgFile, *orgmcp.Header, *orgmcp.Bullet:
-		return true
-	}
-	return false
-}
-
 // moveBulletTargetAllows mirrors the legality rule in
 // Bullet.AddChildren: only bullets, plain text, code blocks and
-// tables may live under a bullet.
+// tables may live under a bullet (see Render.CanBeBulletChild).
 func moveBulletTargetAllows(parent, item Render) bool {
 	if _, isBullet := parent.(*orgmcp.Bullet); !isBullet {
 		return true
 	}
-	switch item.(type) {
-	case *orgmcp.Bullet, *orgmcp.PlainText, *orgmcp.CodeBlock, *orgmcp.Table:
-		return true
-	}
-	return false
+
+	return item.CanBeBulletChild()
 }
 
 func moveIsAncestor(of *orgmcp.OrgFile, maybeAncestor, item Render) bool {
@@ -178,29 +167,39 @@ func moveRawIndexOf(children []Render, target Render) int {
 	return -1
 }
 
-func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
-	res.affectedItems = make(map[Uid]Render)
-
+// validate checks the op's own fields before any UID resolution.
+// Apply early-returns its error exactly like the inline checks it
+// replaces, so extraction changes nothing about reporting.
+func (t *MoveInputMove) validate() error {
 	if t.Method != "" && t.Method != "move" {
-		res.err = fmt.Errorf(MOVE_TOOL_INVALID_METHOD, t.Method)
-		return
+		return fmt.Errorf(MOVE_TOOL_INVALID_METHOD, t.Method)
 	}
+
 	if modes := t.modeCount(); modes == 0 {
-		res.err = fmt.Errorf(MOVE_TOOL_MODE_REQUIRED)
-		return
+		return fmt.Errorf(MOVE_TOOL_MODE_REQUIRED)
 	} else if modes > 1 {
-		res.err = fmt.Errorf(MOVE_TOOL_MODE_CONFLICT, modes)
-		return
+		return fmt.Errorf(MOVE_TOOL_MODE_CONFLICT, modes)
 	}
+
 	if t.Position != "" && t.Position != "top" && t.Position != "bottom" {
-		res.err = fmt.Errorf(MOVE_TOOL_INVALID_POSITION, t.Position)
-		return
+		return fmt.Errorf(MOVE_TOOL_INVALID_POSITION, t.Position)
 	}
+
 	// Explicit empty target_parent_uid is an error (reported per-op like
 	// every other validation failure), not a silent "omit": distinguish
 	// absent (nil) from present-but-empty.
 	if t.TargetParentUID != nil && *t.TargetParentUID == "" {
-		res.err = fmt.Errorf(MOVE_TOOL_EMPTY_TARGET_PARENT)
+		return fmt.Errorf(MOVE_TOOL_EMPTY_TARGET_PARENT)
+	}
+
+	return nil
+}
+
+func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
+	res.affectedItems = make(map[Uid]Render)
+
+	if err := t.validate(); err != nil {
+		res.err = err
 		return
 	}
 
@@ -238,7 +237,7 @@ func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res Appl
 		}
 		targetParent = tp
 	}
-	if !moveIsContainer(targetParent) {
+	if !targetParent.CanAcceptChildren() {
 		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent.TypeName())
 		return
 	}
@@ -373,9 +372,9 @@ func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyR
 	if moveIsAncestor(of, source, partner) || moveIsAncestor(of, partner, source) {
 		return fmt.Errorf(MOVE_TOOL_SWAP_RELATED, t.SourceUID, t.SwapWithUID)
 	}
-	if !moveIsContainer(sourceParent) || !moveIsContainer(partnerParent) {
+	if !sourceParent.CanAcceptChildren() || !partnerParent.CanAcceptChildren() {
 		badParent := sourceParent
-		if moveIsContainer(sourceParent) {
+		if sourceParent.CanAcceptChildren() {
 			badParent = partnerParent
 		}
 		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent.TypeName())

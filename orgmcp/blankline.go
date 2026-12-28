@@ -180,6 +180,9 @@ func (b *BlankLine) Path() string {
 
 func (b *BlankLine) TypeName() string { return "blank" }
 
+func (b *BlankLine) CanAcceptChildren() bool { return false }
+func (b *BlankLine) CanBeBulletChild() bool  { return false }
+
 func (b *BlankLine) File() string {
 	if parent, ok := b.parent.Split(); ok {
 		return parent.File()

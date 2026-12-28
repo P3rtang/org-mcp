@@ -47,6 +47,8 @@ func (m *mockParent) ChildIndentLevel() int                  { return m.childInd
 func (m *mockParent) Location(map[Uid]int) int               { return 0 }
 func (m *mockParent) Path() string                           { return "" }
 func (m *mockParent) TypeName() string                       { return "header" }
+func (m *mockParent) CanAcceptChildren() bool                { return true }
+func (m *mockParent) CanBeBulletChild() bool                 { return false }
 func (m *mockParent) File() string                           { return "" }
 func (m *mockParent) FileType() SourceFormat                 { return OrgSourceFormat }
 func (m *mockParent) Project() string                        { return "" }

@@ -31,6 +31,16 @@ type RenderBase interface {
 	// never a Go type string. The SQLite index category set mirrors
 	// these names (minus "file" for the root).
 	TypeName() string
+	// CanAcceptChildren reports whether items may be moved under this
+	// item (move target parents: file root, headers, bullets).
+	// Intrinsic per type so a new Render type must decide explicitly
+	// instead of extending central type switches that are easy to
+	// forget.
+	CanAcceptChildren() bool
+	// CanBeBulletChild reports whether this item type may live under
+	// a bullet (bullets, text, codeblocks, tables — never headers).
+	// Mirrors Bullet.AddChildren legality, which moves enforce too.
+	CanBeBulletChild() bool
 	Level() int
 	IndentLevel() int
 	Location(table map[Uid]int) int

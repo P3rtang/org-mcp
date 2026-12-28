@@ -189,6 +189,9 @@ func (p *PlainText) Path() string {
 
 func (p *PlainText) TypeName() string { return "text" }
 
+func (p *PlainText) CanAcceptChildren() bool { return false }
+func (p *PlainText) CanBeBulletChild() bool  { return true }
+
 func (p *PlainText) File() string {
 	if parent, ok := p.parent.Split(); ok {
 		return parent.File()
