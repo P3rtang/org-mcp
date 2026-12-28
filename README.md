@@ -108,7 +108,7 @@ Both plugins keep the selected file basket in memory and call the stateless `org
   - `/orgunpin <uid>` — remove pins with that UID.
   - `/orgpins` — clear the resolution cache and refresh previews.
 
-  Pins persist in plugin storage across restarts and are cached by file mtime; unresolvable pins render as `<uid> (unresolved)`.
+  Pins are stored in a shared pins file (`~/.config/org-mcp/pins.json`, override `ORG_MCP_PINS_FILE`) that the plugin watches and mirrors into its sidebar storage; the agent can pin/unpin/list with the `pin_item` MCP tool and changes appear immediately. Resolution is cached by file mtime; unresolvable pins render as `<uid> (unresolved)`. Prefer stable header IDs for long-lived pins — positional UIDs re-derive after structural edits on disk.
 
 ### Other CLI commands
 
@@ -137,6 +137,7 @@ can be edited and managed without a separate import step.
 | `manage_code_block` | Add, update, remove `#+BEGIN_SRC` blocks (named blocks included) |
 | `manage_table` | Create tables and add/update/remove rows and columns |
 | `move_item` | Move/reorder items within or across parents by index, before/after anchor, swap, or top/bottom |
+| `pin_item` | Pin/unpin/list Org/Markdown item UIDs in the OpenCode sidebar pins file (`~/.config/org-mcp/pins.json`) |
 | `query_table` | Read tables by range/column selectors, or with SQL — `SELECT` queries calculate; `INSERT`/`UPDATE`/`DELETE`/`ALTER` execute **and persist back** into the table and file (typed by the `#+TYPE:` row, under the full uid, short name, or `t`) |
 | `query_items` | Query items with filters (status/tags/text/date), pagination, and return token-efficient CSV |
 | `vector_search` | Semantic search using embeddings (`depth1` default returns items with children, max-scored over `item` + `depth1`; `node` returns all items from `item` rows) |

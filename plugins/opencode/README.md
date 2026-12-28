@@ -26,4 +26,15 @@ the `org-mcp` binary on `PATH` (used to resolve UIDs via
 Pinned items render at the top of the sidebar as
 `• <STATUS?> <preview> (<uid>)`. Resolution is cached per file mtime;
 unresolvable pins (missing file/UID) show as `<uid> (unresolved)`.
-Pins persist in plugin storage across restarts.
+
+## Shared pins file (agent pinning)
+
+Pins are stored in `~/.config/org-mcp/pins.json`
+(`{"pins": [{"path": "/abs/file.org", "uid": "..."}]}`; override with
+the `ORG_MCP_PINS_FILE` environment variable or the `pinsFile` plugin
+option). The plugin watches this file and mirrors it into its sidebar
+storage, and the org-mcp MCP tool `pin_item` writes it — so the agent
+can pin/unpin items on your behalf (`pin_item` with `uid`,
+`uid` + `unpin: true`, or `list: true`) and they appear in the sidebar
+immediately. Prefer stable header IDs for long-lived pins: positional
+bullet/text UIDs re-derive on reparse after structural edits.

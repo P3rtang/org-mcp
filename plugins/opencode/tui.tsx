@@ -1,12 +1,19 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { spawnSync } from "node:child_process"
-import { statSync } from "node:fs"
+import { mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join } from "node:path"
 
 // Org MCP pins: pinned Org/Markdown item UIDs rendered in the session
 // sidebar, so key tasks stay visible and referenceable across a long
-// OpenCode session. Pins are stored durably in plugin storage as
-// {path, uid} pairs and resolved through the `org-mcp item` CLI
-// (spawned per refresh, cached by file mtime).
+// OpenCode session.
+//
+// Pins live in a shared JSON file (~/.config/org-mcp/pins.json,
+// override ORG_MCP_PINS_FILE or the pinsFile plugin option) written by
+// both this plugin's commands and the org-mcp `pin_item` MCP tool, so
+// the agent can pin items too. The plugin watches the file and mirrors
+// it into plugin storage, which drives the reactive sidebar slot.
+// Resolution goes through the `org-mcp item` CLI, cached by file mtime.
 
 type Pin = {
   path: string
@@ -29,6 +36,16 @@ function truncate(text: string, max: number): string {
   return text.length > max ? text.slice(0, max - 1) + "…" : text
 }
 
+function defaultPinsFile(): string {
+  const override = process.env.ORG_MCP_PINS_FILE
+  if (override) return override
+  if (process.platform === "win32") {
+    return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "org-mcp", "pins.json")
+  }
+  const configHome = process.env.XDG_CONFIG_HOME || join(homedir(), ".config")
+  return join(configHome, "org-mcp", "pins.json")
+}
+
 export default Plugin.define({
   id: "org-mcp.pins.tui",
   setup(context) {
@@ -36,10 +53,87 @@ export default Plugin.define({
       typeof context.options?.binary === "string" && context.options.binary
         ? context.options.binary
         : "org-mcp"
+    const pinsFile =
+      typeof context.options?.pinsFile === "string" && context.options.pinsFile
+        ? context.options.pinsFile
+        : defaultPinsFile()
+    const workspaceDir = context.location?.directory ?? "."
 
     const [state, updatePins] = context.storage.store("pins", {
       initial: { pins: [] as Pin[] },
     })
+
+    function normalizePin(pin: Pin): Pin {
+      return {
+        path: isAbsolute(pin.path) ? pin.path : join(workspaceDir, pin.path),
+        uid: pin.uid,
+      }
+    }
+
+    function readPinsFile(): Pin[] {
+      try {
+        const decoded = JSON.parse(readFileSync(pinsFile, "utf8")) as { pins?: Pin[] }
+        if (!Array.isArray(decoded.pins)) return []
+        return decoded.pins
+          .filter((p) => p && typeof p.path === "string" && typeof p.uid === "string")
+          .map(normalizePin)
+      } catch {
+        return []
+      }
+    }
+
+    function writePinsFile(pins: Pin[]) {
+      mkdirSync(dirname(pinsFile), { recursive: true })
+      const tmp = pinsFile + ".tmp"
+      writeFileSync(tmp, JSON.stringify({ pins }, null, 2) + "\n")
+      renameSync(tmp, pinsFile)
+    }
+
+    // Mirror the file into reactive storage so the sidebar re-renders
+    // on external changes (e.g. pin_item tool calls by the agent).
+    let lastSynced = ""
+    let syncChain: Promise<void> = Promise.resolve()
+    function syncFromFile(force = false): Promise<void> {
+      syncChain = syncChain.then(async () => {
+        const pins = readPinsFile()
+        const serialized = JSON.stringify(pins)
+        if (!force && serialized === lastSynced) return
+        lastSynced = serialized
+        await updatePins((draft) => {
+          draft.pins = pins
+        })
+      })
+      return syncChain
+    }
+
+    // Startup: merge any pins previously kept only in plugin storage
+    // into the shared file, then mirror the file.
+    const storedPins = (state.pins as Pin[]).map(normalizePin)
+    if (storedPins.length > 0) {
+      const merged = readPinsFile()
+      for (const pin of storedPins) {
+        if (!merged.some((p) => p.path === pin.path && p.uid === pin.uid)) merged.push(pin)
+      }
+      try {
+        writePinsFile(merged)
+      } catch {
+        // Storage copy still renders via the sync below if the file
+        // could not be written; the watcher picks it up later.
+      }
+    }
+    void syncFromFile(true)
+
+    let watcher: { close: () => void } | null = null
+    try {
+      mkdirSync(dirname(pinsFile), { recursive: true })
+      watcher = watch(dirname(pinsFile), (_event, filename) => {
+        if (filename && basename(filename) === basename(pinsFile)) {
+          void syncFromFile()
+        }
+      })
+    } catch {
+      watcher = null
+    }
 
     function resolvePin(pin: Pin): ResolvedItem | null {
       let mtimeMs: number
@@ -112,28 +206,27 @@ export default Plugin.define({
             }
             if (!uid) return
             if (!path) {
-              const dir = context.location?.directory ?? "."
               const answer = await context.ui.dialog.prompt({
                 title: "Org/Markdown file",
-                placeholder: `${dir}/.tasks.org`,
+                placeholder: `${workspaceDir}/.tasks.org`,
               })
               if (answer === undefined) return
-              path = answer.trim() || `${dir}/.tasks.org`
+              path = answer.trim() || `${workspaceDir}/.tasks.org`
             }
-            const pin: Pin = { path, uid }
+            const pin = normalizePin({ path, uid })
             if (!resolvePin(pin)) {
               context.ui.toast.show({
-                message: `org-mcp item failed for ${uid} in ${path} (is org-mcp on PATH?)`,
+                message: `org-mcp item failed for ${uid} in ${pin.path} (is org-mcp on PATH?)`,
                 variant: "error",
               })
               return
             }
-            await updatePins((draft) => {
-              draft.pins = [
-                ...(draft.pins as Pin[]).filter((p) => !(p.path === pin.path && p.uid === pin.uid)),
-                pin,
-              ]
-            })
+            const pins = readPinsFile()
+            if (!pins.some((p) => p.path === pin.path && p.uid === pin.uid)) {
+              pins.push(pin)
+              writePinsFile(pins)
+            }
+            await syncFromFile(true)
             context.ui.toast.show({ message: `Pinned ${uid}`, variant: "success" })
           },
         },
@@ -152,9 +245,14 @@ export default Plugin.define({
                 })) ?? ""
             }
             if (!uid) return
-            await updatePins((draft) => {
-              draft.pins = (draft.pins as Pin[]).filter((p) => p.uid !== uid)
-            })
+            const pins = readPinsFile()
+            const kept = pins.filter((p) => p.uid !== uid)
+            if (kept.length === pins.length) {
+              context.ui.toast.show({ message: `UID ${uid} was not pinned`, variant: "info" })
+              return
+            }
+            writePinsFile(kept)
+            await syncFromFile(true)
             context.ui.toast.show({ message: `Unpinned ${uid}`, variant: "success" })
           },
         },
@@ -163,8 +261,9 @@ export default Plugin.define({
           title: "Org MCP: Refresh pinned items",
           palette: true,
           slash: { name: "orgpins" },
-          run: () => {
+          run: async () => {
             cache.clear()
+            await syncFromFile(true)
             context.ui.toast.show({ message: "Org pins refreshed", variant: "success" })
           },
         },
@@ -173,6 +272,7 @@ export default Plugin.define({
     }))
 
     return () => {
+      watcher?.close()
       if (typeof unregisterSlot === "function") unregisterSlot()
     }
   },
