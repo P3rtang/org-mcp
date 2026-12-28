@@ -101,7 +101,11 @@ This command can be simply run without the "serve" subcommand, as it is the defa
 		server.AddTool(&tools.ManageTableTool)
 		server.AddTool(&tools.ManageCodeBlockTool)
 		server.AddTool(&tools.MoveTool)
-		server.AddTool(&tools.PinTool)
+		// pin_item is opt-in (ORG_MCP_INCLUDE_PIN_TOOL=1): keep it out
+		// of the default tool list and its token cost.
+		if tools.PinToolEnabled() {
+			server.AddTool(&tools.PinTool)
+		}
 
 		if err := server.Run(ctx); err != nil {
 			logger.Error(fmt.Sprintf("Server error: %v", err))

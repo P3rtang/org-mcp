@@ -93,6 +93,33 @@ func (c pinCase) Run(t *testing.T) {
 	}))
 }
 
+func TestPinToolEnabled(t *testing.T) {
+	cases := []struct {
+		value string
+		want  bool
+	}{
+		{"", false},
+		{"0", false},
+		{"false", false},
+		{"no", false},
+		{"1", true},
+		{"true", true},
+		{"TRUE", true},
+		{"yes", true},
+		{" on ", true},
+	}
+	for _, c := range cases {
+		t.Run(fmt.Sprintf("value=%q", c.value), func(t *testing.T) {
+			t.Setenv("ORG_MCP_INCLUDE_PIN_TOOL", c.value)
+			testutil.CheckAll(t, testutil.Custom(func(t *testing.T) {
+				if got := tools.PinToolEnabled(); got != c.want {
+					t.Errorf("PinToolEnabled() with ORG_MCP_INCLUDE_PIN_TOOL=%q = %v, want %v", c.value, got, c.want)
+				}
+			}))
+		})
+	}
+}
+
 func TestPinTool(t *testing.T) {
 	cases := []pinCase{
 		{
