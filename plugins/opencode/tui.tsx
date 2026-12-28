@@ -79,7 +79,7 @@ export default Plugin.define({
     const unregisterSlot = context.ui.slot({
       append: "sidebar.content",
       render: () => {
-        const pins = state().pins as Pin[]
+        const pins = state.pins as Pin[]
         if (pins.length === 0) return null
         return (
           <box flexDirection="column">
