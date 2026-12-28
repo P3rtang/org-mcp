@@ -393,7 +393,14 @@ func (h *Header) Level() int {
 }
 
 func (h *Header) SetLevel(level int) {
+	delta := level - h.level
 	h.level = level
+
+	for _, child := range h.children {
+		if childHeader, ok := child.(*Header); ok {
+			childHeader.SetLevel(childHeader.level + delta)
+		}
+	}
 }
 
 func (h *Header) AddChild(r Render) error {
