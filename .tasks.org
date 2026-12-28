@@ -604,6 +604,18 @@
     - [ ] Scope second — read-only and search suites may need harness variants or stay bespoke: view_tool_test.go, vector_search_tool_test.go, memory_search_test.go, multi_file_search_test.go, heal_embeddings_test.go, markdown_dispatch/tool_dispatch/tool_safety tests. Evaluate fit per suite; extend toolCase only when a shape repeats, per the testutil convention.
     - [ ] Per suite: replace the bespoke runner loop with toolCase data plus invoker funcs; move inline fixture strings into test_fixtures/ pairs (.org/.md) where a suite should cover both formats; keep suite subjects only as thin invoker adapters over the tool Callbacks; preserve every existing assertion verbatim — migration must not change coverage, only structure.
     - [ ] Done when: no tools/test suite hand-rolls fixture write/invoke/readback loops, and go test ./... is green with identical coverage.
+*** TODO Move black-box triage leftovers: target permissiveness and reporting polish :ux:ui:design:
+    :PROPERTIES:
+    :ID: 91925568
+    :END:
+    - [ ] Context: leftovers from the 2026-12-28 move_item black-box triage (4 subagents). Fixed: #1 org demote corruption (a2326f5), #2/#3 positional-index desync incl. silent deletion (ecda9c5 + snapshot regression 12bac96), #4 md bullet-captures-paragraph (4b44320). #5 write-on-failure decided no-fix -> TODO 95425731 (byte-identical stability).
+    - [ ] Decide: bullet/text movable to file root (target_parent_uid 0) — currently accepted, creating orphan content before the first header. Restrict to headers or document as preamble?
+    - [ ] Decide: cross-type swaps (header<->bullet) succeed silently: bullet orphaned at root, header demoted. Reject type-mismatched swaps, or document literal slot exchange?
+    - [ ] Decide: table under bullet accepted (mirrors Bullet.AddChildren legality); empty-string target_parent_uid silently treated as omitted. Keep, reject, or document?
+    - [ ] Reporting polish: affected_count counts per-op incidences and does not match rows shown; no-op moves count the same as real moves.
+    - [ ] Reporting polish: show_affected=false success returns bare null with no count; empty moves [] silently succeeds (and rewrites); batch errors are hoisted first with no op index.
+    - [ ] Reporting polish: error prefix inconsistency (move: vs move_item:), Go type leaks (*orgmcp.Header, *table.Table), phantom `0,` affected row for root moves.
+    - [ ] Within-batch addressing by NEW (post-op1) UIDs: snapshot semantics are documented, but the collision case silently moves the snapshot item instead of the live one — strengthen docs or warn?
 ** Requirement Distillation
    :PROPERTIES:
    :ID: 17984267
