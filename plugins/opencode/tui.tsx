@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join } from "node:path"
-import { Show, createSignal } from "solid-js"
+import { Show, createMemo, createSignal } from "solid-js"
 
 // Org MCP pins: pinned Org/Markdown item UIDs rendered in the session
 // sidebar, so key tasks stay visible and referenceable across a long
@@ -226,16 +226,24 @@ export default Plugin.define({
     }
 
     function PinExcerpt(props: { pin: Pin }) {
-      const item = resolvePin(props.pin)
-      if (!item) {
-        return <text fg={context.theme.text.base}>{props.pin.path} — unresolved</text>
+      // Reactive: props.pin is a getter that changes as the selection
+      // moves; memos reading it keep the excerpt in sync (a plain body
+      // read would freeze on the first pin ever shown).
+      const item = createMemo(() => resolvePin(props.pin))
+      const lines = createMemo(() => {
+        const resolved = item()
+        return resolved ? subtreeLines(props.pin, resolved) : []
+      })
+      const title = () => {
+        const resolved = item()
+        return resolved
+          ? `${props.pin.path}:${resolved.line}  [${resolved.type}]${resolved.status ? " " + resolved.status : ""}`
+          : `${props.pin.path} — unresolved`
       }
       return (
         <box flexDirection="column">
-          <text fg={context.theme.text.base}>
-            {`${props.pin.path}:${item.line}  [${item.type}]${item.status ? " " + item.status : ""}`}
-          </text>
-          {subtreeLines(props.pin, item).map((line) => (
+          <text fg={context.theme.text.base}>{title()}</text>
+          {lines().map((line) => (
             <text fg={context.theme.text.base}>{line || " "}</text>
           ))}
         </box>
@@ -287,6 +295,9 @@ export default Plugin.define({
               </text>
             </box>
           ))}
+          <text fg={context.theme.text.base}>
+            {"─".repeat(Math.max(10, props.panel?.width || 72))}
+          </text>
           {selected() ? <PinExcerpt pin={selected() as Pin} /> : null}
         </box>
       )
