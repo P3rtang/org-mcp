@@ -33,6 +33,7 @@ type ResolvedItem = {
   parent_uid: string
   path: string
   content?: string
+  contentMarkdown?: string
 }
 
 const cache = new Map<string, { mtimeMs: number; item: ResolvedItem | null }>()
@@ -270,6 +271,21 @@ export default Plugin.define({
           const line = out.stdout.trim().split("\n").pop() ?? ""
           item = JSON.parse(line) as ResolvedItem
         }
+        if (item) {
+          // Markdown rendering for table-aware display in the panel.
+          try {
+            const mdOut = spawnSync(
+              binary,
+              ["item", pin.uid, "--path", pin.path, "--content", "--format", "markdown", "--max-lines", "200"],
+              { encoding: "utf8", timeout: 5000 },
+            )
+            if (mdOut.status === 0 && mdOut.stdout) {
+              const mdLine = mdOut.stdout.trim().split("\n").pop() ?? ""
+              const mdItem = JSON.parse(mdLine) as ResolvedItem
+              item = { ...item, contentMarkdown: mdItem.content }
+            }
+          } catch {}
+        }
       } catch {
         item = null
       }
@@ -383,6 +399,9 @@ export default Plugin.define({
       const useCode = () =>
         syntaxStyle !== null &&
         (codeFiletype() === "markdown" || orgParserReady)
+      const markdown = createMemo(() =>
+        syntaxStyle ? item()?.contentMarkdown : undefined,
+      )
       const title = () => {
         const resolved = item()
         // Location only: the rendered first line already carries the
@@ -393,7 +412,9 @@ export default Plugin.define({
       return (
         <box flexDirection="column">
           <text fg={context.theme.text.base}>{title()}</text>
-          {useCode() ? (
+          {markdown() ? (
+            <markdown content={markdown()} syntaxStyle={syntaxStyle} />
+          ) : useCode() ? (
             <code content={plainContent()} filetype={codeFiletype()} syntaxStyle={syntaxStyle} />
           ) : (
             lines().map((line) => <text fg={context.theme.text.base}>{line || " "}</text>)
