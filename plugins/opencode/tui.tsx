@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { Show, createMemo, createSignal } from "solid-js"
 
 // Org MCP pins: pinned Org/Markdown item UIDs rendered in the session
@@ -53,10 +54,28 @@ function defaultPinsFile(): string {
 export default Plugin.define({
   id: "org-mcp.pins.tui",
   async setup(context) {
-    // Syntax highlighting for Markdown pins via OpenTUI's bundled
-    // Tree-sitter grammar. Dynamic imports: a missing package must
-    // degrade to plain text, never fail plugin load. (No org grammar
-    // is bundled upstream, so .org pins keep the wrapped text rows.)
+    // Syntax highlighting via OpenTUI Tree-sitter grammars. Dynamic
+    // imports: a missing package must degrade to plain text, never
+    // fail plugin load. Markdown uses the bundled grammar; org has
+    // none upstream, so register the vendored tree-sitter-org parser
+    // (grammars/, @krisfremen/tree-sitter-org WASM, ABI 14 compatible
+    // with web-tree-sitter 0.25) on the shared global client.
+    let orgParserReady = false
+    try {
+      const core: any = await import("@opentui/core")
+      const client = core.getTreeSitterClient()
+      await client.initialize()
+      const grammarDir = join(dirname(fileURLToPath(import.meta.url)), "grammars")
+      await client.addFiletypeParser({
+        filetype: "org",
+        wasm: join(grammarDir, "tree-sitter-org.wasm"),
+        queries: { highlights: [join(grammarDir, "highlights.scm")] },
+      })
+      orgParserReady = true
+    } catch {
+      orgParserReady = false
+    }
+
     let syntaxStyle: any = null
     try {
       const themePkg: any = await import("@opentui/theme/tui")
@@ -304,8 +323,10 @@ export default Plugin.define({
         const resolved = item()
         return resolved ? subtreeLines(props.pin, resolved).join("\n") : ""
       })
+      const codeFiletype = () => (/\.(md|markdown)$/i.test(props.pin.path) ? "markdown" : "org")
       const useCode = () =>
-        syntaxStyle !== null && /\.(md|markdown)$/i.test(props.pin.path)
+        syntaxStyle !== null &&
+        (codeFiletype() === "markdown" || orgParserReady)
       const title = () => {
         const resolved = item()
         // Location only: the rendered first line already carries the
@@ -317,7 +338,7 @@ export default Plugin.define({
         <box flexDirection="column">
           <text fg={context.theme.text.base}>{title()}</text>
           {useCode() ? (
-            <code content={plainContent()} filetype="markdown" syntaxStyle={syntaxStyle} />
+            <code content={plainContent()} filetype={codeFiletype()} syntaxStyle={syntaxStyle} />
           ) : (
             lines().map((line) => <text fg={context.theme.text.base}>{line || " "}</text>)
           )}
