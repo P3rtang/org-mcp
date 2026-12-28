@@ -446,8 +446,8 @@
    - [x] Support `pattern` for regex validation on strings.
    - [x] Support `format` for string formats (email, uri, date-time, etc.).
    - [x] Support `minimum` and `maximum` for numeric bounds.
-** NEXT Movement and Reordering :move:order:
-   SCHEDULED: <2026-02-14 Sat> DEADLINE: <2026-02-15 Sun>
+** DONE Movement and Reordering :move:order:
+   SCHEDULED: <2026-02-14 Sat> DEADLINE: <2026-02-15 Sun> CLOSED: [2026-12-28 Mon 13:39]
    :PROPERTIES:
    :ID: 65811682
    :END:
@@ -464,22 +464,24 @@
     - [x] Implement ~MoveChild~ in ~Header~, ~Bullet~, and ~OrgFile~ to support reordering within the same parent.
     - [x] Implement a global ~Move(source Uid, targetParent Uid, targetIndex int)~ in ~OrgFile~ to handle cross-parent movement.
     - [x] Ensure ~Header.SetLevel~ is called recursively when a header is reparented to a new depth.
-*** TODO Phase 2: MCP Tool Implementation
+*** DONE Phase 2: MCP Tool Implementation
+    CLOSED: [2026-12-28 Mon 13:39]
     :PROPERTIES:
     :ID: 62507500
     :END:
-    - [ ] Create a new ~move_item~ tool in a new file ~tools/move_tool.go~.
-    - [ ] Define the input schema: ~source_uid~ (string, required), ~target_parent_uid~ (string, required), ~target_index~ (int, optional).
-    - [ ] Support semantic targets like ~"top"~ or ~"bottom"~ for the ~target_index~ to make it easier for LLMs.
-    - [ ] Support *Relative Mode*: Add ~before_uid~ and ~after_uid~ as optional alternatives to ~target_index~.
-    - [ ] Support *Swap Mode*: Implement a specific method to atomically exchange the positions of two UIDs.
-*** TODO Phase 3: Validation & Tests
+    - [x] Create a new ~move_item~ tool in a new file ~tools/move_tool.go~.
+    - [x] Define the input schema: ~source_uid~ (string, required), ~target_parent_uid~ (string, required), ~target_index~ (int, optional).
+    - [x] Support semantic targets like ~"top"~ or ~"bottom"~ for the ~target_index~ to make it easier for LLMs.
+    - [x] Support *Relative Mode*: Add ~before_uid~ and ~after_uid~ as optional alternatives to ~target_index~.
+    - [x] Support *Swap Mode*: Implement a specific method to atomically exchange the positions of two UIDs.
+*** DONE Phase 3: Validation & Tests
+    CLOSED: [2026-12-28 Mon 13:39]
     :PROPERTIES:
     :ID: 41514169
     :END:
-    - [ ] Unit test: Reordering bullets within a single header and verifying UID updates (e.g., .b0 -> .b1).
-    - [ ] Unit test: Moving a header between two different parent headers and verifying structural integrity.
-    - [ ] Integration test: Using the MCP tool to move a bullet and checking the diff output.
+    - [x] Unit test: Reordering bullets within a single header and verifying UID updates (e.g., .b0 -> .b1).
+    - [x] Unit test: Moving a header between two different parent headers and verifying structural integrity.
+    - [x] Integration test: Using the MCP tool to move a bullet and checking the diff output.
 ** TODO Exporting & Integration (Notion) :export:notion:
    :PROPERTIES:
    :ID: 11607416

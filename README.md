@@ -127,6 +127,7 @@ can be edited and managed without a separate import step.
 | `manage_text` | Add or update plain text content within headers |
 | `manage_code_block` | Add, update, remove `#+BEGIN_SRC` blocks (named blocks included) |
 | `manage_table` | Create tables and add/update/remove rows and columns |
+| `move_item` | Move/reorder items within or across parents by index, before/after anchor, swap, or top/bottom |
 | `query_table` | Read tables by range/column selectors, or with SQL — `SELECT` queries calculate; `INSERT`/`UPDATE`/`DELETE`/`ALTER` execute **and persist back** into the table and file (typed by the `#+TYPE:` row, under the full uid, short name, or `t`) |
 | `query_items` | Query items with filters (status/tags/text/date), pagination, and return token-efficient CSV |
 | `vector_search` | Semantic search using embeddings (`depth1` default returns items with children, max-scored over `item` + `depth1`; `node` returns all items from `item` rows) |

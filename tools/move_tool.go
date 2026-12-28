@@ -1,0 +1,418 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+
+	"github.com/p3rtang/org-mcp/mcp"
+	"github.com/p3rtang/org-mcp/orgmcp"
+	. "github.com/p3rtang/org-mcp/orgmcp/types"
+	"github.com/p3rtang/org-mcp/utils/itertools"
+	"github.com/p3rtang/org-mcp/utils/option"
+)
+
+type MoveInputSchema struct {
+	Moves        []MoveInputMove     `json:"moves" jsonschema:"description=The list of move operations to perform"`
+	Path         string              `json:"path,omitempty" jsonschema:"description=Org or Markdown file to modify (default ./.tasks.org).,required=false"`
+	ShowDiff     bool                `json:"show_diff,omitempty" jsonschema:"description=Return the diff of changes made.,default=false"`
+	ShowAffected option.Option[bool] `json:"show_affected,omitempty" jsonschema:"description=Include affected items (and children) in response.,default=true,required=false"`
+	Columns      []*orgmcp.Column    `json:"columns,omitempty" jsonschema:"description=Output columns; default [UID; PREVIEW]."`
+}
+
+// MoveInputMove moves one item. Exactly one addressing mode must be
+// given: target_index (non-blank index under the target parent),
+// before_uid, after_uid, swap_with_uid, or position (top/bottom).
+// UIDs are snapshot UIDs from query time: they keep resolving to the
+// same items for the whole batch even after earlier ops move siblings.
+type MoveInputMove struct {
+	Method          string `json:"method,omitempty" jsonschema:"description=Move operation.,enum=move,default=move"`
+	SourceUID       string `json:"source_uid" jsonschema:"description=UID of the item to move.,required=true"`
+	TargetParentUID string `json:"target_parent_uid,omitempty" jsonschema:"description=UID of the new parent; omit to move within the current parent. With swap_with_uid, omit or repeat the swap partner's parent UID."`
+	TargetIndex     *int   `json:"target_index,omitempty" jsonschema:"description=Final index among the target parent's non-blank children (0-based, matching positional UIDs). Same parent: 0..count-1. Cross-parent: 0..count, where count appends at the end."`
+	BeforeUID       string `json:"before_uid,omitempty" jsonschema:"description=UID of the sibling in the target parent before which to insert the source."`
+	AfterUID        string `json:"after_uid,omitempty" jsonschema:"description=UID of the sibling in the target parent after which to insert the source."`
+	SwapWithUID     string `json:"swap_with_uid,omitempty" jsonschema:"description=UID of the item to atomically exchange positions with (same or different parent)."`
+	Position        string `json:"position,omitempty" jsonschema:"description=Semantic target: top (first non-blank child) or bottom (last).,enum=top;bottom"`
+}
+
+func (t *MoveInputMove) modeCount() int {
+	modes := 0
+	if t.TargetIndex != nil {
+		modes++
+	}
+	if t.BeforeUID != "" {
+		modes++
+	}
+	if t.AfterUID != "" {
+		modes++
+	}
+	if t.SwapWithUID != "" {
+		modes++
+	}
+	if t.Position != "" {
+		modes++
+	}
+	return modes
+}
+
+func moveResolveParent(of *orgmcp.OrgFile, item Render) (Render, bool) {
+	return of.GetUid(item.ParentUid()).Split()
+}
+
+func moveIsChild(parent, child Render) bool {
+	for _, c := range parent.Children() {
+		if c == child {
+			return true
+		}
+	}
+	return false
+}
+
+func moveIsContainer(item Render) bool {
+	switch item.(type) {
+	case *orgmcp.OrgFile, *orgmcp.Header, *orgmcp.Bullet:
+		return true
+	}
+	return false
+}
+
+// moveBulletTargetAllows mirrors the legality rule in
+// Bullet.AddChildren: only bullets, plain text, code blocks and
+// tables may live under a bullet.
+func moveBulletTargetAllows(parent, item Render) bool {
+	if _, isBullet := parent.(*orgmcp.Bullet); !isBullet {
+		return true
+	}
+	switch item.(type) {
+	case *orgmcp.Bullet, *orgmcp.PlainText, *orgmcp.CodeBlock, *orgmcp.Table:
+		return true
+	}
+	return false
+}
+
+func moveIsAncestor(of *orgmcp.OrgFile, maybeAncestor, item Render) bool {
+	for parent, ok := moveResolveParent(of, item); ok; {
+		if parent == maybeAncestor {
+			return true
+		}
+		if _, isRoot := parent.(*orgmcp.OrgFile); isRoot {
+			return false
+		}
+		parent, ok = moveResolveParent(of, parent)
+	}
+	return false
+}
+
+func moveNonBlankCount(parent Render) int {
+	count := 0
+	for _, c := range parent.Children() {
+		if c.TypeName() != "blank" {
+			count++
+		}
+	}
+	return count
+}
+
+func moveChildrenExcluding(parent, exclude Render) []Render {
+	children := make([]Render, 0, len(parent.Children()))
+	for _, c := range parent.Children() {
+		if c != exclude {
+			children = append(children, c)
+		}
+	}
+	return children
+}
+
+// moveRawIndexForNonBlank returns the raw children-slice index at which
+// to insert so the item lands at non-blank index k (0-based) among the
+// given children: the position of the k-th non-blank child, or
+// len(children) when k equals the non-blank count (append).
+func moveRawIndexForNonBlank(children []Render, k int) int {
+	nonBlank := 0
+	for i, c := range children {
+		if c.TypeName() == "blank" {
+			continue
+		}
+		if nonBlank == k {
+			return i
+		}
+		nonBlank++
+	}
+	return len(children)
+}
+
+func moveRawIndexOf(children []Render, target Render) int {
+	for i, c := range children {
+		if c == target {
+			return i
+		}
+	}
+	return -1
+}
+
+func (t *MoveInputMove) Apply(ctx context.Context, of *orgmcp.OrgFile) (res ApplyResult) {
+	res.affectedItems = make(map[Uid]Render)
+
+	if t.Method != "" && t.Method != "move" {
+		res.err = fmt.Errorf(MOVE_TOOL_INVALID_METHOD, t.Method)
+		return
+	}
+	if modes := t.modeCount(); modes == 0 {
+		res.err = fmt.Errorf(MOVE_TOOL_MODE_REQUIRED)
+		return
+	} else if modes > 1 {
+		res.err = fmt.Errorf(MOVE_TOOL_MODE_CONFLICT, modes)
+		return
+	}
+	if t.Position != "" && t.Position != "top" && t.Position != "bottom" {
+		res.err = fmt.Errorf(MOVE_TOOL_INVALID_POSITION, t.Position)
+		return
+	}
+
+	// Resolve by snapshot UID to item pointers first; internal orgmcp
+	// ops match on current UIDs, which change for positional items
+	// after earlier ops in the batch, so re-derive UIDs from the
+	// resolved pointers below.
+	source, ok := of.GetUid(NewUid(t.SourceUID)).Split()
+	if !ok {
+		res.err = fmt.Errorf(MOVE_TOOL_SOURCE_NOT_FOUND, t.SourceUID)
+		return
+	}
+	if _, isRoot := source.(*orgmcp.OrgFile); isRoot {
+		res.err = fmt.Errorf(MOVE_ROOT)
+		return
+	}
+
+	if t.SwapWithUID != "" {
+		res.err = t.applySwap(of, source, &res)
+		return
+	}
+
+	sourceParent, ok := moveResolveParent(of, source)
+	if !ok {
+		res.err = fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, source.ParentUid())
+		return
+	}
+
+	targetParent := sourceParent
+	if t.TargetParentUID != "" {
+		tp, found := of.GetUid(NewUid(t.TargetParentUID)).Split()
+		if !found {
+			res.err = fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, t.TargetParentUID)
+			return
+		}
+		targetParent = tp
+	}
+	if !moveIsContainer(targetParent) {
+		res.err = fmt.Errorf(MOVE_INVALID_PARENT, targetParent.Uid(), targetParent)
+		return
+	}
+
+	var anchor Render
+	if t.BeforeUID != "" || t.AfterUID != "" {
+		anchorUID := t.BeforeUID
+		if anchorUID == "" {
+			anchorUID = t.AfterUID
+		}
+		a, found := of.GetUid(NewUid(anchorUID)).Split()
+		if !found {
+			res.err = fmt.Errorf(MOVE_TOOL_ANCHOR_NOT_FOUND, anchorUID)
+			return
+		}
+		if a == source {
+			res.err = fmt.Errorf(MOVE_TOOL_ANCHOR_SELF, anchorUID)
+			return
+		}
+		if !moveIsChild(targetParent, a) {
+			res.err = fmt.Errorf(MOVE_TOOL_ANCHOR_NOT_IN_PARENT, anchorUID, targetParent.Uid())
+			return
+		}
+		anchor = a
+	}
+
+	sameParent := targetParent == sourceParent
+
+	if sameParent {
+		children := moveChildrenExcluding(targetParent, source)
+		var rawTo int
+		switch {
+		case t.TargetIndex != nil:
+			maxValid := moveNonBlankCount(targetParent) - 1
+			if *t.TargetIndex < 0 || *t.TargetIndex > maxValid {
+				res.err = fmt.Errorf(MOVE_TOOL_INDEX_OUT_OF_RANGE, *t.TargetIndex, targetParent.Uid(), maxValid)
+				return
+			}
+			rawTo = moveRawIndexForNonBlank(children, *t.TargetIndex)
+		case t.BeforeUID != "":
+			rawTo = moveRawIndexOf(children, anchor)
+		case t.AfterUID != "":
+			rawTo = moveRawIndexOf(children, anchor) + 1
+		case t.Position == "top":
+			rawTo = moveRawIndexForNonBlank(children, 0)
+		default: // bottom
+			rawTo = len(children)
+		}
+		res.err = targetParent.Move(NewMoveOperation(NewIndexOperation(source.Uid(), rawTo)))
+	} else {
+		var rawIndex int
+		switch {
+		case t.TargetIndex != nil:
+			maxValid := moveNonBlankCount(targetParent)
+			if *t.TargetIndex < 0 || *t.TargetIndex > maxValid {
+				res.err = fmt.Errorf(MOVE_TOOL_INDEX_OUT_OF_RANGE, *t.TargetIndex, targetParent.Uid(), maxValid)
+				return
+			}
+			rawIndex = moveRawIndexForNonBlank(targetParent.Children(), *t.TargetIndex)
+		case t.BeforeUID != "":
+			rawIndex = moveRawIndexOf(targetParent.Children(), anchor)
+		case t.AfterUID != "":
+			rawIndex = moveRawIndexOf(targetParent.Children(), anchor) + 1
+		case t.Position == "top":
+			rawIndex = moveRawIndexForNonBlank(targetParent.Children(), 0)
+		default: // bottom
+			rawIndex = len(targetParent.Children())
+		}
+		res.err = of.Move(NewMoveOperation(NewSwapParentOperation(source.Uid(), targetParent.Uid(), rawIndex)))
+	}
+	if res.err != nil {
+		return
+	}
+
+	res.affectedItems[source.Uid()] = source
+	res.affectedItems[targetParent.Uid()] = targetParent
+	return
+}
+
+// applySwap exchanges source and partner atomically as two cross-parent
+// moves: partner takes source's exact raw slot in source's parent, then
+// source takes partner's exact raw slot in partner's parent. Relatedness
+// and bullet-legality are pre-checked in both directions so a rejected
+// swap never leaves the tree half-swapped.
+func (t *MoveInputMove) applySwap(of *orgmcp.OrgFile, source Render, res *ApplyResult) error {
+	partner, ok := of.GetUid(NewUid(t.SwapWithUID)).Split()
+	if !ok {
+		return fmt.Errorf(MOVE_TOOL_SWAP_NOT_FOUND, t.SwapWithUID)
+	}
+	if partner == source {
+		return fmt.Errorf(MOVE_TOOL_SWAP_SELF, t.SwapWithUID)
+	}
+	if _, isRoot := partner.(*orgmcp.OrgFile); isRoot {
+		return fmt.Errorf(MOVE_ROOT)
+	}
+
+	sourceParent, ok := moveResolveParent(of, source)
+	if !ok {
+		return fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, source.ParentUid())
+	}
+	partnerParent, ok := moveResolveParent(of, partner)
+	if !ok {
+		return fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, partner.ParentUid())
+	}
+
+	if t.TargetParentUID != "" {
+		tp, found := of.GetUid(NewUid(t.TargetParentUID)).Split()
+		if !found {
+			return fmt.Errorf(MOVE_TOOL_TARGET_PARENT_NOT_FOUND, t.TargetParentUID)
+		}
+		if tp != partnerParent {
+			return fmt.Errorf(MOVE_TOOL_SWAP_PARENT_MISMATCH, t.SwapWithUID, partnerParent.Uid(), tp.Uid())
+		}
+	}
+
+	if moveIsAncestor(of, source, partner) || moveIsAncestor(of, partner, source) {
+		return fmt.Errorf(MOVE_TOOL_SWAP_RELATED, t.SourceUID, t.SwapWithUID)
+	}
+	if !moveIsContainer(sourceParent) || !moveIsContainer(partnerParent) {
+		badParent := sourceParent
+		if moveIsContainer(sourceParent) {
+			badParent = partnerParent
+		}
+		return fmt.Errorf(MOVE_INVALID_PARENT, badParent.Uid(), badParent)
+	}
+	if !moveBulletTargetAllows(sourceParent, partner) {
+		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, partner, partner.Uid(), sourceParent.Uid())
+	}
+	if !moveBulletTargetAllows(partnerParent, source) {
+		return fmt.Errorf(MOVE_ILLEGAL_CHILD_TYPE, source, source.Uid(), partnerParent.Uid())
+	}
+
+	sourceIndex := moveRawIndexOf(sourceParent.Children(), source)
+	partnerIndex := moveRawIndexOf(partnerParent.Children(), partner)
+
+	// Same-parent swap: one slice operation.
+	if sourceParent == partnerParent {
+		err := sourceParent.Move(NewMoveOperation(NewSwapOperation(source.Uid(), partner.Uid())))
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := of.Move(NewMoveOperation(NewSwapParentOperation(partner.Uid(), sourceParent.Uid(), sourceIndex))); err != nil {
+			return err
+		}
+		if err := of.Move(NewMoveOperation(NewSwapParentOperation(source.Uid(), partnerParent.Uid(), partnerIndex))); err != nil {
+			return err
+		}
+	}
+
+	res.affectedItems[source.Uid()] = source
+	res.affectedItems[partner.Uid()] = partner
+	res.affectedItems[sourceParent.Uid()] = sourceParent
+	res.affectedItems[partnerParent.Uid()] = partnerParent
+	return nil
+}
+
+var MoveTool = mcp.GenericTool[MoveInputSchema]{
+	Name:        "move_item",
+	Description: "Move or reorder items: move a header, bullet, text, table or codeblock within its parent or under a new parent, or atomically swap two items. Each op takes source_uid plus exactly one addressing mode: target_index (final index among the target parent's non-blank children, 0-based like positional UIDs; same parent 0..count-1, cross-parent 0..count where count appends), before_uid / after_uid (insert next to that sibling in the target parent), swap_with_uid (exchange positions with that item, same or different parent), or position top/bottom. Omit target_parent_uid to move within the current parent. UIDs are snapshot UIDs from query time and keep resolving to the same items for the whole batch, even after earlier ops move siblings; positional UIDs in the saved file are re-derived on next load, so re-query after structural changes. show_diff returns the file diff of the change." + batchBestEffortNote + " Check per-op errors and affected_count, don't assume every op succeeded." + batchSnapshotNote,
+	Callback: func(ctx context.Context, input MoveInputSchema, options mcp.FuncOptions) (resp []any, err error) {
+		path := options.ResolvePath(input.Path)
+
+		orgFile, err := mcp.LoadOrgFile(ctx, path)
+		if err != nil {
+			return
+		}
+
+		affectedCount := 0
+		affectedItems := map[Uid]Render{}
+
+		for i := range input.Moves {
+			res := input.Moves[i].Apply(ctx, orgFile)
+
+			if res.err != nil {
+				resp = append(resp, res.err.Error())
+			}
+
+			maps.Copy(affectedItems, res.affectedItems)
+			affectedCount += len(res.affectedItems)
+		}
+
+		ordered := []Render{}
+
+		if input.ShowAffected.UnwrapOr(true) {
+			locationTable := orgFile.BuildLocationTable()
+			ordered = append(ordered, itertools.Collect(maps.Values(affectedItems))...)
+
+			slices.SortFunc(ordered, func(a, b Render) int {
+				return (*locationTable)[a.Uid()] - (*locationTable)[b.Uid()]
+			})
+
+			if len(input.Columns) == 0 {
+				input.Columns = append(input.Columns, &orgmcp.ColUidValue, &orgmcp.ColPreviewValue)
+			}
+
+			resp = append(resp, orgmcp.PrintCsv(orgmcp.RowsOf(ordered), input.Columns))
+			resp = append(resp, map[string]any{
+				"affected_count": affectedCount,
+			})
+		}
+
+		diff, err := mcp.WriteOrgFileToDisk(ctx, orgFile, path)
+		if input.ShowDiff {
+			resp = append(resp, diff)
+		}
+
+		return
+	},
+}

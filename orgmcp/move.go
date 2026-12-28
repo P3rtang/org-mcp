@@ -60,20 +60,50 @@ func (p *PlainText) Move(op MoveOperation) (err error) {
 // no item becomes unaddressable by its pre-move ID. Positional UIDs
 // (.b<n>, .t<n>) derive from the parent pointer and a stored sibling
 // index, so SetParent changes the moved item's derived UID (and every
-// descendant's). That is safe mid-call because resolution always goes
-// through the OrgFile.items map, which keeps the old UID keys pointing at
-// the same items until the saved file is reparsed and the index rebuilt
-// with the new structure's UIDs. Rendering follows children-slice order.
-func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
-	source, ok := of.GetUid(op.Uid).Split()
-	if !ok {
-		return fmt.Errorf(MOVE_SOURCE_NOT_FOUND, op.Uid)
+// descendant's). That is safe mid-call because callers resolve items to
+// pointers through the OrgFile.items map (keyed by pre-move UIDs, rebuilt
+// only when the saved file is reparsed) and then address orgmcp ops by
+// current UID, which findByCurrentUid resolves by walking the tree.
+// Rendering follows children-slice order.
+// findByCurrentUid walks the children slices matching items by their
+// current derived UID, returning the item and its parent. Cross-parent
+// moves resolve this way rather than through the OrgFile.items map:
+// the map is keyed by parse-time (snapshot) UIDs, so an item moved
+// earlier in the same batch — whose derived UID changed when it was
+// reparented — is only findable by its current UID here. Callers that
+// snapshot-resolve pointers first (the tool layer) pass current UIDs.
+func (of *OrgFile) findByCurrentUid(uid Uid) (item, parent Render, found bool) {
+	var walk func(parent Render) bool
+	walk = func(p Render) bool {
+		for _, child := range p.Children() {
+			if child.Uid() == uid {
+				item, parent, found = child, p, true
+				return true
+			}
+			if walk(child) {
+				return true
+			}
+		}
+		return false
 	}
-	if _, isRoot := source.(*OrgFile); isRoot {
+	walk(of)
+	return item, parent, found
+}
+
+func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
+	if op.Uid == NewUid(0) || op.Uid == NewUid("root") {
 		return fmt.Errorf(MOVE_ROOT)
 	}
 
-	target, ok := of.GetUid(op.NewParent).Split()
+	source, oldParent, ok := of.findByCurrentUid(op.Uid)
+	if !ok {
+		return fmt.Errorf(MOVE_SOURCE_NOT_FOUND, op.Uid)
+	}
+
+	target, _, ok := of.findByCurrentUid(op.NewParent)
+	if op.NewParent == NewUid(0) || op.NewParent == NewUid("root") {
+		target, ok = of, true
+	}
 	if !ok {
 		return fmt.Errorf(MOVE_TARGET_PARENT_NOT_FOUND, op.NewParent)
 	}
@@ -84,11 +114,6 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 		return fmt.Errorf(MOVE_INVALID_PARENT, op.NewParent, target)
 	}
 
-	oldParent, ok := of.GetUid(source.ParentUid()).Split()
-	if !ok {
-		return fmt.Errorf(MOVE_UID_NOT_FOUND, source.ParentUid())
-	}
-
 	// Same-parent moves delegate to the slice operation so index semantics
 	// (final position after removal) match IndexOperation exactly.
 	if oldParent.Uid() == target.Uid() {
@@ -96,7 +121,8 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 	}
 
 	// Cycle check: the target must not be the source itself or inside the
-	// source's subtree.
+	// source's subtree. Ancestors are resolved by current UID (see
+	// findByCurrentUid) so the walk stays correct mid-batch.
 	for cur := target; cur != nil; {
 		if cur.Uid() == source.Uid() {
 			return fmt.Errorf(MOVE_CYCLE, op.Uid, op.NewParent)
@@ -104,7 +130,7 @@ func (of *OrgFile) moveAcrossParents(op SwapParentOperation) error {
 		if _, isRoot := cur.(*OrgFile); isRoot {
 			break
 		}
-		parent, found := of.GetUid(cur.ParentUid()).Split()
+		_, parent, found := of.findByCurrentUid(cur.Uid())
 		if !found {
 			break
 		}
