@@ -183,11 +183,12 @@ export default Plugin.define({
       return item
     }
 
-    function pinLabel(pin: Pin): string {
+    function pinLabel(pin: Pin, maxChars = 48): string {
       const item = resolvePin(pin)
       if (!item) return `${pin.uid} (unresolved)`
       const head = `${item.status ? item.status + " " : ""}${item.preview}`
-      return `${truncate(head, 48)} (${pin.uid}${item.line ? ":" + item.line : ""})`
+      const shown = maxChars > 0 ? truncate(head, maxChars) : head
+      return `${shown} (${pin.uid}${item.line ? ":" + item.line : ""})`
     }
 
     function subtreeLines(item: ResolvedItem): string[] {
@@ -236,7 +237,7 @@ export default Plugin.define({
           {pins().map((pin, i) => (
             <box onMouseDown={pinMouseDown(i, false)}>
               <text fg={context.theme.text.base} selectable={false}>
-                {(i === pinIndex() ? "▸ " : "  ") + pinLabel(pin)}
+                {(i === pinIndex() ? "▸ " : "  ") + pinLabel(pin, 0)}
               </text>
             </box>
           ))}
