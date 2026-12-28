@@ -4,11 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
-	"github.com/p3rtang/org-mcp/internal/testutil"
 	"github.com/p3rtang/org-mcp/mcp"
 	tablepkg "github.com/p3rtang/org-mcp/orgmcp/table"
 	"github.com/p3rtang/org-mcp/tools"
@@ -79,51 +76,10 @@ func (liveBatch) table(t *testing.T, path, ops string) string {
 	return callBatch(t, resp, err)
 }
 
-type batchCase struct {
-	caseName    string
-	tool        string
-	fixture     string // empty means batchFixture
-	ops         string
-	wantResp    []string
-	wantFile    []string
-	wantFileNot []string
-}
-
-func (c batchCase) Name() string { return c.caseName }
-
-func (c batchCase) Run(t *testing.T) {
-	subject := batchSubject(liveBatch{})
-	fixture := c.fixture
-	if fixture == "" {
-		fixture = batchFixture
-	}
-	dir := writeOrgTree(t, map[string]string{"tasks.org": fixture})
-	path := filepath.Join(dir, "tasks.org")
-	var resp string
-	switch c.tool {
-	case "header":
-		resp = subject.header(t, path, c.ops)
-	case "bullet":
-		resp = subject.bullet(t, path, c.ops)
-	case "text":
-		resp = subject.text(t, path, c.ops)
-	case "codeblock":
-		resp = subject.codeblock(t, path, c.ops)
-	case "table":
-		resp = subject.table(t, path, c.ops)
-	default:
-		t.Fatalf("unknown tool %q", c.tool)
-	}
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testutil.CheckAll(t,
-		testutil.Contains("response", resp, c.wantResp),
-		testutil.Contains("file", string(after), c.wantFile),
-		testutil.NotContains("file", string(after), c.wantFileNot),
-	)
-}
+// batchCase is the shared toolCase shape (see toolcase_test.go for the
+// harness loop); the tool field selects the invoker wired up in
+// TestBatchSemanticsBestEffort.
+type batchCase = toolCase
 
 const batchFixture = "* TODO Old header\n  :PROPERTIES:\n  :ID: 11111111\n  :END:\n  - [ ] alpha\n  - [ ] bravo\n  - [ ] charlie\n  plain text body\n  #+NAME: blk\n  #+BEGIN_SRC go\n  code line\n  #+END_SRC\n  #+NAME: t1\n  | A | B |\n  |---+---|\n  | 1 | 2 |\n"
 
@@ -185,13 +141,27 @@ func TestBatchSemanticsBestEffort(t *testing.T) {
 			wantFileNot: []string{"alpha", "bravo"},
 		},
 		{
-			caseName:    "removing a sub-bullet removes only that sub-bullet",
-			tool:        "bullet",
-			fixture:     batchNestedFixture,
-			ops:         `[{"method":"remove","uid":"11111111.b0.b1"}]`,
-			wantFile:    []string{"parent bullet", "sub alpha", "sub charlie"},
-			wantFileNot: []string{"sub bravo"},
+			caseName:       "removing a sub-bullet removes only that sub-bullet",
+			tool:           "bullet",
+			fixtureContent: batchNestedFixture,
+			ops:            `[{"method":"remove","uid":"11111111.b0.b1"}]`,
+			wantFile:       []string{"parent bullet", "sub alpha", "sub charlie"},
+			wantFileNot:    []string{"sub bravo"},
 		},
 	}
-	testutil.RunCases(t, cases)
+	subject := batchSubject(liveBatch{})
+	invokers := map[string]func(t *testing.T, path, ops string) string{
+		"header":    subject.header,
+		"bullet":    subject.bullet,
+		"text":      subject.text,
+		"codeblock": subject.codeblock,
+		"table":     subject.table,
+	}
+	for i := range cases {
+		if cases[i].fixtureContent == "" {
+			cases[i].fixtureContent = batchFixture
+		}
+		cases[i].invoke = invokers[cases[i].tool]
+	}
+	toolHarness{}.RunCases(t, cases)
 }
