@@ -191,9 +191,55 @@ export default Plugin.define({
       return `${shown} (${pin.uid}${item.line ? ":" + item.line : ""})`
     }
 
-    function subtreeLines(item: ResolvedItem): string[] {
-      if (!item.content) return []
-      return item.content.replace(/\n$/, "").split("\n")
+    function headingLevelOf(line: string): number {
+      const match = line.match(/^(\*+|#+)\s/)
+      return match ? match[1].length : 0
+    }
+
+    function subtreeLines(pin: Pin, item: ResolvedItem): string[] {
+      if (item.content) {
+        return item.content.replace(/\n$/, "").split("\n")
+      }
+      // Fallback (e.g. an older org-mcp on PATH without --content):
+      // slice the raw file from the item's line to the end of its
+      // subtree — next heading of equal-or-higher level for headers,
+      // next 30 lines otherwise.
+      try {
+        const lines = readFileSync(pin.path, "utf8").split("\n")
+        const start = Math.max(0, (item.line || 1) - 1)
+        let end = Math.min(lines.length, start + 30)
+        if (item.type === "header") {
+          end = lines.length
+          for (let i = start + 1; i < lines.length; i++) {
+            const level = headingLevelOf(lines[i])
+            if (level > 0 && level <= item.level) {
+              end = i
+              break
+            }
+          }
+          end = Math.min(end, start + 200)
+        }
+        return lines.slice(start, end)
+      } catch {
+        return []
+      }
+    }
+
+    function PinExcerpt(props: { pin: Pin }) {
+      const item = resolvePin(props.pin)
+      if (!item) {
+        return <text fg={context.theme.text.base}>{props.pin.path} — unresolved</text>
+      }
+      return (
+        <box flexDirection="column">
+          <text fg={context.theme.text.base}>
+            {`${props.pin.path}:${item.line}  [${item.type}]${item.status ? " " + item.status : ""}`}
+          </text>
+          {subtreeLines(props.pin, item).map((line) => (
+            <text fg={context.theme.text.base}>{line || " "}</text>
+          ))}
+        </box>
+      )
     }
 
     function PinsPanel(props: { panel: any }) {
@@ -241,26 +287,7 @@ export default Plugin.define({
               </text>
             </box>
           ))}
-          <Show when={selected()}>
-            {(pin) => (
-              <box flexDirection="column">
-                {(() => {
-                  const item = resolvePin(pin)
-                  if (!item) return <text fg={context.theme.text.base}>{pin.path} — unresolved</text>
-                  return (
-                    <box flexDirection="column">
-                      <text fg={context.theme.text.base}>
-                        {`${pin.path}:${item.line}  [${item.type}]${item.status ? " " + item.status : ""}`}
-                      </text>
-                      {subtreeLines(item).map((line) => (
-                        <text fg={context.theme.text.base}>{line || " "}</text>
-                      ))}
-                    </box>
-                  )
-                })()}
-              </box>
-            )}
-          </Show>
+          {selected() ? <PinExcerpt pin={selected() as Pin} /> : null}
         </box>
       )
     }
