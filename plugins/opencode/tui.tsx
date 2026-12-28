@@ -225,14 +225,61 @@ export default Plugin.define({
       }
     }
 
-    function PinExcerpt(props: { pin: Pin }) {
+    // Word-wrap one rendered line to the panel width with a hanging
+    // indent: continuation rows align under the line's content (its
+    // leading indentation, plus bullet-marker width) instead of
+    // restarting at column 0, which keeps nested bullets readable.
+    function wrapLine(line: string, width: number): string[] {
+      if (line.length <= width) return [line]
+      const indent = line.match(/^ */)?.[0] ?? ""
+      const rest = line.slice(indent.length)
+      let extra = ""
+      if (rest.startsWith("- [ ] ") || rest.startsWith("- [x] ") || rest.startsWith("- [X] ")) {
+        extra = "      "
+      } else if (rest.startsWith("- ")) {
+        extra = "  "
+      }
+      const hanging = indent + extra
+      let avail = Math.max(10, width - indent.length)
+      const contAvail = Math.max(10, width - hanging.length)
+      const rows: string[] = []
+      let current = ""
+      const pushWord = (word: string) => {
+        let w = word
+        while (w.length > avail) {
+          rows.push((rows.length === 0 ? indent : hanging) + w.slice(0, avail))
+          w = w.slice(avail)
+          avail = contAvail
+        }
+        current = w
+      }
+      for (const word of rest.split(" ")) {
+        if (current.length === 0) {
+          pushWord(word)
+        } else if (current.length + 1 + word.length <= avail) {
+          current += " " + word
+        } else {
+          rows.push((rows.length === 0 ? indent : hanging) + current)
+          avail = contAvail
+          pushWord(word)
+        }
+      }
+      if (current.length > 0 || rows.length === 0) {
+        rows.push((rows.length === 0 ? indent : hanging) + current)
+      }
+      return rows
+    }
+
+    function PinExcerpt(props: { pin: Pin; width?: number }) {
       // Reactive: props.pin is a getter that changes as the selection
       // moves; memos reading it keep the excerpt in sync (a plain body
       // read would freeze on the first pin ever shown).
       const item = createMemo(() => resolvePin(props.pin))
       const lines = createMemo(() => {
         const resolved = item()
-        return resolved ? subtreeLines(props.pin, resolved) : []
+        if (!resolved) return []
+        const width = Math.max(20, (props.width || 72) - 2)
+        return subtreeLines(props.pin, resolved).flatMap((line) => wrapLine(line, width))
       })
       const title = () => {
         const resolved = item()
@@ -299,7 +346,7 @@ export default Plugin.define({
           <text fg={context.theme.text.base}>
             {"─".repeat(Math.max(10, props.panel?.width || 72))}
           </text>
-          {selected() ? <PinExcerpt pin={selected() as Pin} /> : null}
+          {selected() ? <PinExcerpt pin={selected() as Pin} width={props.panel?.width} /> : null}
         </box>
       )
     }
