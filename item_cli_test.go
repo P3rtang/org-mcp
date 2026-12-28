@@ -12,14 +12,14 @@ import (
 // itemLookupSubject is the interface under test: resolving one UID in
 // one file (the `org-mcp item` core behind the CLI).
 type itemLookupSubject interface {
-	lookup(t *testing.T, path, uid string, withContent bool, maxLines int) (itemInfo, error)
+	lookup(t *testing.T, path, uid string, withContent bool, maxLines int, format string) (itemInfo, error)
 }
 
 type liveItemLookup struct{}
 
-func (liveItemLookup) lookup(t *testing.T, path, uid string, withContent bool, maxLines int) (itemInfo, error) {
+func (liveItemLookup) lookup(t *testing.T, path, uid string, withContent bool, maxLines int, format string) (itemInfo, error) {
 	t.Helper()
-	return lookupItem(context.Background(), path, uid, withContent, maxLines)
+	return lookupItem(context.Background(), path, uid, withContent, maxLines, format)
 }
 
 type itemLookupCase struct {
@@ -28,6 +28,7 @@ type itemLookupCase struct {
 	uid            string
 	content        bool
 	maxLines       int
+	format         string
 	wantContent    []string
 	wantContentNot []string
 	want           itemInfo
@@ -39,7 +40,7 @@ func (c itemLookupCase) Name() string { return c.caseName }
 func (c itemLookupCase) Run(t *testing.T) {
 	subject := itemLookupSubject(liveItemLookup{})
 	path := filepath.Join("test_fixtures", "move", c.fixture)
-	got, err := subject.lookup(t, path, c.uid, c.content, c.maxLines)
+	got, err := subject.lookup(t, path, c.uid, c.content, c.maxLines, c.format)
 
 	checks := []testutil.Check{}
 	if c.wantErr != "" {
@@ -136,6 +137,26 @@ func TestItemLookup(t *testing.T) {
 				UID: "aaaa1111", Type: "header", Preview: "Alpha",
 				Level: 1, Line: 1, ParentUID: "0",
 			},
+		},
+		{
+			caseName:       "org header content as markdown renders hash heading",
+			fixture:        "bullets.org",
+			uid:            "aaaa1111",
+			content:        true,
+			format:         "markdown",
+			wantContent:    []string{"# Alpha", "- one", "- two"},
+			wantContentNot: []string{"* Alpha"},
+			want: itemInfo{
+				UID: "aaaa1111", Type: "header", Preview: "Alpha",
+				Level: 1, Line: 1, ParentUID: "0",
+			},
+		},
+		{
+			caseName: "invalid format errors",
+			fixture:  "bullets.org",
+			uid:      "aaaa1111",
+			format:   "yaml",
+			wantErr:  "ERROR | org-mcp item: invalid format `yaml`; expected org or markdown",
 		},
 		{
 			caseName: "unknown UID errors with path",
