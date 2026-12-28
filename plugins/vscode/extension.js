@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const { spawn } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const SUPPORTED_EXTENSIONS = new Set(['.org', '.md', '.markdown']);
@@ -15,10 +16,30 @@ function isLoadWarning(warning) {
   return /^skipped\b/i.test(String(warning || '').trim());
 }
 
+// Shared pins file written by the pin_item MCP tool (any harness) and
+// the OpenCode pins plugin; this sidebar watches and renders it. Path
+// mirrors Go's os.UserConfigDir() + "org-mcp/pins.json".
+function defaultPinsFilePath() {
+  if (process.env.ORG_MCP_PINS_FILE) {
+    return process.env.ORG_MCP_PINS_FILE;
+  }
+  const home = os.homedir();
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'org-mcp', 'pins.json');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'org-mcp', 'pins.json');
+  }
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(home, '.config'), 'org-mcp', 'pins.json');
+}
+
 class BasketSearchProvider {
   constructor() {
     this.view = null;
     this.basket = []; // absolute paths, in-memory only for this extension session
+    this.pins = []; // resolved pins from the shared pins file (see defaultPinsFilePath)
+    this.pinCache = new Map();
+    this.pinsRefreshing = false;
     this.indexAgain = false;
     const config = vscode.workspace.getConfiguration('orgMcpSearch');
     const defaultLimit = Math.max(1, Number(config.get('limit', 10)) || 10);
@@ -46,6 +67,8 @@ class BasketSearchProvider {
     webviewView.webview.html = this.getHtml(webviewView.webview);
     webviewView.webview.onDidReceiveMessage((message) => this.handleMessage(message));
     this.postState();
+    this.startPinsWatcher();
+    this.refreshPins();
   }
 
   displayPath(filePath) {
@@ -74,6 +97,7 @@ class BasketSearchProvider {
           path: filePath,
           display: this.displayPath(filePath),
         })),
+        pins: this.pins,
       },
     });
   }
@@ -130,6 +154,130 @@ class BasketSearchProvider {
     this.state.loadWarnings = [];
     this.state.status = 'Basket cleared.';
     this.postState();
+  }
+
+  startPinsWatcher() {
+    if (this.pinsWatcher) {
+      return;
+    }
+    try {
+      this.pinsWatcher = fs.watchFile(defaultPinsFilePath(), { interval: 1000 }, () => {
+        this.refreshPins();
+      });
+    } catch (_) {
+      this.pinsWatcher = null;
+    }
+  }
+
+  pinsInWorkspace(pinPath) {
+    const folders = vscode.workspace.workspaceFolders || [];
+    if (folders.length === 0) {
+      return true;
+    }
+    return folders.some((folder) => {
+      const root = folder.uri.fsPath;
+      return pinPath === root || pinPath.startsWith(root + path.sep);
+    });
+  }
+
+  readPinsFile() {
+    try {
+      const decoded = JSON.parse(fs.readFileSync(defaultPinsFilePath(), 'utf8'));
+      if (!Array.isArray(decoded.pins)) {
+        return [];
+      }
+      return decoded.pins.filter((pin) => pin && pin.path && pin.uid);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  writePinsFile(pins) {
+    const pinsPath = defaultPinsFilePath();
+    fs.mkdirSync(path.dirname(pinsPath), { recursive: true });
+    const tmp = pinsPath + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ pins }, null, 2) + '\n');
+    fs.renameSync(tmp, pinsPath);
+  }
+
+  async refreshPins() {
+    if (this.pinsRefreshing) {
+      return;
+    }
+    this.pinsRefreshing = true;
+    try {
+      const pins = this.readPinsFile().filter((pin) => this.pinsInWorkspace(pin.path));
+      const resolved = [];
+      for (const pin of pins) {
+        resolved.push(await this.resolvePin(pin));
+      }
+      this.pins = resolved;
+    } finally {
+      this.pinsRefreshing = false;
+    }
+    this.postState();
+  }
+
+  async resolvePin(pin) {
+    let mtimeMs = 0;
+    try {
+      mtimeMs = fs.statSync(pin.path).mtimeMs;
+    } catch (_) {
+      // Missing file: resolve as unresolved below without caching.
+    }
+    const key = pin.path + '\0' + pin.uid;
+    const hit = this.pinCache.get(key);
+    if (hit && hit.mtimeMs === mtimeMs) {
+      return hit.value;
+    }
+    let item = null;
+    if (mtimeMs) {
+      try {
+        const { stdout } = await this.runCLI(['item', pin.uid, '--path', pin.path], undefined, 15000);
+        item = JSON.parse(stdout.trim().split('\n').pop());
+      } catch (_) {
+        item = null;
+      }
+    }
+    const value = item ? {
+      path: pin.path,
+      uid: pin.uid,
+      preview: item.preview || '',
+      status: item.status || '',
+      type: item.type || '',
+      line: Number(item.line) || 0,
+      display: this.displayPath(pin.path),
+    } : {
+      path: pin.path,
+      uid: pin.uid,
+      preview: '',
+      status: '',
+      type: '',
+      line: 0,
+      display: this.displayPath(pin.path),
+      unresolved: true,
+    };
+    if (mtimeMs) {
+      this.pinCache.set(key, { mtimeMs, value });
+    }
+    return value;
+  }
+
+  removePin(pin) {
+    if (!pin || !pin.path || !pin.uid) {
+      return;
+    }
+    const pins = this.readPinsFile().filter((p) => !(p.path === pin.path && p.uid === pin.uid));
+    this.writePinsFile(pins);
+    this.pinCache.delete(pin.path + '\0' + pin.uid);
+    this.refreshPins();
+  }
+
+  openPin(pin) {
+    if (!pin || !pin.path) {
+      return;
+    }
+    this.openResult({ file: pin.path, line: pin.line || 1 });
   }
 
   async pickFiles() {
@@ -422,6 +570,15 @@ class BasketSearchProvider {
       case 'open':
         this.openResult(message.result);
         break;
+      case 'openPin':
+        this.openPin(message.pin);
+        break;
+      case 'unpin':
+        this.removePin(message.pin);
+        break;
+      case 'refreshPins':
+        this.refreshPins();
+        break;
       default:
         break;
     }
@@ -465,6 +622,9 @@ class BasketSearchProvider {
   [hidden] { display: none !important; }
   .result-item { cursor: pointer; }
   .result-item:hover { background: var(--vscode-list-hoverBackground); }
+  .pin-item { cursor: pointer; }
+  .pin-item:hover { background: var(--vscode-list-hoverBackground); }
+  .pin-item .pin-uid { color: var(--vscode-descriptionForeground); }
   .result-head { display: flex; gap: 6px; align-items: baseline; }
   .score { color: var(--vscode-descriptionForeground); font-variant-numeric: tabular-nums; }
   .kind { color: var(--vscode-textLink-foreground); }
@@ -495,6 +655,11 @@ class BasketSearchProvider {
   </div>
 
   <div class="section">
+    <div class="section-title"><span>Pinned</span><button id="refreshPins" class="secondary">Refresh</button></div>
+    <div id="pins"></div>
+  </div>
+
+  <div class="section">
     <div class="section-title"><span>Basket <span id="basketCount">0</span></span><button id="clearBasket" class="secondary">Clear</button></div>
     <div id="basket"></div>
   </div>
@@ -519,6 +684,7 @@ class BasketSearchProvider {
     const vscode = acquireVsCodeApi();
     const basketEl = document.getElementById('basket');
     const basketCountEl = document.getElementById('basketCount');
+    const pinsEl = document.getElementById('pins');
     const statusEl = document.getElementById('status');
     const errorEl = document.getElementById('error');
     const warningsEl = document.getElementById('warnings');
@@ -532,7 +698,7 @@ class BasketSearchProvider {
     const rerankEl = document.getElementById('rerank');
     let inputsInitialized = false;
     let warningsOpen = false;
-    let currentState = { basket: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1', rerank: false, reranked: false };
+    let currentState = { basket: [], pins: [], results: [], warnings: [], loadWarnings: [], status: '', error: '', busy: false, indexing: false, limit: 10, embeddingMethod: 'depth1', rerank: false, reranked: false };
 
     function button(label, className, onClick) {
       const el = document.createElement('button');
@@ -563,6 +729,45 @@ class BasketSearchProvider {
         row.appendChild(name);
         row.appendChild(remove);
         basketEl.appendChild(row);
+      }
+    }
+
+    function renderPins() {
+      pinsEl.innerHTML = '';
+      const pins = Array.isArray(currentState.pins) ? currentState.pins : [];
+      if (pins.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = 'No pinned items. Ask the agent to pin_item a UID.';
+        pinsEl.appendChild(empty);
+        return;
+      }
+      for (const pin of pins) {
+        const row = document.createElement('div');
+        row.className = 'basket-item basket-row pin-item';
+        row.title = (pin.display || pin.path) + ':' + (pin.line || 1);
+        row.addEventListener('click', () => vscode.postMessage({ type: 'openPin', pin }));
+        const label = document.createElement('span');
+        label.className = 'path';
+        if (pin.unresolved) {
+          label.textContent = pin.uid + ' (unresolved)';
+        } else {
+          const text = document.createElement('span');
+          text.textContent = (pin.status ? pin.status + ' ' : '') + (pin.preview || pin.uid);
+          const uid = document.createElement('span');
+          uid.className = 'pin-uid';
+          uid.textContent = ' (' + pin.uid + ')';
+          label.appendChild(text);
+          label.appendChild(uid);
+        }
+        const remove = button('×', 'secondary remove', (event) => {
+          event.stopPropagation();
+          vscode.postMessage({ type: 'unpin', pin });
+        });
+        remove.title = 'Unpin';
+        row.appendChild(label);
+        row.appendChild(remove);
+        pinsEl.appendChild(row);
       }
     }
 
@@ -610,6 +815,7 @@ class BasketSearchProvider {
     }
 
     function render() {
+      renderPins();
       renderBasket();
       renderResults();
       statusEl.textContent = currentState.status || '';
@@ -647,6 +853,7 @@ class BasketSearchProvider {
     document.getElementById('addCurrent').addEventListener('click', () => vscode.postMessage({ type: 'addCurrent' }));
     document.getElementById('indexBasket').addEventListener('click', () => vscode.postMessage({ type: 'index' }));
     document.getElementById('clearBasket').addEventListener('click', () => vscode.postMessage({ type: 'clear' }));
+    document.getElementById('refreshPins').addEventListener('click', () => vscode.postMessage({ type: 'refreshPins' }));
     warningInfoEl.addEventListener('click', () => {
       warningsOpen = !warningsOpen;
       render();
