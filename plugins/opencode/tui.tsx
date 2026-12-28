@@ -3,10 +3,12 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, readFileSync, renameSync, statSync, watch, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join } from "node:path"
+import { Show, createSignal } from "solid-js"
 
 // Org MCP pins: pinned Org/Markdown item UIDs rendered in the session
 // sidebar, so key tasks stay visible and referenceable across a long
-// OpenCode session.
+// OpenCode session. /orgpins opens a panel to navigate pins and read
+// the selected item's source content.
 //
 // Pins live in a shared JSON file (~/.config/org-mcp/pins.json,
 // override ORG_MCP_PINS_FILE or the pinsFile plugin option) written by
@@ -26,6 +28,7 @@ type ResolvedItem = {
   preview: string
   status?: string
   level: number
+  line: number
   parent_uid: string
   path: string
 }
@@ -62,6 +65,18 @@ export default Plugin.define({
     const [state, updatePins] = context.storage.store("pins", {
       initial: { pins: [] as Pin[] },
     })
+
+    // Selected pin index, shared between the sidebar (click opens the
+    // panel at that pin) and the panel itself (j/k and row clicks).
+    const [pinIndex, setPinIndex] = createSignal(0)
+
+    function pinMouseDown(index: number, openPanel: boolean) {
+      return (event: any) => {
+        event?.preventDefault?.()
+        setPinIndex(index)
+        if (openPanel) context.ui.panel.open("orgmcp.pins")
+      }
+    }
 
     function normalizePin(pin: Pin): Pin {
       return {
@@ -163,11 +178,90 @@ export default Plugin.define({
       return item
     }
 
-    function pinLine(pin: Pin): string {
+    function pinLabel(pin: Pin): string {
       const item = resolvePin(pin)
-      if (!item) return `• ${pin.uid} (unresolved)`
-      const label = `${item.status ? item.status + " " : ""}${item.preview}`
-      return `• ${truncate(label, 48)} (${pin.uid})`
+      if (!item) return `${pin.uid} (unresolved)`
+      const head = `${item.status ? item.status + " " : ""}${item.preview}`
+      return `${truncate(head, 48)} (${pin.uid}${item.line ? ":" + item.line : ""})`
+    }
+
+    function excerptLines(pin: Pin, item: ResolvedItem): string[] {
+      try {
+        const lines = readFileSync(pin.path, "utf8").split("\n")
+        const start = Math.max(0, (item.line || 1) - 1)
+        return lines.slice(start, start + 14)
+      } catch {
+        return []
+      }
+    }
+
+    function PinsPanel(props: { panel: any }) {
+      const pins = () => state.pins as Pin[]
+
+      context.keymap.layer(() => ({
+        commands: [
+          {
+            id: "orgmcp.pins.next",
+            bind: "j",
+            run: () => setPinIndex((i) => Math.min(i + 1, Math.max(0, pins().length - 1))),
+          },
+          {
+            id: "orgmcp.pins.prev",
+            bind: "k",
+            run: () => setPinIndex((i) => Math.max(0, i - 1)),
+          },
+          {
+            id: "orgmcp.pins.fullscreen",
+            bind: "f",
+            run: () => props.panel.toggleFullscreen(),
+          },
+          {
+            id: "orgmcp.pins.close",
+            bind: "q",
+            run: () => props.panel.close(),
+          },
+        ],
+        bindings: ["orgmcp.pins.next", "orgmcp.pins.prev", "orgmcp.pins.fullscreen", "orgmcp.pins.close"],
+      }))
+
+      const selected = () => {
+        const list = pins()
+        if (list.length === 0) return null
+        return list[Math.min(pinIndex(), list.length - 1)]
+      }
+
+      return (
+        <box flexDirection="column">
+          <text fg={context.theme.text.base}>Org pins — j/k or click navigate, f fullscreen, q close</text>
+          {pins().map((pin, i) => (
+            <box onMouseDown={pinMouseDown(i, false)}>
+              <text fg={context.theme.text.base} selectable={false}>
+                {(i === pinIndex() ? "▸ " : "  ") + pinLabel(pin)}
+              </text>
+            </box>
+          ))}
+          <Show when={selected()}>
+            {(pin) => (
+              <box flexDirection="column">
+                {(() => {
+                  const item = resolvePin(pin)
+                  if (!item) return <text fg={context.theme.text.base}>{pin.path} — unresolved</text>
+                  return (
+                    <box flexDirection="column">
+                      <text fg={context.theme.text.base}>
+                        {`${pin.path}:${item.line}  [${item.type}]${item.status ? " " + item.status : ""}`}
+                      </text>
+                      {excerptLines(pin, item).map((line) => (
+                        <text fg={context.theme.text.base}>{line || " "}</text>
+                      ))}
+                    </box>
+                  )
+                })()}
+              </box>
+            )}
+          </Show>
+        </box>
+      )
     }
 
     const unregisterSlot = context.ui.slot({
@@ -178,12 +272,25 @@ export default Plugin.define({
         return (
           <box flexDirection="column">
             <text fg={context.theme.text.base}>Org pins</text>
-            {pins.map((pin) => (
-              <text fg={context.theme.text.base}>{pinLine(pin)}</text>
+            {pins.map((pin, i) => (
+              <box onMouseDown={pinMouseDown(i, true)}>
+                <text fg={context.theme.text.base} selectable={false}>
+                  • {pinLabel(pin)}
+                </text>
+              </box>
             ))}
           </box>
         )
       },
+    })
+
+    const unregisterPanel = context.ui.slot({
+      append: "session.panel",
+      render: (panel: any) => (
+        <Show when={panel.name === "orgmcp.pins"}>
+          <PinsPanel panel={panel} />
+        </Show>
+      ),
     })
 
     context.keymap.layer(() => ({
@@ -248,7 +355,7 @@ export default Plugin.define({
             const pins = readPinsFile()
             const kept = pins.filter((p) => p.uid !== uid)
             if (kept.length === pins.length) {
-              context.ui.toast.show({ message: `UID ${uid} was not pinned`, variant: "info" })
+              context.ui.toast.show({ message: `UID ${uid} was not pinned`, variant: "error" })
               return
             }
             writePinsFile(kept)
@@ -257,10 +364,22 @@ export default Plugin.define({
           },
         },
         {
+          id: "orgmcp.pins.open",
+          title: "Org MCP: Open pinned items",
+          palette: true,
+          slash: { name: "orgpins" },
+          run: () => {
+            cache.clear()
+            if (!context.ui.panel.open("orgmcp.pins")) {
+              context.ui.toast.show({ message: "Open the pins panel from a session view", variant: "error" })
+            }
+          },
+        },
+        {
           id: "orgmcp.pins.refresh",
           title: "Org MCP: Refresh pinned items",
           palette: true,
-          slash: { name: "orgpins" },
+          slash: { name: "orgpinsrefresh" },
           run: async () => {
             cache.clear()
             await syncFromFile(true)
@@ -268,12 +387,13 @@ export default Plugin.define({
           },
         },
       ],
-      bindings: ["orgmcp.pin", "orgmcp.unpin", "orgmcp.pins.refresh"],
+      bindings: ["orgmcp.pin", "orgmcp.unpin", "orgmcp.pins.open", "orgmcp.pins.refresh"],
     }))
 
     return () => {
       watcher?.close()
       if (typeof unregisterSlot === "function") unregisterSlot()
+      if (typeof unregisterPanel === "function") unregisterPanel()
     }
   },
 })
