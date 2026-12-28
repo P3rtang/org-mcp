@@ -396,10 +396,42 @@ func (h *Header) SetLevel(level int) {
 	delta := level - h.level
 	h.level = level
 
+	if delta == 0 {
+		return
+	}
+
+	// PlainText stores its indent absolutely at parse time and renders
+	// it verbatim, unlike bullets/properties/tables whose rendering
+	// indent derives from the (new) level. Shift every descendant text
+	// by delta exactly once; leaving it stale makes a demoted org
+	// subtree unreadable on reparse (text less indented than the
+	// bullets around it).
+	shiftTextIndent(h, delta)
+
 	for _, child := range h.children {
 		if childHeader, ok := child.(*Header); ok {
-			childHeader.SetLevel(childHeader.level + delta)
+			childHeader.shiftLevel(delta)
 		}
+	}
+}
+
+func (h *Header) shiftLevel(delta int) {
+	h.level += delta
+
+	for _, child := range h.children {
+		if childHeader, ok := child.(*Header); ok {
+			childHeader.shiftLevel(delta)
+		}
+	}
+}
+
+func shiftTextIndent(parent Render, delta int) {
+	for _, child := range parent.Children() {
+		if text, ok := child.(*PlainText); ok {
+			text.indent = max(0, text.indent+delta)
+			continue
+		}
+		shiftTextIndent(child, delta)
 	}
 }
 

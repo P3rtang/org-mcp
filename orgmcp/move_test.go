@@ -57,6 +57,7 @@ type moveCase struct {
 	parentUID       string
 	op              MoveOperation
 	wantOutline     string
+	roundTrip       bool // render the moved tree, reparse it, and require the same outline
 	wantErrExact    string
 	wantErrContains string
 	check           func(t *testing.T, of *orgmcp.OrgFile)
@@ -89,6 +90,19 @@ func (c moveCase) Run(t *testing.T) {
 			}
 			if c.wantOutline != "" {
 				checks = append(checks, testutil.StringEqual(testutil.OutlineOf(of), c.wantOutline))
+			}
+			if c.roundTrip && c.wantOutline != "" {
+				var rendered strings.Builder
+				of.Render(&rendered, -1)
+				ext := ".org"
+				if of.FileType() == MarkdownSourceFormat {
+					ext = ".md"
+				}
+				reparsed, parseErr := orgmcp.OrgFileFromReaderForPath(context.Background(), "fixture"+ext, strings.NewReader(rendered.String())).Split()
+				if parseErr != nil {
+					t.Fatalf("rendered moved tree does not reparse: %v\nrendered:\n%s", parseErr, rendered.String())
+				}
+				checks = append(checks, testutil.StringEqual(testutil.OutlineOf(reparsed), c.wantOutline))
 			}
 			if c.check != nil {
 				check := c.check
@@ -179,6 +193,38 @@ header Beta lvl=1
   header BetaChild lvl=2
     header Alpha lvl=3
       header Child lvl=4
+`,
+		},
+		{
+			caseName:  "cross-parent demote header subtree with text paragraph round-trips",
+			fixture:   "headers_text",
+			op:        NewMoveOperation(NewSwapParentOperation(NewUid("topb"), NewUid("topa"), 0)),
+			roundTrip: true,
+			wantOutline: `header TopA lvl=1
+  header TopB lvl=2
+    bullet topb bullet
+    header ChildC lvl=3
+      text childc para
+      bullet childc bullet checked
+      bullet childc bullet plain
+      header GrandD lvl=4
+        bullet grandd bullet
+`,
+		},
+		{
+			caseName:  "cross-parent promote header subtree with text paragraph round-trips",
+			fixture:   "headers_text",
+			op:        NewMoveOperation(NewSwapParentOperation(NewUid("childc"), NewUid(0), 0)),
+			roundTrip: true,
+			wantOutline: `header ChildC lvl=1
+  text childc para
+  bullet childc bullet checked
+  bullet childc bullet plain
+  header GrandD lvl=2
+    bullet grandd bullet
+header TopA lvl=1
+header TopB lvl=1
+  bullet topb bullet
 `,
 		},
 		{

@@ -1,0 +1,24 @@
+* TopA
+  :PROPERTIES:
+  :ID: topa
+  :END:
+
+* TopB
+  :PROPERTIES:
+  :ID: topb
+  :END:
+  - topb bullet
+
+** ChildC
+   :PROPERTIES:
+   :ID: childc
+   :END:
+   childc para
+   - [X] childc bullet checked
+   - childc bullet plain
+
+*** GrandD
+    :PROPERTIES:
+    :ID: grandd
+    :END:
+    - grandd bullet
