@@ -60,7 +60,7 @@ func TestItemLookup(t *testing.T) {
 			uid:      "aaaa1111",
 			want: itemInfo{
 				UID: "aaaa1111", Type: "header", Preview: "Alpha",
-				Level: 1, ParentUID: "0",
+				Level: 1, Line: 1, ParentUID: "0",
 			},
 		},
 		{
@@ -69,7 +69,7 @@ func TestItemLookup(t *testing.T) {
 			uid:      "aaaa1111.b1",
 			want: itemInfo{
 				UID: "aaaa1111.b1", Type: "bullet", Preview: "two",
-				Level: 1, ParentUID: "aaaa1111",
+				Level: 1, Line: 6, ParentUID: "aaaa1111",
 			},
 		},
 		{
@@ -78,7 +78,7 @@ func TestItemLookup(t *testing.T) {
 			uid:      "bbbb2222",
 			want: itemInfo{
 				UID: "bbbb2222", Type: "header", Preview: "Beta",
-				Level: 1, ParentUID: "0",
+				Level: 1, Line: 5, ParentUID: "0",
 			},
 		},
 		{
